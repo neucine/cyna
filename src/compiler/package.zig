@@ -381,7 +381,7 @@ test "load std modules parses target and c metadata" {
     try std.testing.expect(saw_fs);
 }
 
-test "load bundled modules includes embedded package" {
+test "std package includes embedded modules" {
     const modules = try loadBundledModules(std.testing.allocator);
     defer {
         for (modules) |module| module.deinit(std.testing.allocator);
@@ -394,9 +394,9 @@ test "load bundled modules includes embedded package" {
     for (modules) |module| {
         if (std.mem.eql(u8, module.module_name, prelude_module_name)) {
             saw_std_prelude = true;
-        } else if (std.mem.eql(u8, module.module_name, "embedded.hal")) {
+        } else if (std.mem.eql(u8, module.module_name, "std.embedded.hal")) {
             saw_embedded_hal = true;
-        } else if (std.mem.eql(u8, module.module_name, "embedded.arch")) {
+        } else if (std.mem.eql(u8, module.module_name, "std.embedded.arch")) {
             saw_embedded_arch = true;
         }
     }

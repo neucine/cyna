@@ -18,6 +18,8 @@ know the module, open it from the API Reference sidebar.
 | --- | --- |
 | Print, assert, inspect strings, or use prelude containers | [Language and prelude](std/PRELUDE.md) |
 | Change the allocator used by the standard library | [std.alloc](std/ALLOC.md) |
+| Format a value into a fixed buffer | [std.fmt](std/FMT.md) |
+| Use shared embedded hardware contracts or MMIO | [std.embedded](std/EMBEDDED.md) |
 | Write test assertions | [std.testing](std/TESTING.md) |
 | Search, fill, or copy bytes | [std.mem](std/MEM.md) |
 | Read or write a byte stream | [std.io](std/IO.md) |
@@ -74,14 +76,16 @@ groups at the current release:
 
 | Modules | Available on |
 | --- | --- |
-| `std.prelude`, `std.alloc`, `std.io`, `std.mem`, `std.json` | macOS arm64, Linux x86-64, Windows x86-64, and bundled freestanding targets |
+| `std.prelude`, `std.alloc`, `std.fmt`, `std.io`, `std.mem`, `std.json` | macOS arm64, Linux x86-64, Windows x86-64, and bundled freestanding targets |
 | `std.testing` | The same targets except Windows x86-64 |
 | `std.crypto`, `std.fs`, `std.utf8`, `std.path`, `std.time`, `std.math`, `std.process`, `std.telemetry`, `std.sync` | macOS arm64, Linux x86-64, and Windows x86-64 |
 | `std.config`, `std.thread`, `std.own` | macOS arm64 and Linux x86-64 |
 
-The separate `embedded` package provides freestanding architecture and HAL
-helpers such as `embedded.arch`, `embedded.hal`, and chip-specific device
-definitions. It is not part of the hosted `std` package.
+`std.embedded` provides shared architecture primitives, MMIO register access,
+and HAL contracts. Its modules declare supported targets individually. Concrete
+SoC, board, and driver packages live under `packages/hal`; the FE310 SoC package
+is the first example. `std.fmt` writes text into caller-provided buffers, so
+formatting does not require a heap or an output device.
 
 A module can be implemented on a target and still be omitted from a particular
 distribution. Check the manifest installed with your compiler when portability

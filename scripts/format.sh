@@ -13,7 +13,6 @@ fi
 exec "$cyna_bin" fmt \
     "$root/examples" \
     "$root/packages/std" \
-    "$root/packages/embedded/src/arch" \
-    "$root/packages/embedded/src/hal" \
+    "$root/packages/hal/qemu/bsp" \
     "$root/tools/cyna-vscode/samples" \
     "$@"

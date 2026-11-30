@@ -33,6 +33,8 @@ DOC_PAGES = {
 API_PAGES = {
     "PRELUDE": "std-prelude",
     "ALLOC": "std-alloc",
+    "FMT": "std-fmt",
+    "EMBEDDED": "std-embedded",
     "TESTING": "std-testing",
     "MEM": "std-mem",
     "IO": "std-io",

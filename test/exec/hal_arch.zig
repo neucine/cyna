@@ -3,7 +3,7 @@ const helpers = @import("../helpers.zig");
 
 test "mmio register wrapper supports typed and raw volatile access" {
     const source =
-        \\import embedded.hal.mmio;
+        \\import std.embedded.mmio;
         \\
         \\packed struct Status {
         \\    ready: u1;

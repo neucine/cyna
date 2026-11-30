@@ -1,4 +1,4 @@
-import embedded.hal;
+import std.embedded.hal;
 
 pub protocol ByteWrite {
     fn write_byte(self: &Self, byte: u8): void ! hal.HalError;

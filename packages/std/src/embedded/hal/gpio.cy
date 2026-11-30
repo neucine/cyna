@@ -1,4 +1,4 @@
-import embedded.hal;
+import std.embedded.hal;
 
 pub enum PinState {
     low,
