@@ -1663,7 +1663,7 @@ pub const settlement = struct {
                         for (state.bindings.items, merged.bindings.items) |*binding, result| binding.live = result.live;
                         falls_through = any_falls;
                     },
-                    .unchecked => |body| {
+                    .unchecked, .selected_block => |body| {
                         falls_through = try self.block(state, body);
                     },
                     .using_alloc => |using_alloc| {

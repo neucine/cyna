@@ -211,7 +211,7 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
             _ = try self.mb.requireExprSink(assign.value, .replace);
             try @TypeOf(self.*).lowerDerefFieldAssignStmt(self, assign);
         },
-        .unchecked => |body| {
+        .unchecked, .selected_block => |body| {
             try lowerStmtList(self, body);
         },
         .asm_stmt => |asm_stmt| {

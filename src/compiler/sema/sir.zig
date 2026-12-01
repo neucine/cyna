@@ -1149,7 +1149,7 @@ pub const Module = struct {
     fn verifyGeneratedIterationUses(self: Module, statements: []const Stmt) VerifyGenericRequirementsError!void {
         for (statements) |statement| switch (statement) {
             .using_alloc => |block| try self.verifyGeneratedIterationUses(block.body),
-            .unchecked => |body| try self.verifyGeneratedIterationUses(body),
+            .unchecked, .selected_block => |body| try self.verifyGeneratedIterationUses(body),
             .@"if" => |branch| {
                 try self.verifyGeneratedIterationUses(branch.then_body);
                 try self.verifyGeneratedIterationUses(branch.else_body);
@@ -1758,7 +1758,7 @@ pub const Module = struct {
     ) VerifyCompilerIdentitiesError!void {
         for (statements) |stmt| switch (stmt) {
             .using_alloc => |using_alloc| try self.verifyStmtCompilerIdentities(types, using_alloc.body),
-            .unchecked => |body| try self.verifyStmtCompilerIdentities(types, body),
+            .unchecked, .selected_block => |body| try self.verifyStmtCompilerIdentities(types, body),
             .@"if" => |if_stmt| {
                 if ((if_stmt.capture_name == null) != (if_stmt.capture_binding_id == null) or
                     (if_stmt.capture_name != null and if_stmt.capture_type_id == null))
@@ -1931,7 +1931,7 @@ pub const Module = struct {
                 },
                 .@"while" => |loop| if (stmtSliceDeclaresBinding(loop.body, id)) return true,
                 .using_alloc => |using_alloc| if (stmtSliceDeclaresBinding(using_alloc.body, id)) return true,
-                .unchecked => |body| if (stmtSliceDeclaresBinding(body, id)) return true,
+                .unchecked, .selected_block => |body| if (stmtSliceDeclaresBinding(body, id)) return true,
                 else => {},
             }
             switch (stmt) {
@@ -2012,7 +2012,7 @@ pub const Module = struct {
             },
             .@"while" => |loop| try checkStatementBindingIds(seen, loop.body),
             .using_alloc => |using_alloc| try checkStatementBindingIds(seen, using_alloc.body),
-            .unchecked => |body| try checkStatementBindingIds(seen, body),
+            .unchecked, .selected_block => |body| try checkStatementBindingIds(seen, body),
             else => {},
         };
     }
@@ -2096,7 +2096,7 @@ pub const Module = struct {
                 try self.verifyScopedExpr(scope.items, using_alloc.allocator_expr);
                 try self.verifyScopedStatements(scope, using_alloc.body);
             },
-            .unchecked => |body| try self.verifyScopedStatements(scope, body),
+            .unchecked, .selected_block => |body| try self.verifyScopedStatements(scope, body),
             .asm_stmt => |asm_stmt| for (asm_stmt.inputs) |input| try self.verifyScopedExpr(scope.items, input.value),
             .@"if" => |branch| {
                 try self.verifyScopedExpr(scope.items, branch.condition);
@@ -3747,7 +3747,7 @@ pub const Module = struct {
                 } else if (metadata.checked_sink_effect != null) return error.InvalidCheckedEffect;
             },
             .using_alloc => |using_alloc| try self.verifyStmtActions(using_alloc.body, return_decl_id),
-            .unchecked => |body| try self.verifyStmtActions(body, return_decl_id),
+            .unchecked, .selected_block => |body| try self.verifyStmtActions(body, return_decl_id),
             .@"if" => |if_stmt| {
                 try self.verifyStmtActions(if_stmt.then_body, return_decl_id);
                 try self.verifyStmtActions(if_stmt.else_body, return_decl_id);
@@ -3808,7 +3808,7 @@ fn projectedPlaceInStatements(statements: []const Stmt, binding_id: identity.Bin
     for (statements) |stmt| switch (stmt) {
         .local => |local| if (local.binding_id == binding_id) return local.projected_place,
         .using_alloc => |scope| if (projectedPlaceInStatements(scope.body, binding_id)) |place| return place,
-        .unchecked => |body| if (projectedPlaceInStatements(body, binding_id)) |place| return place,
+        .unchecked, .selected_block => |body| if (projectedPlaceInStatements(body, binding_id)) |place| return place,
         .@"if" => |branch| {
             if (projectedPlaceInStatements(branch.then_body, binding_id)) |place| return place;
             if (projectedPlaceInStatements(branch.else_body, binding_id)) |place| return place;
@@ -3831,7 +3831,7 @@ fn bindingTypeInStatements(statements: []const Stmt, binding_id: identity.Bindin
             if (capture.binding_id == binding_id) return capture.type_id;
         },
         .using_alloc => |scope| if (bindingTypeInStatements(scope.body, binding_id)) |id| return id,
-        .unchecked => |body| if (bindingTypeInStatements(body, binding_id)) |id| return id,
+        .unchecked, .selected_block => |body| if (bindingTypeInStatements(body, binding_id)) |id| return id,
         .@"if" => |branch| {
             if (branch.capture_binding_id == binding_id) return branch.capture_type_id;
             if (bindingTypeInStatements(branch.then_body, binding_id)) |id| return id;
@@ -3925,7 +3925,7 @@ fn verifyStmtIntrinsicContracts(statements: []const Stmt) VerifyIntrinsicCallsEr
             try verifyStmtIntrinsicContracts(for_stmt.body);
         },
         .using_alloc => |using_alloc| try verifyStmtIntrinsicContracts(using_alloc.body),
-        .unchecked => |body| try verifyStmtIntrinsicContracts(body),
+        .unchecked, .selected_block => |body| try verifyStmtIntrinsicContracts(body),
         .@"if" => |if_stmt| {
             try verifyStmtIntrinsicContracts(if_stmt.then_body);
             try verifyStmtIntrinsicContracts(if_stmt.else_body);
@@ -3955,7 +3955,7 @@ fn stmtContainsExpr(stmt: Stmt, target: *const Expr) bool {
         .deref_assign => |assign| exprContains(assign.pointer, target) or exprContains(assign.value, target),
         .deref_field_assign => |assign| exprContains(assign.pointer, target) or exprContains(assign.value, target),
         .using_alloc => |using_alloc| exprContains(using_alloc.allocator_expr, target) or stmtSliceContainsExpr(using_alloc.body, target),
-        .unchecked => |body| stmtSliceContainsExpr(body, target),
+        .unchecked, .selected_block => |body| stmtSliceContainsExpr(body, target),
         .asm_stmt => |asm_stmt| blk: {
             for (asm_stmt.inputs) |input| {
                 if (exprContains(input.value, target)) break :blk true;
@@ -4304,6 +4304,8 @@ pub const Stmt = union(enum) {
     deref_field_assign: DerefFieldAssign,
     using_alloc: UsingAlloc,
     unchecked: []const Stmt,
+    /// A branch selected at generic specialization, retaining its lexical scope.
+    selected_block: []const Stmt,
     asm_stmt: AsmStmt,
     @"if": If,
     @"while": While,
@@ -4327,7 +4329,7 @@ pub const Stmt = union(enum) {
             .deref_assign => |assign| assign.deinit(allocator),
             .deref_field_assign => |assign| assign.deinit(allocator),
             .using_alloc => |using_alloc| using_alloc.deinit(allocator),
-            .unchecked => |body| {
+            .unchecked, .selected_block => |body| {
                 for (body) |stmt| stmt.deinit(allocator);
                 allocator.free(body);
             },
@@ -5758,8 +5760,8 @@ fn dumpStmt(writer: anytype, module: Module, indent: usize, stmt: Stmt) anyerror
             try writeIndent(writer, indent);
             try writer.writeAll("}\n");
         },
-        .unchecked => |body| {
-            try writer.writeAll("unchecked {\n");
+        .unchecked, .selected_block => |body| {
+            try writer.writeAll(if (stmt == .unchecked) "unchecked {\n" else "selected {\n");
             try dumpBlock(writer, module, indent + 1, body);
             try writeIndent(writer, indent);
             try writer.writeAll("}\n");
