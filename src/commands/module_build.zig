@@ -177,6 +177,7 @@ const ModuleWorkerContext = struct {
     module_indices: []const usize,
     results: []ModuleResult,
     next_index: std.atomic.Value(usize),
+    sir_verified: bool = false,
 };
 
 fn collectModuleArtifacts(
@@ -232,6 +233,17 @@ fn collectModuleArtifacts(
         .results = results,
         .next_index = .init(0),
     };
+    if (misses.items.len != 0) {
+        var verify_span = startTiming(options, "modules.verify_sir");
+        defer verify_span.end();
+        semantic_module.verify() catch |err| {
+            if (!try internal_error.emitSirIdentityFailure(options.diagnostic_context, semantic_module, debug_source_map, target.source_path, err)) {
+                try internal_error.emitFailure(options.diagnostic_context, target.source_path, .sir_to_lir, err);
+            }
+            return err;
+        };
+        worker_context.sir_verified = true;
+    }
     const worker_count = moduleWorkerCount(options.jobs, misses.items.len);
     {
         var worker_span = startTiming(options, "modules.compile_misses");
@@ -304,6 +316,7 @@ fn compileModule(context: *ModuleWorkerContext, module_index: usize) ModuleResul
         .fallback_source_path = context.target.source_path,
         .target = context.target.target,
         .module_name = module.name,
+        .sir_verified = context.sir_verified,
     }) catch |err| return .{ .failure = .{ .err = err, .stage = .lower } };
     defer lir_module.deinit(context.allocator);
 
