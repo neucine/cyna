@@ -1,10 +1,8 @@
 # Hardware packages
 
 This directory holds chip and board support outside the standard library.
-Keep source files under `src/<vendor>/<soc|bsp|driver>/<name>/`. Put each
-package's `cyna.toml` and README under `<vendor>/<soc|bsp|driver>/<name>/`.
-The manifest sets `src = "../../../src"` and lists its files relative to that
-shared source root. Each package can set its own version and supported targets.
+Organize packages by vendor, then by `soc`, `bsp`, or `driver`. Each package has
+its own `cyna.toml` and can set its own release version and supported targets.
 
 The shared interfaces and register access helpers live in `std.embedded`.
 Hardware packages can import them, but a new chip or board does not need to be
