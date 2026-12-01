@@ -1757,13 +1757,18 @@ fn validateArtifactToolDigest(
 pub fn hashFileSha256Hex(allocator: std.mem.Allocator, absolute_path: []const u8) ![]u8 {
     var file = try compat.openFileAbsolute(absolute_path, .{});
     defer compat.closeFile(file);
-    const stat = try file.stat(compat.io());
-    const limit: usize = if (stat.size == std.math.maxInt(usize)) @intCast(stat.size) else @intCast(stat.size + 1);
-    const bytes = try compat.readFileAlloc(allocator, absolute_path, limit);
-    defer allocator.free(bytes);
-
+    var reader = file.reader(compat.io(), &.{});
+    var hasher = Sha256.init(.{});
+    var buffer: [64 * 1024]u8 = undefined;
+    while (true) {
+        const count = reader.interface.readSliceShort(&buffer) catch |err| switch (err) {
+            error.ReadFailed => return reader.err.?,
+        };
+        if (count == 0) break;
+        hasher.update(buffer[0..count]);
+    }
     var digest: [Sha256.digest_length]u8 = undefined;
-    Sha256.hash(bytes, &digest, .{});
+    hasher.final(&digest);
     return hashDigestHex(allocator, digest);
 }
 
@@ -2553,6 +2558,25 @@ test "hash bytes sha256 hex is stable" {
     const digest = try hashBytesSha256Hex(std.testing.allocator, "abc");
     defer std.testing.allocator.free(digest);
     try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", digest);
+}
+
+test "file digest streams across read chunks" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+    const path = try std.fs.path.join(allocator, &.{ root, "large.bin" });
+    defer allocator.free(path);
+    const bytes = try allocator.alloc(u8, 130 * 1024 + 7);
+    defer allocator.free(bytes);
+    for (bytes, 0..) |*byte, index| byte.* = @truncate(index);
+    try compat.writeTextFile(path, bytes);
+    const expected = try hashBytesSha256Hex(allocator, bytes);
+    defer allocator.free(expected);
+    const actual = try hashFileSha256Hex(allocator, path);
+    defer allocator.free(actual);
+    try std.testing.expectEqualStrings(expected, actual);
 }
 
 test "parse env bool accepts common truthy forms" {

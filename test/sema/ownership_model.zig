@@ -511,6 +511,54 @@ test "borrow summary cache update replaces prior relation in place" {
     try std.testing.expect(optionalEql(context.borrow_summaries.cached.items[0].relation.return_roots.roots.singleRootName(), "second"));
 }
 
+test "active borrow summary worklist reuses a completed relation" {
+    const allocator = std.testing.allocator;
+    var context = SemaContext.init(allocator, .{});
+    defer context.deinitAnalysisState();
+    var function = testAstFunction("cached_nested");
+    function.params = @constCast(&[_]ast.Param{.{
+        .name = "value",
+        .type_name = .{ .name = "i32", .args = &.{}, .token = std.mem.zeroes(lexer.Token) },
+        .name_token = std.mem.zeroes(lexer.Token),
+    }});
+    const key = makeBorrowSummaryKey(function, null);
+    var relation = try BorrowEscapeRelation.init(allocator, 1);
+    defer relation.deinit(allocator);
+    relation.markReturnFrom(.{ .roots = NormalizedBorrowRoots.paramValue("value") });
+    try cacheBorrowSummaryRelation(&context, allocator, key, null, relation);
+
+    const Worklist = @typeInfo(@TypeOf(context.borrow_summaries.active_worklist.?)).pointer.child;
+    var worklist: Worklist = .{
+        .context = &context,
+        .allocator = allocator,
+        .path = "test.cy",
+        .program = std.mem.zeroes(ast.Program),
+        .globals = &.{},
+        .nodes = .empty,
+        .queue = .empty,
+        .current_node_index = null,
+        .root_node_index = 0,
+    };
+    context.borrow_summaries.active_worklist = &worklist;
+    defer context.borrow_summaries.active_worklist = null;
+    const ctx = BorrowSummarySolveContext{
+        .context = &context,
+        .allocator = allocator,
+        .path = "test.cy",
+        .program = std.mem.zeroes(ast.Program),
+        .current_module = "pkg",
+        .globals = &.{},
+        .function = function,
+        .generic_args = null,
+        .summary_key = key,
+        .facts = try testBorrowSummaryFacts(allocator),
+    };
+    var reused = try BorrowSummarySolver.init(ctx).resolve();
+    defer reused.deinit(allocator);
+    try std.testing.expect(BorrowEscapeRelation.eql(relation, reused.relation));
+    try std.testing.expectEqual(@as(usize, 0), worklist.nodes.items.len);
+}
+
 test "borrow summary dependency recording tracks active-to-requested edges" {
     var sema_context = SemaContext.init(std.testing.allocator, .{});
     const context = &sema_context;
@@ -960,8 +1008,7 @@ test "type borrowed provenance detects borrowed carriers recursively" {
     const context = &sema_context;
     context.canonical.types = semantic_types.TypeInterner.init(std.testing.allocator);
     defer {
-        context.canonical.types.?.deinit();
-        context.canonical.types = null;
+        context.canonical.deinitInterner();
     }
 
     const empty_program = ast.Program{
@@ -989,4 +1036,8 @@ test "type borrowed provenance detects borrowed carriers recursively" {
     try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", empty_program, "", try canonicalRefTypeId(context, inferred_int)));
     try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", empty_program, "", try canonicalArrayTypeId(context, 2, byte_slice)));
     try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", empty_program, "", try canonicalDenseArrayTypeId(context, byte_slice)));
+    const cached_count = context.canonical.borrowed_provenance_cache.count();
+    try std.testing.expect(cached_count > 0);
+    try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", empty_program, "", byte_slice));
+    try std.testing.expectEqual(cached_count, context.canonical.borrowed_provenance_cache.count());
 }

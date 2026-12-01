@@ -182,33 +182,34 @@ link settings, and the compiler build identity. A cache hit skips LIR lowering
 and LLVM emission, but never current semantic validation; requests for AST/SIR/LIR/header/assembly
 inspection continue to run the full pipeline.
 
-The final executable/shared-library link is cached under
+On the supported macOS host, the final executable/shared-library link is cached under
 `<project>/.cyna-cache/native-artifacts`; object/archive contents and linker
 settings are part of its key. Resolved tool contents, the hosted linker's actual
-executable, and Darwin SDK link inputs are fingerprinted. Ordered object content
-digests, not temporary object filenames, identify the linked objects.
+executable, and the Darwin SDK path and `SDKSettings.plist` contents are
+fingerprinted. Cyna remembers the linker path selected by Clang when the
+compiler, flags, environment, and linker search candidates are unchanged. It
+still hashes the selected linker on every build. The SDK identity file is
+authoritative; an in-place change to SDK libraries without an identity change
+needs `cyna clean <project-directory>` to discard old links. Ordered object
+content digests, not temporary object filenames, identify the linked objects.
 Explicit search directories and `LIBRARY_PATH` contents (including versioned
 shared libraries and negative/missing candidates) participate in link identity.
-The currently shipped compiler distribution supports an aarch64 macOS host.
-A cross-built Linux executable reports an unsupported-host diagnostic before
-toolchain provisioning rather than selecting the macOS bundle. The following
-Linux cache logic is preparatory, not a claim of a supported Linux distribution:
-on native Linux hosted links, Clang's reported library roots and the linker's
-default-script search roots are inventoried too. If those roots cannot be
-established, or the request uses an explicit target whose sysroot/emulation is
-not yet inventoried, Cyna links normally but skips native-artifact and
-whole-build cache reuse for that request. This Linux path has synthetic
-contract coverage but awaits a Linux-host runtime verification. Linker-script
-directories prefixed by `=` or `$SYSROOT` also trigger this bypass until the
-configured linker sysroot can be resolved authoritatively.
+The compiler accepts aarch64 macOS, x86_64 Linux, and x86_64 Windows hosts.
+On Linux and Windows, hosted links currently skip native-artifact and whole-build
+cache reuse. Linux would need an inexpensive identity for its compiler and
+linker search roots; Windows would need an identity for the linker chosen by
+Zig's Clang driver. Both hosts still reuse cached LLVM modules and objects.
+Freestanding builds do not need a hosted SDK identity and retain native link
+cache reuse where their toolchain and explicit inputs can be fingerprinted.
 
 For eligible native-only builds with no custom library search paths or libraries, the
 completed native artifact is also cached under
 `<project>/.cyna-cache/builds`. Its manifest records every loaded source file,
 native source, and linker script. The current resolved loader graph and semantic
-checks precede restoration. C/assembly sources, bundled runtime/std dependencies,
-leak-check builds, and freestanding outputs are not admitted to this whole-build
-shortcut. The implicit prelude normally excludes a public hosted program.
+checks precede restoration. C/assembly sources, leak-check builds, and
+freestanding outputs are not admitted to this whole-build
+shortcut. Bundled runtime and standard-library archives are included by their
+selected paths and contents, so the implicit prelude can use this shortcut.
 
 Cache entries use a single checksummed publication containing metadata and the
 complete artifact set. Executable modes survive restoration into an absent

@@ -25,10 +25,15 @@ pub const CanonicalGenericAliasBinding = struct {
 /// IDs and must be released before the interner goes away.
 pub const CanonicalState = struct {
     types: ?semantic_types.TypeInterner = null,
+    // Type IDs belong to this interner; discard results whenever it is replaced.
+    borrowed_provenance_cache: std.AutoHashMapUnmanaged(semantic_types.TypeId, bool) = .empty,
+    ownership_features_cache: std.AutoHashMapUnmanaged(semantic_types.TypeId, u8) = .empty,
     aliases: std.ArrayListUnmanaged(CanonicalAliasBinding) = .empty,
     generic_aliases: std.ArrayListUnmanaged(CanonicalGenericAliasBinding) = .empty,
 
     pub fn prepareInterner(self: *CanonicalState, allocator: std.mem.Allocator) error{OutOfMemory}!void {
+        self.borrowed_provenance_cache.clearRetainingCapacity();
+        self.ownership_features_cache.clearRetainingCapacity();
         if (self.types) |*interner| interner.deinit();
         self.types = semantic_types.TypeInterner.init(allocator);
         errdefer {
@@ -56,6 +61,10 @@ pub const CanonicalState = struct {
     }
 
     pub fn deinitInterner(self: *CanonicalState) void {
+        self.borrowed_provenance_cache.deinit(std.heap.page_allocator);
+        self.borrowed_provenance_cache = .empty;
+        self.ownership_features_cache.deinit(std.heap.page_allocator);
+        self.ownership_features_cache = .empty;
         if (self.types) |*interner| interner.deinit();
         self.types = null;
     }
@@ -262,18 +271,28 @@ pub fn BorrowSummaryState(
 ) type {
     return struct {
         active_worklist: ?*Worklist = null,
+        expr_type_cache_active: bool = false,
+        expr_type_cache_params: []const ast.Param = &.{},
+        expr_type_cache_types: []const semantic_types.TypeId = &.{},
+        expr_type_cache: std.AutoHashMapUnmanaged(*const ast.Expr, semantic_types.TypeId) = .empty,
         active: std.ArrayListUnmanaged(Active) = .empty,
         cached: std.ArrayListUnmanaged(Cached) = .empty,
         dependencies: std.ArrayListUnmanaged(Dependency) = .empty,
 
         pub fn prepare(self: *@This()) void {
             self.active_worklist = null;
+            self.expr_type_cache_active = false;
+            self.expr_type_cache_params = &.{};
+            self.expr_type_cache_types = &.{};
+            self.expr_type_cache.clearRetainingCapacity();
             self.active = .empty;
             self.cached = .empty;
             self.dependencies = .empty;
         }
 
         pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
+            self.expr_type_cache.deinit(std.heap.page_allocator);
+            self.expr_type_cache = .empty;
             for (self.active.items) |entry| entry.deinit(allocator);
             self.active.deinit(allocator);
             for (self.cached.items) |entry| entry.deinit(allocator);

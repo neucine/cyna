@@ -59,8 +59,7 @@ test "nominal ownership and packed layout queries use declaration identity" {
     const context = &sema_context;
     context.canonical.types = semantic_types.TypeInterner.init(std.testing.allocator);
     defer {
-        context.canonical.types.?.deinit();
-        context.canonical.types = null;
+        context.canonical.deinitInterner();
     }
 
     const zero = std.mem.zeroes(lexer.Token);
@@ -151,6 +150,9 @@ test "nominal ownership and packed layout queries use declaration identity" {
     try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", program, "main", right_holder));
     try std.testing.expect(!(try ownershipFeatures(context, "", program, "main", left_holder)).anyBorrowed());
     try std.testing.expect((try ownershipFeatures(context, "", program, "main", right_holder)).has_borrowed_view);
+    const feature_cache_count = context.canonical.ownership_features_cache.count();
+    try std.testing.expect((try ownershipFeatures(context, "", program, "main", right_holder)).has_borrowed_view);
+    try std.testing.expectEqual(feature_cache_count, context.canonical.ownership_features_cache.count());
     try std.testing.expect(try typeIsThreadTransferable(context, "", program, left_holder));
     try std.testing.expect(!(try typeIsThreadTransferable(context, "", program, right_holder)));
     try std.testing.expect(try isPackedStructType(context, program, left_bits));

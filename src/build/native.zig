@@ -23,6 +23,7 @@ pub const CompileNativeOptions = struct {
     jobs: usize = 0,
     diagnostic_context: diagnostics.Context = .{ .destination = .discard },
     session: ?*compilation.CompilationSession = null,
+    resolved_tools: ?*const ResolvedDistributionTools = null,
     /// Optional module labels matching `llvm_modules` by index. Source module
     /// names make object progress lines identify what is being compiled.
     llvm_module_names: []const []const u8 = &.{},
@@ -179,9 +180,15 @@ pub fn compileNativeArtifacts(
     if (llvm_modules.len == 0) return error.InvalidNativeModuleSet;
     if (emit_obj and llvm_modules.len != 1) return error.InvalidNativeModuleSet;
     try ensureParentDir(output_path);
-    reportProgress(options.verbose, "resolving native toolchain...\n", .{});
-    var distribution_tools = try toolchain.resolveDistributionToolsWithDiagnostics(allocator, target, options.diagnostic_context);
-    defer distribution_tools.deinit(allocator);
+    var owned_tools: ?ResolvedDistributionTools = null;
+    defer if (owned_tools) |*tools| tools.deinit(allocator);
+    const distribution_tools = if (options.resolved_tools) |tools|
+        tools.*
+    else blk: {
+        reportProgress(options.verbose, "resolving native toolchain...\n", .{});
+        owned_tools = try toolchain.resolveDistributionToolsWithDiagnostics(allocator, target, options.diagnostic_context);
+        break :blk owned_tools.?;
+    };
 
     const tmp = try compat.makeTempWorkspace(allocator, "cyna-native");
     defer tmp.cleanup(allocator);
@@ -823,6 +830,29 @@ fn appendBundledDependencyArchives(
     if (deps.std) try appendBundledArchiveDependency(diagnostic_context, allocator, paths, target, .std);
 }
 
+/// Include the archives actually selected for linking in whole-build reuse.
+/// Resolution also checks checkout archive freshness against its sources.
+pub fn updateBundledArchiveCacheIdentity(
+    diagnostic_context: diagnostics.Context,
+    allocator: std.mem.Allocator,
+    hasher: *std.crypto.hash.sha2.Sha256,
+    target: build_model.BuildTarget,
+    deps: ArtifactDeps,
+) !void {
+    hasher.update(&.{ @intFromBool(deps.runtime), @intFromBool(deps.std) });
+    var paths: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer {
+        for (paths.items) |path| allocator.free(path);
+        paths.deinit(allocator);
+    }
+    try appendBundledDependencyArchives(diagnostic_context, allocator, &paths, target, deps);
+    for (paths.items) |path| {
+        hasher.update(path);
+        hasher.update("\x00");
+        try hashLinkFile(hasher, allocator, path);
+    }
+}
+
 const StaticLibraryLinkMetadata = struct {
     version: u32 = 2,
     dependencies: []const StaticLibraryDependency = &.{},
@@ -1040,19 +1070,25 @@ fn archiveIsAtLeastAsNewAsSource(archive_mtime: i96, source_path: []const u8) !b
 }
 
 fn validateArchiveAtPath(allocator: std.mem.Allocator, path: []const u8) !bool {
-    const result = compat.runProcess(allocator, .{
-        .argv = &.{ "ar", "-t", path },
-    }) catch |err| switch (err) {
-        error.FileNotFound => return true,
-        else => return err,
-    };
-    defer allocator.free(result.stdout);
-    defer allocator.free(result.stderr);
-
-    return switch (result.term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
+    const bytes = try compat.readFileAlloc(allocator, path, 256 * 1024 * 1024);
+    defer allocator.free(bytes);
+    if (!std.mem.startsWith(u8, bytes, "!<arch>\n")) return false;
+    var offset: usize = "!<arch>\n".len;
+    while (offset < bytes.len) {
+        if (bytes.len - offset < 60) return false;
+        const header = bytes[offset .. offset + 60];
+        if (!std.mem.eql(u8, header[58..60], "`\n")) return false;
+        const size_text = std.mem.trim(u8, header[48..58], " ");
+        const size = std.fmt.parseInt(usize, size_text, 10) catch return false;
+        offset += 60;
+        if (size > bytes.len - offset) return false;
+        offset += size;
+        if (size % 2 != 0) {
+            if (offset == bytes.len) return false;
+            offset += 1;
+        }
+    }
+    return offset == bytes.len;
 }
 
 fn resolvePackageLocalArchivePath(
@@ -1973,25 +2009,7 @@ pub fn updateHostedLinkCacheIdentity(
     try argv.appendSlice(allocator, &.{ tools.cc.path, "-print-prog-name=ld" });
     try appendTargetFlags(allocator, &argv, target, false);
     defer freeOwnedCompileFlags(allocator, argv.items);
-    const query = try compat.runProcess(allocator, .{ .argv = argv.items });
-    defer allocator.free(query.stdout);
-    defer allocator.free(query.stderr);
-    if (query.term != .exited or query.term.exited != 0) return error.NativeCompileFailed;
-    const selected = std.mem.trim(u8, query.stdout, " \t\r\n");
-    if (selected.len == 0) return error.NativeCompileFailed;
-    const linker = if (std.fs.path.isAbsolute(selected))
-        try allocator.dupe(u8, selected)
-    else blk: {
-        const search_argv: []const []const u8 = if (@import("builtin").os.tag == .windows)
-            &.{ "where", selected }
-        else
-            &.{ "/usr/bin/env", "which", selected };
-        const result = try compat.runProcess(allocator, .{ .argv = search_argv });
-        defer allocator.free(result.stdout);
-        defer allocator.free(result.stderr);
-        if (result.term != .exited or result.term.exited != 0) return error.NativeCompileFailed;
-        break :blk try allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \t\r\n"));
-    };
+    const linker = try resolveHostedLinkerPath(allocator, target, tools, argv.items);
     defer allocator.free(linker);
     hashLinkString(hasher, "hosted-linker");
     hashLinkString(hasher, linker);
@@ -2004,10 +2022,10 @@ pub fn updateHostedLinkCacheIdentity(
     if (@import("builtin").os.tag == .macos and
         std.mem.eql(u8, (try build_model.supportedTargetSupport(target.target)).id, "aarch64-apple-darwin"))
     {
-        const sdk = try detectDarwinSdkPath(allocator) orelse return false;
-        defer allocator.free(sdk);
-        hashLinkString(hasher, "darwin-sdk");
-        try hashLinkInputTree(allocator, hasher, sdk);
+        // appendTargetFlags already selected the SDK for Clang. Reuse that
+        // exact path in the cache key instead of querying xcrun again.
+        const sdk = flagValue(argv.items, "-isysroot") orelse return false;
+        if (!(try hashDarwinSdkIdentity(allocator, hasher, sdk))) return false;
     }
     for ([_][]const u8{ "PATH", "LIBRARY_PATH", "LD_LIBRARY_PATH", "LDEMULATION", "LD_RUN_PATH", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET" }) |name| {
         if (@import("builtin").os.tag != .linux and
@@ -2021,6 +2039,133 @@ pub fn updateHostedLinkCacheIdentity(
         hashLinkString(hasher, value);
         if (std.mem.eql(u8, name, "LIBRARY_PATH") or std.mem.eql(u8, name, "LD_LIBRARY_PATH")) try hashLibrarySearchEnvironment(allocator, hasher, value);
     }
+    return true;
+}
+
+fn resolveHostedLinkerPath(
+    allocator: std.mem.Allocator,
+    target: build_model.BuildTarget,
+    tools: ResolvedDistributionTools,
+    argv: []const []const u8,
+) ![]u8 {
+    const cache_path = try hostedLinkerSelectionCachePath(allocator, target, tools, argv);
+    defer allocator.free(cache_path);
+    if (try cache_bundle.load(allocator, cache_path)) |entry| {
+        defer entry.deinit(allocator);
+        if (entry.artifacts.len == 0 and entry.metadata.len <= std.fs.max_path_bytes and
+            std.fs.path.isAbsolute(entry.metadata))
+        {
+            if (compat.access(entry.metadata, .{})) |_| {
+                return allocator.dupe(u8, entry.metadata);
+            } else |_| {}
+        }
+    }
+
+    const query = try compat.runProcess(allocator, .{ .argv = argv });
+    defer allocator.free(query.stdout);
+    defer allocator.free(query.stderr);
+    if (query.term != .exited or query.term.exited != 0) return error.NativeCompileFailed;
+    const selected = std.mem.trim(u8, query.stdout, " \t\r\n");
+    if (selected.len == 0) return error.NativeCompileFailed;
+    const linker = if (std.fs.path.isAbsolute(selected))
+        try allocator.dupe(u8, selected)
+    else blk: {
+        const result = try compat.runProcess(allocator, .{ .argv = &.{ "/usr/bin/env", "which", selected } });
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        if (result.term != .exited or result.term.exited != 0) return error.NativeCompileFailed;
+        break :blk try allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \t\r\n"));
+    };
+    errdefer allocator.free(linker);
+    // A relative selection can change when a directory on PATH changes.
+    if (std.fs.path.isAbsolute(selected)) try cache_bundle.publish(allocator, cache_path, linker, &.{});
+    return linker;
+}
+
+fn hostedLinkerSelectionCachePath(
+    allocator: std.mem.Allocator,
+    target: build_model.BuildTarget,
+    tools: ResolvedDistributionTools,
+    argv: []const []const u8,
+) ![]u8 {
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update("cyna-hosted-linker-selection-v1\x00");
+    hasher.update(&tools.cache_identity);
+    hashLinkStringSlice(&hasher, argv);
+    const cwd = try compat.currentPathAlloc(allocator);
+    defer allocator.free(cwd);
+    hashLinkString(&hasher, cwd);
+    // Clang's driver may consult any inherited setting. Preserve that entire
+    // environment in the selector key rather than guessing a short list.
+    var index: usize = 0;
+    while (std.c.environ[index]) |value| : (index += 1) hashLinkString(&hasher, std.mem.span(value));
+    for ([_][]const u8{ "PATH", "COMPILER_PATH" }) |name| {
+        const value = compat.getEnvVarOwned(allocator, name) catch |err| switch (err) {
+            error.EnvironmentVariableNotFound => continue,
+            else => return err,
+        };
+        defer allocator.free(value);
+        try hashLinkerSearchCandidates(allocator, &hasher, value);
+    }
+    const cc_dir = std.fs.path.dirname(tools.cc.path) orelse return error.InvalidPath;
+    try hashLinkerSearchCandidates(allocator, &hasher, cc_dir);
+    // A captured tool may be a symlink into a different compiler directory.
+    // Clang searches beside its real executable as well as beside the alias.
+    const real_cc = try std.Io.Dir.realPathFileAbsoluteAlloc(compat.io(), tools.cc.path, allocator);
+    defer allocator.free(real_cc);
+    const real_cc_dir = std.fs.path.dirname(real_cc) orelse return error.InvalidPath;
+    if (!std.mem.eql(u8, cc_dir, real_cc_dir)) try hashLinkerSearchCandidates(allocator, &hasher, real_cc_dir);
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    const dir = try std.fs.path.join(allocator, &.{ target.root_dir, ".cyna-cache", "linker-selections" });
+    defer allocator.free(dir);
+    return std.fmt.allocPrint(allocator, "{s}/{s}.selection", .{ dir, std.fmt.bytesToHex(digest, .lower) });
+}
+
+fn hashLinkerSearchCandidates(allocator: std.mem.Allocator, hasher: *std.crypto.hash.sha2.Sha256, search_path: []const u8) !void {
+    var dirs = std.mem.splitScalar(u8, search_path, ':');
+    while (dirs.next()) |dir| {
+        const candidate = try std.fs.path.join(allocator, &.{ if (dir.len == 0) "." else dir, "ld" });
+        defer allocator.free(candidate);
+        hashLinkString(hasher, candidate);
+        // Selection depends on the candidate's presence and permissions. The
+        // selected linker's contents are hashed in updateHostedLinkCacheIdentity.
+        var file = compat.openFile(candidate, .{}) catch |err| switch (err) {
+            error.FileNotFound, error.IsDir, error.AccessDenied => {
+                hashLinkString(hasher, "missing-linker-candidate");
+                continue;
+            },
+            else => return err,
+        };
+        defer compat.closeFile(file);
+        const stat = try file.stat(compat.io());
+        if (stat.kind != .file) {
+            hashLinkString(hasher, "missing-linker-candidate");
+            continue;
+        }
+        var mode: [4]u8 = undefined;
+        std.mem.writeInt(u32, &mode, stat.permissions.toMode(), .little);
+        hasher.update(&mode);
+    }
+}
+
+fn flagValue(args: []const []const u8, flag: []const u8) ?[]const u8 {
+    for (args, 0..) |arg, index| {
+        if (std.mem.eql(u8, arg, flag) and index + 1 < args.len) return args[index + 1];
+    }
+    return null;
+}
+
+fn hashDarwinSdkIdentity(allocator: std.mem.Allocator, hasher: *std.crypto.hash.sha2.Sha256, sdk: []const u8) !bool {
+    const settings = try std.fs.path.join(allocator, &.{ sdk, "SDKSettings.plist" });
+    defer allocator.free(settings);
+    compat.access(settings, .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    hashLinkString(hasher, "darwin-sdk-settings-v1");
+    hashLinkString(hasher, sdk);
+    try hashLinkFile(hasher, allocator, settings);
     return true;
 }
 
@@ -2418,6 +2563,124 @@ test "link input tree identity follows SDK stubs and new shadowing libraries" {
     }
 }
 
+test "Darwin SDK cache identity follows settings rather than library contents" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "SDKSettings.plist", .data = "version-a" });
+    try compat.dirMakePath(tmp.dir, "usr/lib");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "usr/lib/libSystem.tbd", .data = "stub-a" });
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+
+    var first = std.crypto.hash.sha2.Sha256.init(.{});
+    try std.testing.expect(try hashDarwinSdkIdentity(allocator, &first, root));
+    var original: [32]u8 = undefined;
+    first.final(&original);
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "usr/lib/libSystem.tbd", .data = "stub-b" });
+    var second = std.crypto.hash.sha2.Sha256.init(.{});
+    try std.testing.expect(try hashDarwinSdkIdentity(allocator, &second, root));
+    var same: [32]u8 = undefined;
+    second.final(&same);
+    try std.testing.expectEqualSlices(u8, &original, &same);
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "SDKSettings.plist", .data = "version-b" });
+    var third = std.crypto.hash.sha2.Sha256.init(.{});
+    try std.testing.expect(try hashDarwinSdkIdentity(allocator, &third, root));
+    var changed: [32]u8 = undefined;
+    third.final(&changed);
+    try std.testing.expect(!std.mem.eql(u8, &original, &changed));
+}
+
+test "hosted linker selection cache skips an unchanged driver query" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+    const driver = try std.fs.path.join(allocator, &.{ root, "driver" });
+    defer allocator.free(driver);
+    const counter = try std.fs.path.join(allocator, &.{ root, "queries" });
+    defer allocator.free(counter);
+    const linker = try std.fs.path.join(allocator, &.{ root, "ld" });
+    defer allocator.free(linker);
+    try compat.writeTextFile(linker, "linker");
+    const script = try std.fmt.allocPrint(allocator, "#!/bin/sh\nprintf x >> '{s}'\nprintf '%s\\n' '{s}'\n", .{ counter, linker });
+    defer allocator.free(script);
+    try compat.writeTextFile(driver, script);
+    var file = try compat.openFile(driver, .{});
+    try file.setPermissions(compat.io(), std.Io.File.Permissions.fromMode(0o755));
+    compat.closeFile(file);
+
+    var target = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = try allocator.dupe(u8, root),
+        .root_dir = try allocator.dupe(u8, root),
+        .source_path = try allocator.dupe(u8, root),
+        .name = try allocator.dupe(u8, "test"),
+    };
+    defer target.deinit(allocator);
+    var tools: ResolvedDistributionTools = .{
+        .cc = .{ .path = driver },
+        .ar = .{ .path = driver },
+        .lld = null,
+        .objcopy = null,
+    };
+    for (0..2) |_| {
+        const selected = try resolveHostedLinkerPath(allocator, target, tools, &.{driver});
+        defer allocator.free(selected);
+        try std.testing.expectEqualStrings(linker, selected);
+    }
+    const once = try compat.readFileAlloc(allocator, counter, 16);
+    defer allocator.free(once);
+    try std.testing.expectEqualStrings("x", once);
+
+    tools.cache_identity[0] = 1;
+    const selected = try resolveHostedLinkerPath(allocator, target, tools, &.{driver});
+    defer allocator.free(selected);
+    const twice = try compat.readFileAlloc(allocator, counter, 16);
+    defer allocator.free(twice);
+    try std.testing.expectEqualStrings("xx", twice);
+}
+
+test "hosted linker selector notices a new search candidate" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+    var before = std.crypto.hash.sha2.Sha256.init(.{});
+    try hashLinkerSearchCandidates(allocator, &before, root);
+    var original: [32]u8 = undefined;
+    before.final(&original);
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "ld", .data = "new linker" });
+    var after = std.crypto.hash.sha2.Sha256.init(.{});
+    try hashLinkerSearchCandidates(allocator, &after, root);
+    var changed: [32]u8 = undefined;
+    after.final(&changed);
+    try std.testing.expect(!std.mem.eql(u8, &original, &changed));
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "ld", .data = "replaced linker" });
+    var replaced = std.crypto.hash.sha2.Sha256.init(.{});
+    try hashLinkerSearchCandidates(allocator, &replaced, root);
+    var same_selection: [32]u8 = undefined;
+    replaced.final(&same_selection);
+    try std.testing.expectEqualSlices(u8, &changed, &same_selection);
+    if (@import("builtin").os.tag != .windows) {
+        const candidate = try std.fs.path.join(allocator, &.{ root, "ld" });
+        defer allocator.free(candidate);
+        var file = try compat.openFile(candidate, .{});
+        try file.setPermissions(compat.io(), std.Io.File.Permissions.fromMode(0o755));
+        compat.closeFile(file);
+        var executable = std.crypto.hash.sha2.Sha256.init(.{});
+        try hashLinkerSearchCandidates(allocator, &executable, root);
+        var mode_changed: [32]u8 = undefined;
+        executable.final(&mode_changed);
+        try std.testing.expect(!std.mem.eql(u8, &changed, &mode_changed));
+    }
+}
+
 test "link file identity streams content across read chunks" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -2655,6 +2918,28 @@ test "validate archive path rejects malformed archive files" {
     defer std.testing.allocator.free(archive_path);
 
     try std.testing.expect(!(try validateArchiveAtPath(std.testing.allocator, archive_path)));
+}
+
+test "validate archive path accepts members and rejects truncation" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const allocator = std.testing.allocator;
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+    const path = try std.fs.path.join(allocator, &.{ root, "libsmall.a" });
+    defer allocator.free(path);
+
+    var archive: [8 + 60 + 4]u8 = @splat(' ');
+    @memcpy(archive[0..8], "!<arch>\n");
+    @memcpy(archive[8..13], "one/ ");
+    archive[8 + 48] = '4';
+    @memcpy(archive[8 + 58 .. 8 + 60], "`\n");
+    @memcpy(archive[8 + 60 ..], "data");
+    try compat.writeTextFile(path, &archive);
+    try std.testing.expect(try validateArchiveAtPath(allocator, path));
+
+    try compat.writeTextFile(path, archive[0 .. archive.len - 1]);
+    try std.testing.expect(!(try validateArchiveAtPath(allocator, path)));
 }
 
 test "checkout archive freshness rejects newer runtime source" {

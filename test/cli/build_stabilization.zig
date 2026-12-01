@@ -234,15 +234,12 @@ test "stabilization warm cache restores executable into absent output directory"
     defer std.testing.allocator.free(restored.stderr);
     errdefer std.debug.print("restoration CLI stderr:\n{s}\n", .{restored.stderr});
     try std.testing.expectEqual(@as(u8, 0), restored.term.exited);
-    // The implicit prelude keeps this public program out of whole-build
-    // admission. Require the actual native artifact hit, not a fresh link;
-    // whole-build bundle/sidecar restoration has its own source-root tests.
     if (@import("builtin").os.tag == .linux) {
         // GNU ld's sysroot-relative SEARCH_DIR entries disable native link
         // cache reuse until their implicit inputs can be inventoried safely.
         try helpers.expectStderrContains(restored.stderr, "linking native executable");
     } else {
-        try helpers.expectStderrContains(restored.stderr, "reusing cached native artifact");
+        try helpers.expectStderrContains(restored.stderr, "reusing cached native build");
         try helpers.expectStderrNotContains(restored.stderr, "linking native executable");
     }
     try helpers.expectStderrNotContains(restored.stderr, "leaked");

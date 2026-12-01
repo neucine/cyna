@@ -63,6 +63,36 @@ pub fn store(
     input_paths: []const []const u8,
     graph_hash: []const u8,
 ) !void {
+    return storeWithLoadedSources(allocator, target, output_path, artifact_base_path, emit, input_paths, null, graph_hash);
+}
+
+/// The early cache key comes from loaded source bytes. Record those same bytes
+/// so a source edit during compilation cannot publish the old artifact under
+/// the new file contents.
+pub fn storeLoaded(
+    allocator: std.mem.Allocator,
+    target: build_model.BuildTarget,
+    output_path: []const u8,
+    artifact_base_path: []const u8,
+    emit: build_model.EmitOptions,
+    input_paths: []const []const u8,
+    input_sources: []const []const u8,
+    graph_hash: []const u8,
+) !void {
+    if (input_paths.len != input_sources.len) return error.InvalidSourceSet;
+    return storeWithLoadedSources(allocator, target, output_path, artifact_base_path, emit, input_paths, input_sources, graph_hash);
+}
+
+fn storeWithLoadedSources(
+    allocator: std.mem.Allocator,
+    target: build_model.BuildTarget,
+    output_path: []const u8,
+    artifact_base_path: []const u8,
+    emit: build_model.EmitOptions,
+    input_paths: []const []const u8,
+    input_sources: ?[]const []const u8,
+    graph_hash: []const u8,
+) !void {
     const paths = try cachePaths(allocator, target, output_path, artifact_base_path, emit, graph_hash);
     defer freePaths(allocator, paths);
 
@@ -72,8 +102,11 @@ pub fn store(
     try metadata.append(allocator, '\n');
     try metadata.appendSlice(allocator, paths.key);
     try metadata.append(allocator, '\n');
-    for (input_paths) |path| {
-        try appendInputRecord(allocator, &metadata, path);
+    for (input_paths, 0..) |path, index| {
+        if (input_sources) |sources|
+            try appendInputBytesRecord(allocator, &metadata, path, sources[index])
+        else
+            try appendInputRecord(allocator, &metadata, path);
     }
     for (target.c_sources.sources) |path| {
         try appendInputRecord(allocator, &metadata, path);
@@ -101,8 +134,15 @@ pub fn store(
 }
 
 fn appendInputRecord(allocator: std.mem.Allocator, metadata: *std.ArrayListUnmanaged(u8), path: []const u8) !void {
-    var hash: [64]u8 = undefined;
-    try hashFile(&hash, allocator, path);
+    const contents = try compat.readFileAlloc(allocator, path, 256 * 1024 * 1024);
+    defer allocator.free(contents);
+    try appendInputBytesRecord(allocator, metadata, path, contents);
+}
+
+fn appendInputBytesRecord(allocator: std.mem.Allocator, metadata: *std.ArrayListUnmanaged(u8), path: []const u8, contents: []const u8) !void {
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(contents, &digest, .{});
+    const hash = std.fmt.bytesToHex(digest, .lower);
     const record = try std.fmt.allocPrint(allocator, "input {s} {s}\n", .{ &hash, path });
     defer allocator.free(record);
     try metadata.appendSlice(allocator, record);
@@ -229,6 +269,33 @@ test "build artifact cache restores unchanged inputs and rejects source changes"
     try compat.writeTextFile(source_path, "fn main(): i32 { return 1; }\n");
     try compat.deleteFile(output_path);
     try std.testing.expect(!(try restore(allocator, target, output_path, output_path, .{}, "graph")));
+}
+
+test "early build cache records loaded bytes across a concurrent source edit" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const allocator = std.testing.allocator;
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+    const source = try std.fs.path.join(allocator, &.{ root, "main.cy" });
+    defer allocator.free(source);
+    const output = try std.fs.path.join(allocator, &.{ root, "program" });
+    defer allocator.free(output);
+    const loaded_bytes = "fn main(): i32 { return 1; }";
+    try compat.writeTextFile(source, "fn main(): i32 { return 2; }");
+    try compat.writeTextFile(output, "compiled from loaded bytes");
+    var target = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = try allocator.dupe(u8, source),
+        .root_dir = try allocator.dupe(u8, root),
+        .source_path = try allocator.dupe(u8, source),
+        .name = try allocator.dupe(u8, "main"),
+    };
+    defer target.deinit(allocator);
+    try storeLoaded(allocator, target, output, output, .{}, &.{source}, &.{loaded_bytes}, "old graph");
+    try std.testing.expect(!(try restore(allocator, target, output, output, .{}, "old graph")));
+    try compat.writeTextFile(source, loaded_bytes);
+    try std.testing.expect(try restore(allocator, target, output, output, .{}, "old graph"));
 }
 
 test "build artifact cache validates the newly resolved dependency graph" {

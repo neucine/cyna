@@ -13730,9 +13730,12 @@ pub fn Owner(comptime host: anytype) type {
             };
         }
         pub fn rejectBorrowedResourceTransfer(context: *SemaContext, path: []const u8, program: ast.Program, lowered: *const sir.Expr, expected: semantic_types.TypeId, token: lexer.Token, action: []const u8) SemaError!void {
+            const maybe_metadata = semanticExprMetadata(context, lowered);
+            if (maybe_metadata) |metadata| {
+                if (!metadata.non_owning_place_origin) return;
+            }
             if (!try typeIsOwnedValue(context, path, program, expected)) return;
-            const metadata = semanticExprMetadata(context, lowered) orelse return error.SemanticFailed;
-            if (!metadata.non_owning_place_origin) return;
+            _ = maybe_metadata orelse return error.SemanticFailed;
             try context.diagnostic_context.emitToken(path, token, "cannot consume a resource {s} through a borrowed place; move the owner or use a borrowed receiver", .{action});
             return SemaError.SemanticFailed;
         }

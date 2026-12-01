@@ -23,6 +23,34 @@ pub const Options = struct {
     session: ?*compilation.CompilationSession = null,
 };
 
+/// A successful native build can be restored after loading the current source
+/// graph, before repeating semantic analysis. Hash both bundled archives here
+/// because their exact use is only known after semantic lowering.
+pub fn earlyArtifactCacheIdentity(
+    allocator: std.mem.Allocator,
+    loaded: loader.LoadedProgram,
+    target: build_model.BuildTarget,
+    diagnostic_context: diagnostics.Context,
+) !?[32]u8 {
+    if (build_model.isFreestandingTarget(target.target) or
+        target.c_sources.sources.len != 0 or target.dependency_c_sources.len != 0 or
+        target.asm_sources.sources.len != 0 or
+        target.link.libs.len != 0 or target.link.search_paths.len != 0) return null;
+    var plan = try modules.Plan.init(allocator, loaded);
+    defer plan.deinit();
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update("cyna-early-artifact-v1\x00");
+    plan.updateHash(&hasher);
+    var tools = try @import("../build/toolchain.zig").resolveDistributionToolsWithDiagnostics(allocator, target, diagnostic_context);
+    defer tools.deinit(allocator);
+    hasher.update(&tools.cache_identity);
+    if (!(try native.updateHostedLinkCacheIdentity(allocator, &hasher, tools, target))) return null;
+    try native.updateBundledArchiveCacheIdentity(diagnostic_context, allocator, &hasher, target, .{ .runtime = true, .std = true });
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    return digest;
+}
+
 fn startTiming(options: Options, name: []const u8) compilation.Scope {
     const session = options.session orelse return .{};
     return session.start(name, &.{});
@@ -44,8 +72,9 @@ pub fn buildNativeModules(
     };
     defer artifacts.deinit(allocator);
     // The current graph and semantic checks must precede whole-build reuse.
-    // C and bundled runtime dependencies need header tracking before admission.
-    var cacheable = options.cache_emit != null and !artifacts.artifact_deps.any() and
+    // C and assembly sources need header tracking before admission. Bundled
+    // runtime dependencies are covered by their selected archive contents.
+    var cacheable = options.cache_emit != null and
         !target.leak_check and !build_model.isFreestandingTarget(target.target) and
         target.c_sources.sources.len == 0 and target.dependency_c_sources.len == 0 and
         target.asm_sources.sources.len == 0 and
@@ -54,11 +83,25 @@ pub fn buildNativeModules(
     defer plan.deinit();
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     plan.updateHash(&hasher);
+    var resolved_tools: ?@import("../build/toolchain.zig").ResolvedDistributionTools = null;
+    defer if (resolved_tools) |*tools| tools.deinit(allocator);
     if (cacheable) {
-        var tools = try @import("../build/toolchain.zig").resolveDistributionToolsWithDiagnostics(allocator, target, options.diagnostic_context);
-        defer tools.deinit(allocator);
-        hasher.update(&tools.cache_identity);
-        cacheable = try native.updateHostedLinkCacheIdentity(allocator, &hasher, tools, target);
+        resolved_tools = blk: {
+            var span = startTiming(options, "build_cache.tools");
+            defer span.end();
+            break :blk try @import("../build/toolchain.zig").resolveDistributionToolsWithDiagnostics(allocator, target, options.diagnostic_context);
+        };
+        hasher.update(&resolved_tools.?.cache_identity);
+        cacheable = blk: {
+            var span = startTiming(options, "build_cache.hosted_inputs");
+            defer span.end();
+            break :blk try native.updateHostedLinkCacheIdentity(allocator, &hasher, resolved_tools.?, target);
+        };
+        if (cacheable) {
+            var span = startTiming(options, "build_cache.bundled_archives");
+            defer span.end();
+            try native.updateBundledArchiveCacheIdentity(options.diagnostic_context, allocator, &hasher, target, artifacts.artifact_deps);
+        }
     }
     var graph_hash: [32]u8 = undefined;
     hasher.final(&graph_hash);
@@ -92,6 +135,7 @@ pub fn buildNativeModules(
                 .jobs = options.jobs,
                 .diagnostic_context = options.diagnostic_context,
                 .session = options.session,
+                .resolved_tools = if (resolved_tools) |*tools| tools else null,
                 .llvm_module_names = module_names.items,
             },
         );

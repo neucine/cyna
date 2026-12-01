@@ -327,6 +327,18 @@ pub fn Owner(comptime host: anytype) type {
         }
 
         pub fn emit(context: *SemaContext, allocator: std.mem.Allocator, module: *sir.Module) SemaError!void {
+            var metadata_index: std.AutoHashMapUnmanaged(*const sir.Expr, *const sir.ExprMetadata) = .empty;
+            defer metadata_index.deinit(std.heap.page_allocator);
+            var indexed = true;
+            for (module.expr_metadata) |*entry| {
+                metadata_index.put(std.heap.page_allocator, entry.expr, &entry.metadata) catch {
+                    indexed = false;
+                    break;
+                };
+            }
+            const previous_metadata_index = module.verification_metadata;
+            if (indexed) module.verification_metadata = &metadata_index;
+            defer module.verification_metadata = previous_metadata_index;
             var phase: @import("../session.zig").Scope = if (context.options.timing_session) |timing_session| timing_session.start("sema.effects.literal_fields", &.{}) else .{};
             defer phase.end();
             errdefer phase.endError();
