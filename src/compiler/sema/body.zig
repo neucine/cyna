@@ -13930,7 +13930,7 @@ pub fn Owner(comptime host: anytype) type {
                         .code = .generic_inference,
                         .labels = &labels,
                         .notes = &notes,
-                        .help = "review the reachable operations for this specialization",
+                        .help = "review the inferred operations in the reachable body for this specialization",
                     }, "generic function `{s}` is unavailable for these type arguments", .{function.name});
                 }
                 return err;
