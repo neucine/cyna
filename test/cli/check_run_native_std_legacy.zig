@@ -90,36 +90,54 @@ test "native std.fs releases owned path arguments" {
         \\import std.fs;
         \\import {{ FsError }} from std.fs;
         \\
-        \\fn owned(raw: []const u8): string {{
+        \\fn owned(raw: []const u8): string!Utf8Error {{
         \\    return string.from(raw);
         \\}}
         \\
         \\fn run(): i32!FsError {{
-        \\    const exists_path = owned("{s}".bytes());
+        \\    const exists_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const found = try fs.exists(exists_path);
         \\    if found == false {{
         \\        return 3;
         \\    }}
         \\
-        \\    const input_path = owned("{s}".bytes());
+        \\    const input_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const text = try fs.read_file(input_path);
         \\    if text != "ABC" {{
         \\        return 1;
         \\    }}
         \\
-        \\    const bytes_path = owned("{s}".bytes());
+        \\    const bytes_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const bytes = try fs.read_bytes(bytes_path);
         \\    if bytes.len() != 3 {{
         \\        return 2;
         \\    }}
         \\
-        \\    const output_path = owned("{s}".bytes());
+        \\    const output_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    try fs.write_bytes(output_path, bytes[..]);
         \\
-        \\    const dir_path = owned("{s}".bytes());
+        \\    const dir_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    try fs.mkdir(dir_path);
         \\
-        \\    const list_path = owned("{s}".bytes());
+        \\    const list_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const entries = try fs.ls(list_path);
         \\    if entries.len() == 0 {{
         \\        return 4;
@@ -184,7 +202,7 @@ test "native std.process command run releases owned program boundary copy" {
         \\import { ProcessError, Stdio } from std.process;
         \\
         \\fn run(): i32!ProcessError {
-        \\    const program = string.from("/usr/bin/true".bytes());
+        \\    const program = "/usr/bin/true".clone();
         \\    const status = try process.command(program)
         \\        .stdout(Stdio.null)
         \\        .stderr(Stdio.null)
@@ -222,8 +240,8 @@ test "native std.process command output releases owned boundary copies" {
         \\import { ProcessError, Stdio } from std.process;
         \\
         \\fn run(): i32!ProcessError {
-        \\    const program = string.from("/bin/echo".bytes());
-        \\    const arg = string.from("sentinel".bytes());
+        \\    const program = "/bin/echo".clone();
+        \\    const arg = "sentinel".clone();
         \\    const out = try process.command(program)
         \\        .arg(arg)
         \\        .stdout(Stdio.piped)

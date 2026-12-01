@@ -92,6 +92,31 @@ test "native run supports hosted std.fs string and byte io" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
+test "native std.fs read_bytes handles an empty file and a missing file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    {
+        const empty = try compat.dirCreateFile(tmp.dir, "empty.bin", .{});
+        compat.closeFile(empty);
+    }
+    const empty_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "empty.bin");
+    defer std.testing.allocator.free(empty_path);
+    const source = try std.fmt.allocPrint(std.testing.allocator,
+        \\import std.fs;
+        \\fn main(): i32 {{
+        \\    const data = fs.read_bytes("{s}") catch (code) {{ return 1; }};
+        \\    if data.len() != 0 {{ return 2; }}
+        \\    const missing = fs.read_bytes("{s}.missing") catch (code) {{ return 0; }};
+        \\    return missing.len() as i32 + 3;
+        \\}}
+    , .{ empty_path, empty_path });
+    defer std.testing.allocator.free(source);
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "empty_read.cy", .data = source });
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "empty_read.cy");
+    defer std.testing.allocator.free(source_path);
+    try std.testing.expectEqual(@as(i64, 0), try runNativeFileExitCodeFast(source_path));
+}
+
 test "native std.fs releases owned path arguments" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -111,36 +136,54 @@ test "native std.fs releases owned path arguments" {
         \\import std.fs;
         \\import {{ FsError }} from std.fs;
         \\
-        \\fn owned(raw: []const u8): string {{
+        \\fn owned(raw: []const u8): string!Utf8Error {{
         \\    return string.from(raw);
         \\}}
         \\
         \\fn run(): i32!FsError {{
-        \\    const exists_path = owned("{s}".bytes());
+        \\    const exists_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const found = try fs.exists(exists_path);
         \\    if found == false {{
         \\        return 3;
         \\    }}
         \\
-        \\    const input_path = owned("{s}".bytes());
+        \\    const input_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const text = try fs.read_file(input_path);
         \\    if text != "ABC" {{
         \\        return 1;
         \\    }}
         \\
-        \\    const bytes_path = owned("{s}".bytes());
+        \\    const bytes_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const bytes = try fs.read_bytes(bytes_path);
         \\    if bytes.len() != 3 {{
         \\        return 2;
         \\    }}
         \\
-        \\    const output_path = owned("{s}".bytes());
+        \\    const output_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    try fs.write_bytes(output_path, bytes[..]);
         \\
-        \\    const dir_path = owned("{s}".bytes());
+        \\    const dir_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    try fs.mkdir(dir_path);
         \\
-        \\    const list_path = owned("{s}".bytes());
+        \\    const list_path = owned("{s}".bytes()) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 9;
+        \\    }};
         \\    const entries = try fs.ls(list_path);
         \\    if entries.len() == 0 {{
         \\        return 4;

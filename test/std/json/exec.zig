@@ -27,18 +27,26 @@ test "std.json round-trips nested values and exposes ordered accessors" {
     const source = try std.fmt.allocPrint(allocator,
         \\import std.json;
         \\
-        \\fn owned(raw: []const u8): string {{
+        \\fn owned(raw: []const u8): string!Utf8Error {{
         \\    return string.from(raw);
         \\}}
         \\
         \\fn main(): i32 {{
         \\    var input: [:]u8 = {s};
         \\    var expected: [:]u8 = {s};
-        \\    const value = json.parse(owned(input[..])) catch (problem) {{
+        \\    const input_text = owned(input[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 30;
+        \\    }};
+        \\    const expected_text = owned(expected[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 31;
+        \\    }};
+        \\    const value = json.parse(input_text) catch (problem) {{
         \\        return (problem as i32) + 10;
         \\    }};
         \\        const encoded = json.encode(&value);
-        \\        if encoded != owned(expected[..]) {{
+        \\        if encoded != expected_text {{
         \\            return 1;
         \\        }}
         \\        switch value {{
@@ -100,18 +108,26 @@ test "std.json decodes escapes and surrogate pairs" {
     const source = try std.fmt.allocPrint(allocator,
         \\import std.json;
         \\
-        \\fn owned(raw: []const u8): string {{
+        \\fn owned(raw: []const u8): string!Utf8Error {{
         \\    return string.from(raw);
         \\}}
         \\
         \\fn main(): i32 {{
         \\    var input: [:]u8 = {s};
         \\    var expected: [:]u8 = {s};
-        \\    const value = json.parse(owned(input[..])) catch (problem) {{
+        \\    const input_text = owned(input[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 30;
+        \\    }};
+        \\    const expected_text = owned(expected[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 31;
+        \\    }};
+        \\    const value = json.parse(input_text) catch (problem) {{
         \\        return (problem as i32) + 10;
         \\    }};
         \\        const encoded = json.encode(&value);
-        \\        if encoded != owned(expected[..]) {{
+        \\        if encoded != expected_text {{
         \\            return 1;
         \\        }}
         \\        return 42;
@@ -140,12 +156,16 @@ test "std.json rejects malformed input without leaks" {
         \\import std.json;
         \\import {{ Error }} from std.json;
         \\
-        \\fn owned(raw: []const u8): string {{
+        \\fn owned(raw: []const u8): string!Utf8Error {{
         \\    return string.from(raw);
         \\}}
         \\
         \\fn rejects(raw: []const u8, expected: Error): bool {{
-        \\    const value = json.parse(owned(raw)) catch (problem) {{
+        \\    const text = owned(raw) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return false;
+        \\    }};
+        \\    const value = json.parse(text) catch (problem) {{
         \\        return problem == expected;
         \\    }};
         \\        const ignored = value;
@@ -183,7 +203,11 @@ test "std.json rejects malformed input without leaks" {
         \\    json.validate("true") catch (problem) {{
         \\        return (problem as i32) + 20;
         \\    }};
-        \\    if not validate_rejects(owned(trailing[..]), Error.trailing_data) {{ return 31; }}
+        \\    const trailing_text = owned(trailing[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 30;
+        \\    }};
+        \\    if not validate_rejects(trailing_text, Error.trailing_data) {{ return 31; }}
         \\    var surrogate: [:]u8 = {s};
         \\    if not rejects(surrogate[..], Error.invalid_unicode) {{
         \\        return 4;
@@ -229,18 +253,26 @@ test "std.json pretty output preserves value order" {
     const source = try std.fmt.allocPrint(allocator,
         \\import std.json;
         \\
-        \\fn owned(raw: []const u8): string {{
+        \\fn owned(raw: []const u8): string!Utf8Error {{
         \\    return string.from(raw);
         \\}}
         \\
         \\fn main(): i32 {{
         \\    var input: [:]u8 = {s};
         \\    var expected: [:]u8 = {s};
-        \\    const value = json.parse(owned(input[..])) catch (problem) {{
+        \\    const input_text = owned(input[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 30;
+        \\    }};
+        \\    const expected_text = owned(expected[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 31;
+        \\    }};
+        \\    const value = json.parse(input_text) catch (problem) {{
         \\        return (problem as i32) + 10;
         \\    }};
         \\        const pretty = json.encode_pretty(&value);
-        \\        if pretty != owned(expected[..]) {{
+        \\        if pretty != expected_text {{
         \\            return 1;
         \\        }}
         \\        return 42;

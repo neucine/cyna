@@ -211,9 +211,7 @@ static CynaProcessError cyna_map_process_errno(int err) {
 }
 
 static CynaString cyna_copy_bytes_as_string(const char *ptr, int64_t len) {
-    CynaString value = cyna_runtime_string_new_uninit(len);
-    if (len != 0) memcpy((char *)value.ptr, ptr, (size_t)len);
-    return value;
+    return cyna_runtime_string_from_host_lossy(ptr, len);
 }
 
 static char *cyna_path_buf(CynaString path) {

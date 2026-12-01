@@ -13,7 +13,7 @@ test "removed copy operator does not dispatch a reserved-looking method" {
         \\}
         \\
         \\fn main(): void {
-        \\    const box = Box { value: string.from("x".bytes()) };
+        \\    const box = Box { value: "x" };
         \\    const copied = copy box;
         \\}
         \\
@@ -40,7 +40,7 @@ test "resource duplication is an ordinary clone method" {
         \\}
         \\
         \\fn main(): i32 {
-        \\    const box = Box { value: string.from("x".bytes()) };
+        \\    const box = Box { value: "x" };
         \\    const cloned = box.clone();
         \\    return cloned.value.len() as i32;
         \\}

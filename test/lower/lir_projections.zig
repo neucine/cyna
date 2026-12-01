@@ -130,7 +130,7 @@ test "LIR lowers borrowed projected resource index copy through index pointer pa
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "index_ptr") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_from_bytes_into(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") != null);
 }
 
 test "LIR shares borrowed projected string index materialization" {
@@ -166,10 +166,10 @@ test "LIR keeps chained borrowed string bytes projection on field pointer path" 
         \\impl Method: Clone {
         \\    fn clone(self: &const Method): Method {
         \\        return Method {
-        \\            descriptor: string.from(self.descriptor.bytes()),
+        \\            descriptor: self.descriptor.clone(),
         \\            code: self.code.clone(),
         \\            handlers: self.handlers.clone(),
-        \\            return_descriptor: string.from(self.return_descriptor.bytes()),
+        \\            return_descriptor: self.return_descriptor.clone(),
         \\        };
         \\    }
         \\}

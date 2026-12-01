@@ -204,13 +204,13 @@ pub fn lower(self: anytype, expr: *sir.Expr) errors.Error!lir.ValueId {
         .string_len => |object| try @TypeOf(self.*).lowerStringLenExpr(self, object, try self.mb.lowerCanonicalType(metadata.type_id)),
         .string_is_empty => |object| try @TypeOf(self.*).lowerStringIsEmptyExpr(self, object),
         .string_bytes => |object| try @TypeOf(self.*).lowerStringBytesExpr(self, object),
-        .string_from => |bytes| try @TypeOf(self.*).lowerStringFromExpr(self, bytes),
+        .string_from => |bytes| try @TypeOf(self.*).lowerStringFromExpr(self, expr, bytes),
         .string_starts_with => |contains| try @TypeOf(self.*).lowerStringContainsExpr(self, contains, runtime_symbols.name(.string_starts_with)),
         .string_ends_with => |contains| try @TypeOf(self.*).lowerStringContainsExpr(self, contains, runtime_symbols.name(.string_ends_with)),
         .string_contains => |contains| try @TypeOf(self.*).lowerStringContainsExpr(self, contains, runtime_symbols.name(.string_contains)),
         .string_find => |contains| try @TypeOf(self.*).lowerStringFindExpr(self, contains, runtime_symbols.name(.string_find)),
         .string_rfind => |contains| try @TypeOf(self.*).lowerStringFindExpr(self, contains, runtime_symbols.name(.string_rfind)),
-        .string_slice => |slice| try @TypeOf(self.*).lowerStringSliceExpr(self, slice),
+        .string_slice => |slice| try @TypeOf(self.*).lowerStringSliceExpr(self, expr, slice),
         .@"try" => |try_expr| try @TypeOf(self.*).lowerTryExprFromNode(self, try_expr),
         .new_owned => |literal| try @TypeOf(self.*).lowerStructLiteralExpr(self, literal),
         .array_literal => |literal| try @TypeOf(self.*).lowerArrayLiteralExpr(self, literal),
@@ -1489,13 +1489,13 @@ pub fn lowerExprType(self: anytype, expr: *sir.Expr) LowerError!lir.TypeId {
         .string_len => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),
         .string_is_empty => self.mb.bool_type,
         .string_bytes => try self.mb.lowerSliceType(.int, "u8"),
-        .string_from => self.mb.string_type,
+        .string_from => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),
         .string_starts_with => self.mb.bool_type,
         .string_ends_with => self.mb.bool_type,
         .string_contains => self.mb.bool_type,
         .string_find => try self.mb.lowerOptionalType(.int, "usize"),
         .string_rfind => try self.mb.lowerOptionalType(.int, "usize"),
-        .string_slice => self.mb.string_type,
+        .string_slice => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),
         .@"try" => |try_expr| blk: {
             const result_ty = try @TypeOf(self.*).lowerExprType(self, try_expr.expr);
             break :blk switch (self.mb.types.items[result_ty]) {
@@ -1729,12 +1729,25 @@ pub fn lowerStringBytesExpr(self: anytype, object: *sir.Expr) LowerError!lir.Val
     } }, slice_ty);
 }
 
-pub fn lowerStringFromExpr(self: anytype, bytes: *sir.Expr) LowerError!lir.ValueId {
+pub fn lowerStringFromExpr(self: anytype, expr: *sir.Expr, bytes: *sir.Expr) LowerError!lir.ValueId {
     const cleanup_start = self.ownership.cleanup_entries.items.len;
+    const result_ty = try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id);
+    if (result_ty == self.mb.string_type) {
+        const original = switch (bytes.*) {
+            .string_bytes => |value| value,
+            else => return error.LowerInvariantViolation,
+        };
+        const value = try self.lowerExpr(original);
+        const result = try @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.string_copy), &.{value}, self.mb.string_type);
+        try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "string clone");
+        return result;
+    }
     const bytes_value = try self.lowerExpr(bytes);
     const bytes_ty = try self.mb.lowerSliceType(.int, "u8");
     const bytes_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, bytes_value, bytes_ty);
-    const result = try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.string_from_bytes_into), &.{bytes_ptr});
+    const result_ptr = try self.emit(.{ .stack_alloc = result_ty }, result_ty);
+    _ = try @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.string_from_bytes_checked_into), &.{ result_ptr, bytes_ptr }, self.mb.void_type);
+    const result = try self.emit(.{ .load = result_ptr }, result_ty);
     try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "string call");
     return result;
 }
@@ -1771,12 +1784,19 @@ pub fn lowerStringFindExpr(self: anytype, contains: sir.StringContains, abi_name
     return result;
 }
 
-pub fn lowerStringSliceExpr(self: anytype, slice: sir.StringSlice) LowerError!lir.ValueId {
+pub fn lowerStringSliceExpr(self: anytype, expr: *sir.Expr, slice: sir.StringSlice) LowerError!lir.ValueId {
     const object = try self.lowerExpr(slice.object);
     const start = try @TypeOf(self.*).lowerExprForTarget(self, slice.start, self.mb.i64_type);
     const end = try @TypeOf(self.*).lowerExprForTarget(self, slice.end, self.mb.i64_type);
     const object_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, object, self.mb.string_type);
-    const result = try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.string_slice_into), &.{ object_ptr, start, end });
+    const result_ty = try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id);
+    const result = if (result_ty == self.mb.string_type)
+        try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.string_slice_into), &.{ object_ptr, start, end })
+    else blk: {
+        const result_ptr = try self.emit(.{ .stack_alloc = result_ty }, result_ty);
+        _ = try @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.string_try_slice_checked_into), &.{ result_ptr, object_ptr, start, end }, self.mb.void_type);
+        break :blk try self.emit(.{ .load = result_ptr }, result_ty);
+    };
     try @TypeOf(self.*).dropTemporaryStringReceiver(self, slice.object, object);
     return result;
 }

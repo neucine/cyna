@@ -181,6 +181,9 @@ void cyna_runtime_tracked_free(void *ptr);
 CynaDense *cyna_dense_from_owned_parts(const CynaTypeDesc *elem_desc, unsigned char *data, int64_t len, int64_t cap);
 
 CynaString cyna_runtime_string_new_uninit(int64_t len);
+int cyna_runtime_utf8_valid(const unsigned char *ptr, size_t len);
+int cyna_runtime_utf8_first_issue(const unsigned char *ptr, size_t len, size_t *offset);
+CynaString cyna_runtime_string_from_host_lossy(const char *ptr, int64_t len);
 CynaString cyna_string_from_bytes(CynaBytes bytes);
 CynaString cyna_string_copy(CynaString value);
 CynaString cyna_string_share(CynaString value);
@@ -190,6 +193,7 @@ void cyna_string_release_at(const CynaString *value);
 CynaString cyna_string_slice(CynaString value, int64_t start, int64_t end);
 void cyna_string_from_bytes_into(CynaString *dst, const CynaBytes *bytes);
 void cyna_string_slice_into(CynaString *dst, const CynaString *value, int64_t start, int64_t end);
+void cyna_string_try_slice_checked_into(void *out, const CynaString *value, int64_t start, int64_t end);
 void cyna_string_find_into(CynaOptionalI64 *dst, const char *string_ptr, int64_t string_len, const char *needle_ptr, int64_t needle_len);
 void cyna_string_rfind_into(CynaOptionalI64 *dst, const char *string_ptr, int64_t string_len, const char *needle_ptr, int64_t needle_len);
 CynaString cyna_runtime_fmt_empty(void);

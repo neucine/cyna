@@ -1273,16 +1273,18 @@ test "clone indices and string conversion materialize owner results" {
         \\    const indices = slots.indices();
         \\    return indices.len() as i32;
         \\}
-        \\fn text_count(): i32 {
-        \\    const text = string.from("hi".bytes());
-        \\    return text.len() as i32;
+        \\fn text_result(): string!Utf8Error {
+        \\    return string.from("hi".bytes());
         \\}
     ;
-    const tokens = try compiler.lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try compiler.parser.parse(allocator, "effect_fresh_builtins.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try compiler.sema.buildSir(allocator, "effect_fresh_builtins.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "effect_fresh_builtins.cy", loaded.program);
     defer module.deinit(allocator);
     try module.verifyValueActions();
     try trace.verifyModule(allocator, &module);
@@ -1323,7 +1325,7 @@ test "clone indices and string conversion materialize owner results" {
         try std.testing.expectError(error.InvalidEffectFlow, trace.verifyModule(allocator, &module));
         entry.metadata.checked_effect = record;
     }
-    try std.testing.expectEqual(@as(usize, 3), count);
+    try std.testing.expectEqual(@as(usize, 4), count);
 }
 
 test "owner aggregate constructors materialize after child transfers" {

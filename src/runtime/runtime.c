@@ -992,11 +992,138 @@ void cyna_trace_message_abi(CynaString *out, CynaTraceContext *context, const Cy
 #endif
 }
 
+int cyna_runtime_utf8_valid(const unsigned char *ptr, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        unsigned char b0 = ptr[i];
+        if (b0 <= 0x7f) {
+            i += 1;
+            continue;
+        }
+        if ((b0 & 0xe0u) == 0xc0u) {
+            if (i + 1 >= len) return 0;
+            unsigned char b1 = ptr[i + 1];
+            if ((b1 & 0xc0u) != 0x80u) return 0;
+            if (b0 < 0xc2u) return 0;
+            i += 2;
+            continue;
+        }
+        if ((b0 & 0xf0u) == 0xe0u) {
+            if (i + 2 >= len) return 0;
+            unsigned char b1 = ptr[i + 1];
+            unsigned char b2 = ptr[i + 2];
+            if ((b1 & 0xc0u) != 0x80u || (b2 & 0xc0u) != 0x80u) return 0;
+            if (b0 == 0xe0u && b1 < 0xa0u) return 0;
+            if (b0 == 0xedu && b1 >= 0xa0u) return 0;
+            i += 3;
+            continue;
+        }
+        if ((b0 & 0xf8u) == 0xf0u) {
+            if (i + 3 >= len) return 0;
+            unsigned char b1 = ptr[i + 1];
+            unsigned char b2 = ptr[i + 2];
+            unsigned char b3 = ptr[i + 3];
+            if ((b1 & 0xc0u) != 0x80u || (b2 & 0xc0u) != 0x80u || (b3 & 0xc0u) != 0x80u) return 0;
+            if (b0 == 0xf0u && b1 < 0x90u) return 0;
+            if (b0 > 0xf4u) return 0;
+            if (b0 == 0xf4u && b1 >= 0x90u) return 0;
+            i += 4;
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+int cyna_runtime_utf8_first_issue(const unsigned char *ptr, size_t len, size_t *offset) {
+    size_t i = 0;
+    while (i < len) {
+        unsigned char first = ptr[i];
+        if (first < 0x80u) { i++; continue; }
+        *offset = i;
+        if (first == 0xc0u || first == 0xc1u) return 3;
+        if (first < 0xc2u || first > 0xf4u) return first > 0xf4u ? 5 : 0;
+        size_t width = first < 0xe0u ? 2u : first < 0xf0u ? 3u : 4u;
+        for (size_t j = 1; j < width && i + j < len; j++) {
+            if ((ptr[i + j] & 0xc0u) != 0x80u) return 1;
+        }
+        if (len - i < width) return 2;
+        unsigned char second = ptr[i + 1];
+        if ((first == 0xe0u && second < 0xa0u) ||
+            (first == 0xf0u && second < 0x90u)) return 3;
+        if (first == 0xedu && second >= 0xa0u) return 4;
+        if (first == 0xf4u && second >= 0x90u) return 5;
+        i += width;
+    }
+    *offset = len;
+    return -1;
+}
+
+
+static size_t cyna_valid_utf8_unit(const unsigned char *ptr, size_t remaining) {
+    const unsigned char first = ptr[0];
+    size_t width = first < 0x80u ? 1u : first < 0xe0u ? 2u : first < 0xf0u ? 3u : 4u;
+    if (width > remaining) return 0;
+    return cyna_runtime_utf8_valid(ptr, width) ? width : 0;
+}
+
+CynaString cyna_runtime_string_from_host_lossy(const char *ptr, int64_t len) {
+    if (len < 0) cyna_abort();
+    const unsigned char *bytes = (const unsigned char *)ptr;
+    const size_t length = (size_t)len;
+    size_t output_length = 0;
+    for (size_t i = 0; i < length;) {
+        size_t width = cyna_valid_utf8_unit(bytes + i, length - i);
+        size_t increment = width == 0 ? 3u : width;
+        if (output_length > (size_t)INT64_MAX - increment) cyna_abort();
+        output_length += increment;
+        i += width == 0 ? 1u : width;
+    }
+    CynaString out = cyna_runtime_string_new_uninit((int64_t)output_length);
+    size_t written = 0;
+    for (size_t i = 0; i < length;) {
+        size_t width = cyna_valid_utf8_unit(bytes + i, length - i);
+        if (width == 0) {
+            memcpy((char *)out.ptr + written, "\xef\xbf\xbd", 3);
+            written += 3;
+            i += 1;
+        } else {
+            memcpy((char *)out.ptr + written, bytes + i, width);
+            written += width;
+            i += width;
+        }
+    }
+    return out;
+}
+
 CynaString cyna_string_from_bytes(CynaBytes bytes) {
     if (bytes.len < 0) cyna_abort();
     CynaString out = cyna_runtime_string_new_uninit(bytes.len);
     if (bytes.len != 0) memcpy((char *)out.ptr, bytes.ptr, (size_t)bytes.len);
     return out;
+}
+
+typedef struct {
+    uint8_t is_ok;
+    CynaString ok;
+    int32_t err;
+    CynaTraceHandle trace;
+} CynaResultStringUtf8Error;
+
+void cyna_string_from_bytes_checked_into(CynaResultStringUtf8Error *out, const CynaBytes *bytes) {
+    if (bytes->len < 0) cyna_abort();
+    out->trace = (CynaTraceHandle){0};
+    size_t offset = 0;
+    int issue = cyna_runtime_utf8_first_issue((const unsigned char *)bytes->ptr, (size_t)bytes->len, &offset);
+    if (issue >= 0) {
+        out->is_ok = 1;
+        out->ok = (CynaString){ .ptr = NULL, .len = 0 };
+        out->err = issue;
+        return;
+    }
+    out->is_ok = 0;
+    out->ok = cyna_string_from_bytes(*bytes);
+    out->err = 0;
 }
 
 void cyna_string_from_bytes_into(CynaString *dst, const CynaBytes *bytes) {
@@ -1217,6 +1344,9 @@ CynaOptionalI64 cyna_string_rfind(const char *string_ptr, int64_t string_len, co
 CynaString cyna_string_slice(CynaString value, int64_t start, int64_t end) {
     int64_t len = cyna_string_logical_len(value);
     if (start < 0 || end < start || end > len) cyna_abort();
+    /* A slice of a valid UTF-8 string must begin and end at character boundaries. */
+    if ((start < len && ((unsigned char)value.ptr[start] & 0xc0) == 0x80) ||
+        (end < len && ((unsigned char)value.ptr[end] & 0xc0) == 0x80)) cyna_abort();
     CynaString out = cyna_runtime_string_new_uninit(end - start);
     if (end != start) memcpy((char *)out.ptr, value.ptr + start, (size_t)(end - start));
     return out;
@@ -1224,6 +1354,30 @@ CynaString cyna_string_slice(CynaString value, int64_t start, int64_t end) {
 
 void cyna_string_slice_into(CynaString *dst, const CynaString *value, int64_t start, int64_t end) {
     *dst = cyna_string_slice(*value, start, end);
+}
+
+typedef struct {
+    uint8_t is_ok;
+    CynaString ok;
+    int32_t err;
+    CynaTraceHandle trace;
+} CynaResultStringSliceError;
+
+void cyna_string_try_slice_checked_into(void *raw_out, const CynaString *value, int64_t start, int64_t end) {
+    CynaResultStringSliceError *out = (CynaResultStringSliceError *)raw_out;
+    int64_t len = cyna_string_logical_len(*value);
+    out->trace = (CynaTraceHandle){0};
+    if (start < 0 || end < start || end > len ||
+        (start < len && ((unsigned char)value->ptr[start] & 0xc0) == 0x80) ||
+        (end < len && ((unsigned char)value->ptr[end] & 0xc0) == 0x80)) {
+        out->is_ok = 1;
+        out->ok = (CynaString){ .ptr = NULL, .len = 0 };
+        out->err = 0;
+        return;
+    }
+    out->is_ok = 0;
+    out->ok = cyna_string_slice(*value, start, end);
+    out->err = 0;
 }
 
 void cyna_string_find_into(CynaOptionalI64 *dst, const char *string_ptr, int64_t string_len, const char *needle_ptr, int64_t needle_len) {

@@ -183,6 +183,20 @@ test "plain result return transfers an owned success payload" {
     try expectNamedNative("plain_result_owned_success", source, 4);
 }
 
+test "catch and try narrow owned dense success values without losing ownership" {
+    const source =
+        \\enum Failure { bad; }
+        \\fn make(): [:]u8!Failure { return [4, 7]; }
+        \\fn forward(): [:]u8!Failure { return try make(); }
+        \\fn main(): i32 {
+        \\    const first = make() catch (code) { return 1; };
+        \\    const second = forward() catch (code) { return 2; };
+        \\    return first[0] as i32 * 10 + second[1] as i32;
+        \\}
+    ;
+    try expectNamedNative("result_owned_dense_narrowing", source, 47);
+}
+
 test "error free bang return normalizes to its success type" {
     const source =
         \\fn value(): i32! { return 6; }

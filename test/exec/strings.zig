@@ -2,13 +2,67 @@ const std = @import("std");
 const compat = @import("cyna").compat;
 
 const helpers = @import("../helpers.zig");
+
+test "read_file reports malformed UTF-8" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "invalid.txt", .data = "A\xffB" });
+    const path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "invalid.txt");
+    defer std.testing.allocator.free(path);
+    const literal = try helpers.cynaPathLiteralAlloc(std.testing.allocator, path);
+    defer std.testing.allocator.free(literal);
+    const source = try std.fmt.allocPrint(std.testing.allocator,
+        \\import std.fs;
+        \\import {{ FsError }} from std.fs;
+        \\fn main(): i32 {{
+        \\    const text = fs.read_file("{s}") catch (code) {{
+        \\        if code == FsError.invalid_utf8 {{ return 0; }}
+        \\        return 2;
+        \\    }};
+        \\    const ignored = text;
+        \\    return 1;
+        \\}}
+    , .{literal});
+    defer std.testing.allocator.free(source);
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "read_file_invalid_utf8.cy", source, 0);
+}
+
+test "std.utf8 reports the first malformed sequence and offset" {
+    const source =
+        \\import std.utf8;
+        \\import { Utf8Error } from std.prelude;
+        \\fn main(): i32 {
+        \\    const valid: [4]u8 = [0x41, 0xe4, 0xb8, 0xad];
+        \\    if utf8.first_error(valid[..]) is issue {
+        \\        const unexpected = issue;
+        \\        return 1;
+        \\    }
+        \\    const overlong: [2]u8 = [0xc0, 0x80];
+        \\    if utf8.first_error(overlong[..]) is issue {
+        \\        if issue.offset != 0 { return 2; }
+        \\        if issue.reason != Utf8Error.overlong_encoding { return 3; }
+        \\    } else {
+        \\        return 4;
+        \\    }
+        \\    const truncated: [3]u8 = [0x41, 0xe4, 0xb8];
+        \\    if utf8.first_error(truncated[..]) is issue {
+        \\        if issue.offset != 1 { return 5; }
+        \\        if issue.reason != Utf8Error.truncated_sequence { return 6; }
+        \\        return 42;
+        \\    }
+        \\    return 7;
+        \\}
+        \\
+    ;
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_std_utf8_first_error.cy", source, 42);
+}
 const test_exec = @import("../support.zig");
 
 test "native string chars decodes Unicode scalars and retains temporary text" {
     const source =
         \\fn main(): i32 {
         \\    var count: i32 = 0;
-        \\    for ch in string.from("A中😀é".bytes()).chars() {
+        \\    for ch in "A中😀é".chars() {
         \\        if count == 0 and ch != 'A' { return 1; }
         \\        if count == 1 and ch != '中' { return 2; }
         \\        if count == 2 and ch != '😀' { return 3; }
@@ -18,18 +72,16 @@ test "native string chars decodes Unicode scalars and retains temporary text" {
         \\    }
         \\    if count != 5 { return 6; }
         \\    for ignored in "".chars() { return 7; }
-        \\    const raw: [4]u8 = [0xff, 0xc0, 0x80, 0x41];
-        \\    var replacements: i32 = 0;
-        \\    for ch in string.from(raw[..]).chars() {
-        \\        if replacements < 3 and ch != '\u{FFFD}' { return 11; }
-        \\        if replacements == 3 and ch != 'A' { return 12; }
-        \\        replacements = replacements + 1;
-        \\    }
-        \\    if replacements != 4 { return 13; }
         \\    if (0x10ffff as? char) is none { return 8; }
         \\    if (0xd800 as? char) is value { return 9; }
         \\    if (0x110000 as? char) is value { return 10; }
-        \\    return 42;
+        \\    const raw: [4]u8 = [0xff, 0xc0, 0x80, 0x41];
+        \\    const invalid = string.from(raw[..]) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 42;
+        \\    };
+        \\    const rejected = invalid;
+        \\    return 13;
         \\}
         \\
     ;
@@ -142,7 +194,7 @@ test "native copy string preserves contents for runtime strings" {
 test "native string rfind and slice work" {
     const source =
         \\fn main(): i32 {
-        \\    const text = string.from("alpha beta alpha".bytes());
+        \\    const text = "alpha beta alpha";
         \\    const part = text.slice(6, 10);
         \\    if part != "beta" {
         \\        return 1;
@@ -162,7 +214,7 @@ test "native string rfind and slice work" {
         \\    if empty != "" {
         \\        return 5;
         \\    }
-        \\    const temp = string.from("012345".bytes()).slice(2, 5);
+        \\    const temp = "012345".slice(2, 5);
         \\    if temp != "234" {
         \\        return 6;
         \\    }
@@ -174,6 +226,33 @@ test "native string rfind and slice work" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_string_rfind_slice.cy", source, 42);
 }
 
+test "native string try_slice reports invalid UTF-8 boundaries" {
+    const source =
+        \\fn main(): i32 {
+        \\    const text = "A中B😀";
+        \\    const middle = text.try_slice(1, 4) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 1;
+        \\    };
+        \\    if middle != "中" { return 2; }
+        \\    const whole = text.try_slice(0, text.len()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 3;
+        \\    };
+        \\    if whole != text { return 4; }
+        \\    const split = text.try_slice(1, 3) catch (problem) {
+        \\        if problem == SliceError.invalid_boundary { return 42; }
+        \\        return 5;
+        \\    };
+        \\    const unexpected = split;
+        \\    return 6;
+        \\}
+        \\
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_string_try_slice.cy", source, 42);
+}
+
 test "native projected list copy preserves string elements" {
     const source =
         \\struct Holder {
@@ -182,7 +261,7 @@ test "native projected list copy preserves string elements" {
         \\
         \\fn main(): i32 {
         \\    var values: List<string> = list<string>();
-        \\    values.push(string.from("Main".bytes()));
+        \\    values.push("Main");
         \\
         \\    const holder = Holder { values: values };
         \\    const copied = Holder { values: holder.values.clone() };
@@ -242,11 +321,11 @@ test "native struct field list string index bytes compares by content" {
         \\        return false;
         \\    }
         \\
-        \\    fn add(self: &Pool, value: []const u8): void {
+        \\    fn add(self: &Pool, value: []const u8): void!Utf8Error {
         \\        if self.contains(value) {
         \\            return;
         \\        }
-        \\        const symbol = string.from(value);
+        \\        const symbol = try string.from(value);
         \\        self.symbols.push(symbol);
         \\        drop symbol;
         \\    }
@@ -254,17 +333,26 @@ test "native struct field list string index bytes compares by content" {
         \\
         \\fn main(): i32 {
         \\    var pool = Pool { symbols: list<string>() };
-        \\    pool.add("abc".bytes());
-        \\    pool.add("abc".bytes());
-        \\    pool.add("def".bytes());
-        \\    if not pool.contains("abc".bytes()) {
+        \\    pool.add("abc".bytes()) catch (problem) {
+        \\        const ignored = problem;
         \\        return 1;
+        \\    };
+        \\    pool.add("abc".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 2;
+        \\    };
+        \\    pool.add("def".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 3;
+        \\    };
+        \\    if not pool.contains("abc".bytes()) {
+        \\        return 4;
         \\    }
         \\    if pool.contains("xyz".bytes()) {
-        \\        return 2;
+        \\        return 5;
         \\    }
         \\    if pool.symbols.len() != 2 {
-        \\        return 3;
+        \\        return 6;
         \\    }
         \\    pool.symbols.clear();
         \\    return 42;
@@ -323,7 +411,7 @@ test "native union string payload switch through list index does not drop source
         \\    fn text_into(self: &Table, index: u16, out: &string): void!E {
         \\        switch self.entries[index as usize] {
         \\        .text(value) => {
-        \\            out = string.from(value.bytes());
+        \\            out = value.clone();
         \\            return;
         \\        }
         \\        _ => { throw E.bad; }
@@ -361,9 +449,9 @@ test "native union string payload switch through list index does not drop source
         \\fn main(): i32 {
         \\    var table = Table {
         \\        entries: list_from<Entry>([:]Entry [
-        \\            .text(string.from("Main".bytes())),
+        \\            .text("Main"),
         \\            .alias(0),
-        \\            .text(string.from("I".bytes())),
+        \\            .text("I"),
         \\            .pair(Pair { left: 0, right: 2 }),
         \\        ]),
         \\    };
@@ -557,15 +645,18 @@ test "native for loop observes successive runtime string list items" {
 
 test "native string_from copies byte slice into owned string" {
     const source =
-        \\fn build(): string {
+        \\fn build(): string!Utf8Error {
         \\    var bytes: [:]u8 = [65, 66, 67];
-        \\    const text = string.from(bytes[..]);
+        \\    const text = try string.from(bytes[..]);
         \\    bytes[0] = 90;
         \\    return text;
         \\}
         \\
         \\fn main(): i32 {
-        \\    const text = build();
+        \\    const text = build() catch (problem) {
+        \\        const ignored = problem;
+        \\        return 1;
+        \\    };
         \\    if text == "ABC" {
         \\        return 42;
         \\    }
@@ -619,12 +710,12 @@ test "native borrowed iterator preserves list optional strings across exits" {
         \\fn main(): i32 {
         \\    var entries = list<Entry>();
         \\    assert(not contains(&entries, "header"));
-        \\    entries.push(Entry { name: string.from("header".bytes()) });
+        \\    entries.push(Entry { name: "header" });
         \\    assert(contains(&entries, "header"));
         \\    assert(not contains(&entries, "Header"));
         \\    if entries[0].name is name { assert(name == "header"); } else { assert(false); }
         \\    entries.push(Entry { name: none });
-        \\    entries.push(Entry { name: string.from("footer".bytes()) });
+        \\    entries.push(Entry { name: "footer" });
         \\    var repeat = 0;
         \\    while repeat < 3 {
         \\        assert(contains(&entries, "header"));
@@ -654,7 +745,7 @@ test "native borrowed iterator preserves custom hook elements across repeated bi
         \\    @syntax.iter_item fn element(self: &const Bag<T>, cursor: usize): &const T { return &self.values[cursor]; }
         \\}
         \\fn main(): i32 {
-        \\    var bag = Bag<Entry> { values: [Entry { name: string.from("kept".bytes()) }, Entry { name: none }] };
+        \\    var bag = Bag<Entry> { values: [Entry { name: "kept" }, Entry { name: none }] };
         \\    var visits = 0;
         \\    for entry in &bag {
         \\        if entry.name is name { assert(name == "kept"); }
@@ -675,11 +766,11 @@ test "native borrowed iterator preserves fixed dense and slice elements" {
     const source =
         \\struct Entry { name: ?string; }
         \\fn temporary(): [2]Entry {
-        \\    return [Entry { name: string.from("temporary".bytes()) }, Entry { name: none }];
+        \\    return [Entry { name: "temporary" }, Entry { name: none }];
         \\}
         \\fn main(): i32 {
-        \\    var fixed: [2]Entry = [Entry { name: string.from("fixed".bytes()) }, Entry { name: none }];
-        \\    var dense: [:]Entry = [Entry { name: string.from("dense".bytes()) }, Entry { name: none }];
+        \\    var fixed: [2]Entry = [Entry { name: "fixed" }, Entry { name: none }];
+        \\    var dense: [:]Entry = [Entry { name: "dense" }, Entry { name: none }];
         \\    var repeat = 0;
         \\    while repeat < 3 {
         \\        for entry in fixed { if entry.name is name { assert(name == "fixed"); } }

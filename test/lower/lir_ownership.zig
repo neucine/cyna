@@ -16,6 +16,30 @@ const lowerModuleWithOptions = compiler.lower.lowerModuleWithOptions;
 
 const lir_support = @import("lir_support.zig");
 
+test "LIR transfers owned result success through catch and try narrowing" {
+    const source =
+        \\enum Failure { bad; }
+        \\fn make(): [:]u8!Failure { return [4, 7]; }
+        \\fn forward(): [:]u8!Failure { return try make(); }
+        \\fn main(): i32 {
+        \\    const bytes = forward() catch (code) { return 1; };
+        \\    return bytes[0] as i32;
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_owned_result_narrowing.cy", source);
+    defer std.testing.allocator.free(text);
+    const forward_start = std.mem.indexOf(u8, text, "_forward(") orelse return error.TestUnexpectedResult;
+    const main_start = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const forward_body = text[forward_start..main_start];
+    const main_body = text[main_start..];
+    errdefer std.debug.print("Forward and main LIR:\n{s}\n", .{text[forward_start..]});
+    try std.testing.expect(std.mem.indexOf(u8, forward_body, "extract_result ok") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "extract_result ok") != null);
+    try std.testing.expect(std.mem.indexOf(u8, forward_body, "call cyna_copy_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_copy_") == null);
+}
+
 test "LIR borrows string bytes receiver loaded from sequence view index place" {
     const source =
         \\struct Pool {
@@ -72,9 +96,12 @@ test "LIR shares string backing for plain value flow" {
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_plain_flow_shares.cy", source);
     defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_share_into(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_share_into(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") == null);
 }
 
 test "LIR lowers explicit string clone to distinct backing copy" {
@@ -91,8 +118,11 @@ test "LIR lowers explicit string clone to distinct backing copy" {
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_explicit_copy.cy", source);
     defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "string_from") != null or std.mem.indexOf(u8, text, "call cyna_string_from") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") != null);
 }
 
 test "LIR stores strings in list through descriptor copy without deep string copy" {
@@ -108,12 +138,15 @@ test "LIR stores strings in list through descriptor copy without deep string cop
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_list_storage_shares.cy", source);
     defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "dense_push") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "type_desc string") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_share_into(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_release_at(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "_push(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "type_desc string") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_share_into(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_release_at(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") == null);
 }
 
 test "LIR stores strings in set and map through descriptor copy without deep string copy" {
@@ -133,13 +166,16 @@ test "LIR stores strings in set and map through descriptor copy without deep str
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_set_map_storage_shares.cy", source);
     defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_fn_") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_insert") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "type_desc string") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_share_into(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_release_at(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_fn_") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "_index_set(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "type_desc string") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_share_into(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_release_at(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") == null);
 }
 
 test "LIR treats fixed arrays of strings as structural shared values" {
@@ -157,12 +193,15 @@ test "LIR treats fixed arrays of strings as structural shared values" {
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_fixed_array_structural_share.cy", source);
     defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "[2]string") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "make_array(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "type_desc [2]string") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_copy_") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_share_into(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_release_at(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "[2]string") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "make_array(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "type_desc [2]string") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_copy_") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_share_into(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_release_at(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") == null);
 }

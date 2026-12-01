@@ -277,7 +277,10 @@ struct Parser {
             const byte = source[self.pos];
             if byte == quote {
                 self.pos = self.pos + 1;
-                return string.from(decoded.view());
+                return string.from(decoded.view()) catch (code) {
+                    const ignored = code;
+                    throw Error.invalid_utf8;
+                };
             }
 
             if byte == backslash {
@@ -382,7 +385,7 @@ struct Parser {
         }
 
         return Number {
-            spelling: string.from(source[start..self.pos])
+            spelling: self.text.slice(start, self.pos)
         };
     }
 
@@ -545,7 +548,11 @@ pub fn parse(text: string): Value ! Error {
 
 pub fn parse_bytes(text: []const u8): Value ! Error {
     try validate_utf8_bytes(text);
-    return try parse(string.from(text));
+    const decoded = string.from(text) catch (code) {
+        const ignored = code;
+        throw Error.invalid_utf8;
+    };
+    return try parse(decoded);
 }
 
 pub fn validate(text: string): void ! Error {
@@ -710,7 +717,11 @@ pub fn encode(value: &const Value): string {
         pretty: false
     };
     encoder.emit_value(value, 0);
-    return string.from(encoder.out.view());
+    return string.from(encoder.out.view()) catch (code) {
+        const ignored = code;
+        panic("JSON encoder produced invalid UTF-8");
+        return "";
+    };
 }
 
 pub fn encode_pretty(value: &const Value): string {
@@ -719,5 +730,9 @@ pub fn encode_pretty(value: &const Value): string {
         pretty: true
     };
     encoder.emit_value(value, 0);
-    return string.from(encoder.out.view());
+    return string.from(encoder.out.view()) catch (code) {
+        const ignored = code;
+        panic("JSON encoder produced invalid UTF-8");
+        return "";
+    };
 }

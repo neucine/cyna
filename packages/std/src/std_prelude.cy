@@ -5,6 +5,24 @@ pub extern c fn print_newline(): void;
 @concurrency.trusted_extern
 pub extern c fn panic(message: string): void;
 
+pub enum Utf8Error: i32 {
+    invalid_leading_byte = 0,
+    invalid_continuation_byte,
+    truncated_sequence,
+    overlong_encoding,
+    surrogate_code_point,
+    code_point_out_of_range,
+}
+
+pub struct Utf8Issue {
+    pub offset: usize;
+    pub reason: Utf8Error;
+}
+
+pub enum SliceError: i32 {
+    invalid_boundary = 0,
+}
+
 pub protocol Eq {
     fn eq(self: &const Self, other: &const Self): bool;
 }
@@ -19,7 +37,7 @@ pub protocol Clone {
 
 impl string: Clone {
     fn clone(self: &const string): string {
-        return string.from(self.bytes());
+        return self.clone();
     }
 }
 
@@ -87,26 +105,17 @@ fn decode_char_at(text: string, index: usize): DecodedChar {
         width = 4;
         scalar = (first & 0x07) as u32;
     } else {
-        return {
-            value: '\u{FFFD}',
-            width: 1
-        };
+        panic("string contains an invalid UTF-8 leading byte");
     }
 
     if index + width > bytes.len() {
-        return {
-            value: '\u{FFFD}',
-            width: 1
-        };
+        panic("string ends inside a UTF-8 sequence");
     }
     var offset: usize = 1;
     while offset < width {
         const next = bytes[index + offset];
         if not continuation_byte(next) {
-            return {
-                value: '\u{FFFD}',
-                width: 1
-            };
+            panic("string contains an invalid UTF-8 continuation byte");
         }
         scalar = (scalar << 6) | ((next & 0x3f) as u32);
         offset = offset + 1;
@@ -115,20 +124,11 @@ fn decode_char_at(text: string, index: usize): DecodedChar {
     if (width == 2 and scalar < 0x80) or
     (width == 3 and scalar < 0x800) or
     (width == 4 and scalar < 0x10000) {
-        return {
-            value: '\u{FFFD}',
-            width: 1
-        };
-    }
-    if scalar as? char is result {
-        return {
-            value: result,
-            width: width
-        };
+        panic("string contains an overlong UTF-8 sequence");
     }
     return {
-        value: '\u{FFFD}',
-        width: 1
+        value: scalar as char,
+        width: width
     };
 }
 

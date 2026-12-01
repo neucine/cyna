@@ -21,7 +21,7 @@ fn main(): i32 {
         const ignored = code;
         return 4;
     };
-    const input: Payload = .text(string.from("hello".bytes()));
+    const input: Payload = .text("hello".clone());
     const task = group.spawn(worker, input) catch (code) {
         const ignored = code;
         group.cancel_and_wait();

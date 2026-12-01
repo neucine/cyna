@@ -7,6 +7,7 @@ pub enum FsError: i32 {
     invalid_path,
     io_error,
     invalid_mode,
+    invalid_utf8,
 }
 
 pub enum DirEntryKind: i32 {

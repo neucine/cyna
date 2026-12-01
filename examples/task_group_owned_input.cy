@@ -9,7 +9,7 @@ fn main(): i32 {
         const ignored = init_problem;
         return 3;
     };
-    const task = group.spawn(worker, string.from("hello".bytes())) catch (spawn_problem) {
+    const task = group.spawn(worker, "hello".clone()) catch (spawn_problem) {
         const ignored = spawn_problem;
         group.cancel_and_wait();
         return 2;

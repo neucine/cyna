@@ -2192,6 +2192,12 @@ This section defines the language semantics of `string`. Representation choices
 such as reference counting, immortal literal storage, substring sharing, or
 interning are implementation details as long as they preserve the rules below.
 
+Every `string` contains valid UTF-8. The invariant covers literals,
+interpolation, clones, slices, standard-library results, and values crossing a
+host boundary. Arbitrary bytes use byte slices or byte containers. A host value
+that cannot be represented as UTF-8 must be converted explicitly rather than
+stored in `string` unchanged.
+
 ### 14.1 Core Semantic Model
 
 The core model is:
@@ -2424,6 +2430,7 @@ explicit about UTF-8.
 Core string surface:
 
 ```text
+string.from(bytes: []const u8) -> string ! Utf8Error
 len() -> usize
 is_empty() -> bool
 bytes() -> []const u8
@@ -2433,16 +2440,38 @@ contains(needle: string) -> bool
 find(needle: string) -> ?usize
 rfind(needle: string) -> ?usize
 slice(start: usize, end: usize) -> string
+try_slice(start: usize, end: usize) -> string ! SliceError
 ```
 
 Semantics for the byte-oriented surface:
 
-1. `bytes()` exposes the string's UTF-8 bytes as a read-only byte slice
-2. `find(...)` returns a byte index
-3. `rfind(...)` returns a byte index
-4. `slice(...)` is byte-range slicing in v1
-5. prefix/suffix/contains checks operate on byte-equal UTF-8 sequences
-6. these operations are defined by contents, not by string identity
+1. `string.from(bytes)` validates UTF-8 before creating an owned string
+2. `string.from(bytes)` returns the first malformed input's error category and
+   does not provide a permissive or trapping byte-to-string alternative
+3. `bytes()` exposes the string's UTF-8 bytes as a read-only byte slice
+4. `find(...)` returns a byte index
+5. `rfind(...)` returns a byte index
+6. `slice(...)` is byte-range slicing in v1
+7. `slice(...)` traps when an endpoint is outside the string or splits a UTF-8
+   character
+8. `try_slice(...)` has the same byte range and boundary rules but returns
+   `SliceError.invalid_boundary` for invalid endpoints
+9. prefix/suffix/contains checks operate on byte-equal UTF-8 sequences
+10. these operations are defined by contents, not by string identity
+
+`Utf8Error` has these cases:
+
+```text
+invalid_leading_byte
+invalid_continuation_byte
+truncated_sequence
+overlong_encoding
+surrogate_code_point
+code_point_out_of_range
+```
+
+An empty `slice(start, start)` is valid when `start` is a character boundary.
+An empty `try_slice(start, start)` follows the same rule.
 
 The long-term surface keeps byte-level and text-level operations visibly
 distinct. `bytes()` is the systems/protocol view. `chars()` iterates Unicode
@@ -2578,6 +2607,20 @@ Required rules:
 3. existing shared strings keep their previous contents
 4. `string + string` is a compile-time error; use interpolation or explicit
    formatting/builder APIs
+5. interpolation validates or preserves the string invariant; it does not
+   create malformed text
+
+Converting a byte slice to text is explicit:
+
+```cyna
+const text = string.from(bytes) catch (problem) {
+    return problem;
+};
+```
+
+Use `string.from` only when an owning string is required. `bytes` comes from a
+binary or foreign source. For existing text, use `clone()` to obtain distinct
+backing without revalidation. For valid text ranges, use `slice()`.
 
 ### 14.10 char Literals
 
@@ -2674,9 +2717,9 @@ user-perceived character or grapheme cluster. For example, a base letter plus a
 combining mark is two `char` values, and a flag emoji formed from regional
 indicator symbols is also multiple `char` values.
 The iterator owns a shared string value, so it remains valid when created from
-a temporary string. It decodes UTF-8 without allocating per element. If a
-byte-created string contains malformed UTF-8, each invalid leading byte yields
-`U+FFFD` and iteration advances by one byte.
+a temporary string. It decodes UTF-8 without allocating per element. Because
+every `string` is valid UTF-8, `chars()` does not substitute replacement
+characters for malformed input.
 
 ### 14.12 Performance Intent
 
@@ -2713,6 +2756,23 @@ such as `std.c.with_str(text, callback)`, which guarantees both termination and
 the temporary buffer's lifetime. A compiler may contextually adapt a static,
 NUL-free string literal when it can prove the same properties without
 allocation. Embedded NUL bytes are rejected for that adaptation.
+
+### 14.14 Host-Origin Text
+
+The first string migration converts host-origin text to a Cyna `string`
+lossily. Process arguments, environment names and values, current and
+executable paths, and directory-entry names replace each malformed byte
+sequence with `U+FFFD`. Valid text is unchanged.
+
+Lossy conversion means a returned native value may not identify the original
+file or process value when passed back to the host. Code that must preserve
+those values byte for byte must keep them as byte data until a later
+`OsString`/native-path API exists.
+
+Whole-file reads follow the same rule. `fs.read_file` returns
+`FsError.invalid_utf8` for malformed contents and does not return partial or
+replacement text. `fs.read_bytes` reads the same file without a UTF-8
+constraint.
 
 ## 15. Sequence, View, and Container Types
 

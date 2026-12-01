@@ -1502,12 +1502,12 @@ test "native module-private nominal descriptors preserve List payloads and clean
         \\union Token { text: string; empty; }
         \\pub fn second(): string {
         \\    var values = list<Visit>();
-        \\    values.push(Visit { id: 9, parent: string.from("fragment".bytes()), finish: false });
-        \\    values.push(Visit { id: 10, parent: string.from("discarded".bytes()), finish: true });
+        \\    values.push(Visit { id: 9, parent: "fragment", finish: false });
+        \\    values.push(Visit { id: 10, parent: "discarded", finish: true });
         \\    const discarded = values.pop();
         \\    assert(discarded.parent == "discarded");
         \\    var tokens = list<Token>();
-        \\    tokens.push(.text(string.from("owned union".bytes())));
+        \\    tokens.push(.text("owned union"));
         \\    const token = tokens.pop();
         \\    assert(token.text == "owned union");
         \\    const value = values.pop(); return value.parent;
