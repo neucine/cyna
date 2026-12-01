@@ -5014,8 +5014,8 @@ The type argument is known when the function is specialized. A known
 condition selects one arm before body checking; the other arm is discarded.
 The selected arm runs normally when the function is called. A later `else if`
 can use a runtime condition, in which case both of its reachable arms are
-checked. A transparent alias compares as its target, while distinct aliases,
-C ABI integer types, and `usize` keep their own identities.
+checked. A transparent alias compares as its target, while distinct
+aliases, C ABI integer types, and `usize` keep their own identities.
 
 All arms must parse. For a generic body with a type-dependent condition,
 semantic body checking happens at specialization. An unused generic may
