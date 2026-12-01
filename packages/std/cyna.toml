@@ -3,6 +3,41 @@ version = "0.1.2"
 src = "src"
 
 [[module]]
+name = "std.embedded.arch"
+path = "embedded/arch/mod.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.arch.barrier"
+path = "embedded/arch/barrier.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.arch.cpu"
+path = "embedded/arch/cpu.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.mmio"
+path = "embedded/mmio.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.hal"
+path = "embedded/hal/mod.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.hal.gpio"
+path = "embedded/hal/gpio.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.hal.uart"
+path = "embedded/hal/uart.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
 name = "std.prelude"
 path = "std_prelude.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
@@ -28,6 +63,11 @@ targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv
 [[module]]
 name = "std.io"
 path = "std_io.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
+
+[[module]]
+name = "std.fmt"
+path = "std_fmt.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
 
 [[module]]

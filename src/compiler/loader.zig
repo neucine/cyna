@@ -1457,10 +1457,10 @@ test "bundled manifests declare filesystem-backed modules" {
             saw_alloc = true;
         } else if (std.mem.eql(u8, module.module_name, "std.fs")) {
             saw_fs = true;
-        } else if (std.mem.eql(u8, module.module_name, "embedded.hal")) {
+        } else if (std.mem.eql(u8, module.module_name, "std.embedded.hal")) {
             saw_embedded_hal = true;
-            try std.testing.expect(std.mem.endsWith(u8, module.path, "/packages/embedded/src/hal/mod.cy") or std.mem.endsWith(u8, module.path, "\\packages\\embedded\\src\\hal\\mod.cy"));
-        } else if (std.mem.eql(u8, module.module_name, "embedded.hal.mmio")) {
+            try std.testing.expect(std.mem.endsWith(u8, module.path, "/packages/std/src/embedded/hal/mod.cy") or std.mem.endsWith(u8, module.path, "\\packages\\std\\src\\embedded\\hal\\mod.cy"));
+        } else if (std.mem.eql(u8, module.module_name, "std.embedded.mmio")) {
             saw_embedded_mmio = true;
         }
     }

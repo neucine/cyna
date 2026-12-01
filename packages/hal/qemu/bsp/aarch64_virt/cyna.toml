@@ -1,0 +1,8 @@
+name = "hal_qemu_aarch64_virt"
+version = "0.1.0"
+src = "src"
+
+[[module]]
+name = "hal_qemu_aarch64_virt.uart"
+path = "uart.cy"
+targets = ["aarch64-none-elf"]

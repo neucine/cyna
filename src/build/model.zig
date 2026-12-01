@@ -1135,6 +1135,8 @@ fn parseManifestFile(allocator: std.mem.Allocator, manifest_path: []const u8, di
         const key = std.mem.trim(u8, line[0..eq_index], " \t");
         const value = std.mem.trim(u8, line[eq_index + 1 ..], " \t");
 
+        if (section.kind == .module) continue;
+
         if (section.kind == .root) {
             try assignRootKey(diagnostic_context, allocator, manifest_path, &manifest, key, value, line_no);
         } else if (section.kind == .dependencies) {
@@ -1159,8 +1161,22 @@ fn parseManifestFile(allocator: std.mem.Allocator, manifest_path: []const u8, di
     return manifest;
 }
 
+pub fn resolveDependencyCSourcesWithDiagnostics(
+    allocator: std.mem.Allocator,
+    manifest_path: []const u8,
+    diagnostic_context: *diagnostics.Context,
+) !NativeSourceOptions {
+    var manifest = try parseManifestFile(allocator, manifest_path, diagnostic_context);
+    defer manifest.deinit(allocator);
+    var sources = try resolvedNativeSourceOptions(allocator, manifest.c_sources, null);
+    errdefer sources.deinit(allocator);
+    try absolutizeNativeSourceOptions(allocator, std.fs.path.dirname(manifest_path) orelse ".", &sources);
+    return sources;
+}
+
 const SectionKind = enum {
     root,
+    module,
     build,
     dependencies,
     test_section,
@@ -1175,6 +1191,7 @@ const Section = struct {
 };
 
 fn parseSection(diagnostic_context: *diagnostics.Context, manifest_path: []const u8, line: []const u8, line_no: usize) !Section {
+    if (std.mem.eql(u8, line, "[[module]]")) return .{ .kind = .module };
     if (line.len < 3 or line[line.len - 1] != ']') {
         try printManifestError(diagnostic_context, manifest_path, line_no, "malformed section header");
         return error.InvalidManifest;
@@ -2391,6 +2408,34 @@ test "manifest dependencies section is accepted by build parser" {
     defer target.deinit(std.testing.allocator);
 
     try std.testing.expectEqualStrings("app", target.name);
+}
+
+test "dependency C sources resolve from a module package without an entry" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/uart.cy", .data = "pub fn write(): void {}\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/bridge.c", .data = "void bridge(void) {}\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "manifest.toml", .data =
+        \\name = "board"
+        \\version = "0.1.0"
+        \\src = "src"
+        \\
+        \\[[module]]
+        \\name = "board.uart"
+        \\path = "uart.cy"
+        \\
+        \\[c]
+        \\sources = ["src/bridge.c"]
+    });
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "manifest.toml");
+    defer std.testing.allocator.free(manifest_path);
+    var diagnostics_context = diagnostics.Context.discarded();
+    var sources = try resolveDependencyCSourcesWithDiagnostics(std.testing.allocator, manifest_path, &diagnostics_context);
+    defer sources.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), sources.sources.len);
+    try std.testing.expect(std.mem.endsWith(u8, sources.sources[0], "/src/bridge.c") or
+        std.mem.endsWith(u8, sources.sources[0], "\\src\\bridge.c"));
 }
 
 test "manifest dependency inline table is accepted by build parser" {

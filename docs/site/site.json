@@ -105,6 +105,14 @@
           "link": "/std-alloc.html"
         },
         {
+          "text": "std.fmt",
+          "link": "/std-fmt.html"
+        },
+        {
+          "text": "std.embedded",
+          "link": "/std-embedded.html"
+        },
+        {
           "text": "std.testing",
           "link": "/std-testing.html"
         },

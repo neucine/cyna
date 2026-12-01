@@ -2,6 +2,28 @@ const std = @import("std");
 
 const helpers = @import("../helpers.zig");
 
+test "bounded formatting writes into caller storage" {
+    const source =
+        \\import std.fmt;
+        \\
+        \\fn main(): i32 {
+        \\    var buffer: [24]u8 = [];
+        \\    const max: u64 = 18446744073709551615;
+        \\    const count = fmt.u64_into(buffer[..], max) catch (code) { return 1; };
+        \\    if count != 20 or buffer[0] != 49 or buffer[19] != 53 { return 2; }
+        \\    const signed_count = fmt.i64_into(buffer[..], -9223372036854775807 - 1) catch (code) { return 3; };
+        \\    if signed_count != 20 or buffer[0] != 45 or buffer[19] != 56 { return 4; }
+        \\    var tiny: [1]u8 = [99];
+        \\    const failure = fmt.u64_into(tiny[..], 42) catch (code) => 0;
+        \\    if failure != 0 or tiny[0] != 99 { return 5; }
+        \\    const truth = fmt.bool_into(buffer[..], true) catch (code) { return 6; };
+        \\    if truth != 4 or buffer[0] != 116 { return 7; }
+        \\    return 42;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt", "native_bounded_fmt.cy", source, 42);
+}
+
 test "print and println support string bool and integer values" {
     const source =
         \\fn main(): i32 {

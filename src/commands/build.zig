@@ -364,16 +364,15 @@ pub fn attachDependencyCSources(
             if (selected_manifest) |package_manifest| {
                 if (!seen.contains(directory)) {
                     try seen.put(allocator, try allocator.dupe(u8, directory), {});
-                    var dependency = try build_model.resolveBuildTargetForConfigWithDiagnostics(
+                    var dependency_c_sources = try build_model.resolveDependencyCSourcesWithDiagnostics(
                         allocator,
                         package_manifest,
-                        null,
                         diagnostic_context,
                     );
-                    defer dependency.deinit(allocator);
-                    if (dependency.c_sources.sources.len != 0) {
-                        try groups.append(allocator, dependency.c_sources);
-                        dependency.c_sources = .{};
+                    defer dependency_c_sources.deinit(allocator);
+                    if (dependency_c_sources.sources.len != 0) {
+                        try groups.append(allocator, dependency_c_sources);
+                        dependency_c_sources = .{};
                     }
                 }
                 break;

@@ -6,6 +6,12 @@ import (
 	"testing"
 )
 
+func TestSafeFieldNameEscapesProtocol(t *testing.T) {
+	if got := safeFieldName("protocol"); got != "`protocol`" {
+		t.Fatalf("expected escaped Cyna keyword, got %q", got)
+	}
+}
+
 func TestGenerateCynaHandlesDerivesArraysClustersAccessAndEnums(t *testing.T) {
 	var out bytes.Buffer
 	if err := Convert(strings.NewReader(testSVD), &out, Options{}); err != nil {

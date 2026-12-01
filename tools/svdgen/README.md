@@ -1,11 +1,11 @@
 # Cyna SVD Generator
 
 `svdgen` converts CMSIS-SVD files into Cyna SoC modules that use
-`embedded.hal.mmio`.
+`std.embedded.mmio`.
 
 ```sh
 cd tools/svdgen
-go run . -i path/to/chip.svd -o ../../packages/embedded/src/soc/vendor/chip/device.cy -soc ChipName
+go run . -i path/to/chip.svd -o ../../packages/hal/vendor/soc/chip/src/device.cy -soc ChipName
 ```
 
 The generator emits a device module:
@@ -23,7 +23,6 @@ The generator emits a device module:
   and enumerated values
 - warnings for malformed SVD fields that overlap or exceed the register width
 
-The generated file is intended to be mapped by the package manifest under an
-`embedded.soc.*` module path. For a SoC with hand-written support files, keep the
-generated SVD output in a folder such as `soc/sifive/fe310/device.cy` and add
-other modules next to it.
+The generated file belongs to a vendor SoC package under `packages/hal`, with
+its own manifest and public module path. Keep the SVD input alongside it and
+add hand-written chip support in the same package when needed.

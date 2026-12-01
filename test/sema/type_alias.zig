@@ -32,7 +32,7 @@ test "generic type aliases lower through explicit type arguments" {
 
 test "embedded mmio width aliases are usable in declarative globals" {
     const source =
-        \\import embedded.hal.mmio;
+        \\import std.embedded.mmio;
         \\
         \\packed struct Status {
         \\    raw: u32;

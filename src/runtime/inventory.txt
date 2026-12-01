@@ -1,6 +1,5 @@
 # Shared checkout, source-build, test, and target-payload inputs.
 package std
-package embedded
 runtime src/runtime/runtime.c
 runtime src/runtime/failure_trace.c
 memory src/runtime/freestanding_mem.c

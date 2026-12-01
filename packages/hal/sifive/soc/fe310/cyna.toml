@@ -1,0 +1,8 @@
+name = "hal_sifive_fe310"
+version = "0.1.0"
+src = "src"
+
+[[module]]
+name = "hal_sifive_fe310.device"
+path = "device.cy"
+targets = ["riscv32-none-elf"]

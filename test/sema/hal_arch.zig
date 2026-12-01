@@ -3,14 +3,14 @@ const helpers = @import("../helpers.zig");
 
 test "embedded hal and arch modules are importable" {
     const source =
-        \\import embedded.hal;
-        \\import embedded.hal.gpio;
-        \\import embedded.hal.uart;
-        \\import embedded.hal.mmio;
-        \\import embedded.arch;
-        \\import { InterruptState } from embedded.arch;
-        \\import embedded.arch.barrier;
-        \\import embedded.arch.cpu;
+        \\import std.embedded.hal;
+        \\import std.embedded.hal.gpio;
+        \\import std.embedded.hal.uart;
+        \\import std.embedded.mmio;
+        \\import std.embedded.arch;
+        \\import { InterruptState } from std.embedded.arch;
+        \\import std.embedded.arch.barrier;
+        \\import std.embedded.arch.cpu;
         \\
         \\fn main(): i32 {
         \\    const state = InterruptState { raw: 42 };
@@ -23,8 +23,8 @@ test "embedded hal and arch modules are importable" {
 
 test "uart protocol can be implemented by a platform type" {
     const source =
-        \\import { HalError } from embedded.hal;
-        \\import { ByteWrite, ByteFlush, UartWrite } from embedded.hal.uart;
+        \\import { HalError } from std.embedded.hal;
+        \\import { ByteWrite, ByteFlush, UartWrite } from std.embedded.hal.uart;
         \\
         \\struct PlatformUart {
         \\    count: u8;
@@ -64,8 +64,8 @@ test "uart protocol can be implemented by a platform type" {
 
 test "gpio protocols support pin state and readable output contracts" {
     const source =
-        \\import { HalError } from embedded.hal;
-        \\import { InputPin, OutputPin, PinState, StatefulOutputPin, ToggleOutputPin } from embedded.hal.gpio;
+        \\import { HalError } from std.embedded.hal;
+        \\import { InputPin, OutputPin, PinState, StatefulOutputPin, ToggleOutputPin } from std.embedded.hal.gpio;
         \\
         \\struct LedPin {
         \\    high: bool;
@@ -125,7 +125,7 @@ test "gpio protocols support pin state and readable output contracts" {
 
 test "mmio register wrappers support generated register shapes" {
     const source =
-        \\import embedded.hal.mmio;
+        \\import std.embedded.mmio;
         \\
         \\packed struct TxData {
         \\    data: u8;
@@ -161,7 +161,7 @@ test "mmio register wrappers support generated register shapes" {
 
 test "nested register structs can be used through type qualification" {
     const source =
-        \\import embedded.hal.mmio;
+        \\import std.embedded.mmio;
         \\
         \\struct Uart0 {
         \\    pub packed struct Txdata {
@@ -187,7 +187,7 @@ test "nested register structs can be used through type qualification" {
 
 test "unambiguous nested register structs can use short type names" {
     const source =
-        \\import embedded.hal.mmio;
+        \\import std.embedded.mmio;
         \\
         \\struct Uart0 {
         \\    pub packed struct Txdata {
@@ -260,18 +260,19 @@ test "struct namespace constants are static members" {
 }
 
 test "generated fe310 soc module is importable" {
-    const source =
-        \\import embedded.soc.sifive.fe310;
-        \\
-        \\fn main(): i32 {
-        \\    if ((fe310.uart0.txdata.addr != 0) and (fe310.pmu.pmuwakepm[0].addr != 0)) {
-        \\        return 1;
-        \\    }
-        \\    return 0;
-        \\}
-    ;
-
-    try helpers.expectLoadedSemanticSuccessWithOptions(std.testing.allocator, "embedded_soc_fe310_importable", source, .{
+    const compiler = @import("cyna").compiler;
+    const allocator = std.testing.allocator;
+    const modules = try compiler.package.loadPackageModules(allocator, "packages/hal/sifive/soc/fe310");
+    defer {
+        for (modules) |module| module.deinit(allocator);
+        allocator.free(modules);
+    }
+    try std.testing.expectEqual(@as(usize, 1), modules.len);
+    try std.testing.expectEqualStrings("hal_sifive_fe310.device", modules[0].module_name);
+    var loaded = try compiler.loader.loadProgram(allocator, modules[0].path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSirWithOptions(allocator, "hal_sifive_fe310.device", loaded.program, .{
         .target = "riscv32-none-elf",
     });
+    defer module.deinit(allocator);
 }

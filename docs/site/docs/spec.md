@@ -6266,6 +6266,7 @@ Standard-library availability in the current repository:
 | --- | --- | --- |
 | `std.prelude` | Implemented | core targets |
 | `std.alloc` | Implemented, constrained | core targets |
+| `std.fmt` | Implemented, constrained | core targets; bounded formatting into caller-provided buffers |
 | `std.testing` | Implemented, constrained | core targets; used by `cyna test` |
 | `std.io` | Implemented, constrained | core targets; runtime writer callback plus byte reader/writer protocols and bounded helpers |
 | `std.mem` | Implemented, constrained | core targets; byte-slice utilities |
@@ -6279,6 +6280,10 @@ Standard-library availability in the current repository:
 | `std.sync` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
 | `std.string` | Reserved / planned | no shipped module yet; `string.chars()` is a built-in type method supplied by the prelude |
 | `std.c` | Reserved / planned | no shipped module yet |
+
+`std.embedded.arch`, `std.embedded.mmio`, and `std.embedded.hal` provide
+shared low-level facilities on their declared targets. SoC and board support
+are separate packages under `packages/hal`, not modules of `std`.
 
 “Core” and “hosted” are intended portability classes, not a promise that
 every target in that class already has a distribution archive. The compiler

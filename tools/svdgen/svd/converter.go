@@ -384,6 +384,9 @@ func safeIdentCase(name string, upper bool) string {
 		return "item"
 	}
 	ident := string(out)
+	if ident == "protocol" {
+		return "`protocol`"
+	}
 	if keywords[ident] {
 		return ident + "_"
 	}

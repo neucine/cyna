@@ -2,6 +2,7 @@ pub const diagnostics = @import("compiler/diagnostics.zig");
 pub const diagnostic_renderer = @import("compiler/diagnostic/renderer.zig");
 pub const diagnostic_sources = @import("compiler/diagnostic/source_registry.zig");
 pub const loader = @import("compiler/loader.zig");
+pub const package = @import("compiler/package.zig");
 pub const lexer = @import("compiler/lexer/lexer.zig");
 pub const lower = @import("compiler/lower/lower.zig");
 pub const lir = @import("compiler/lower/lir.zig");
