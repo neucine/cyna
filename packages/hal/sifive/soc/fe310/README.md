@@ -9,7 +9,7 @@ repository root:
 ```sh
 cd tools/svdgen
 go run . -i ../../packages/hal/sifive/soc/fe310/svd/fe310.svd \
-  -o ../../packages/hal/sifive/soc/fe310/src/device.cy -soc FE310
+  -o ../../packages/hal/src/sifive/soc/fe310/device.cy -soc FE310
 ```
 
 In a project manifest, add a local dependency on this package:

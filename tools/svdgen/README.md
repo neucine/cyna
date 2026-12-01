@@ -5,7 +5,7 @@
 
 ```sh
 cd tools/svdgen
-go run . -i path/to/chip.svd -o ../../packages/hal/vendor/soc/chip/src/device.cy -soc ChipName
+go run . -i path/to/chip.svd -o ../../packages/hal/src/vendor/soc/chip/device.cy -soc ChipName
 ```
 
 The generator emits a device module:
