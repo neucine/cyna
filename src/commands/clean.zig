@@ -106,11 +106,13 @@ test "clean removes all project cache layers" {
     try compat.dirMakePath(tmp.dir, ".cyna-cache/modules");
     try compat.dirMakePath(tmp.dir, ".cyna-cache/native-objects");
     try compat.dirMakePath(tmp.dir, ".cyna-cache/native-artifacts");
+    try compat.dirMakePath(tmp.dir, ".cyna-cache/linker-selections");
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "build/output/app", .data = "artifact" });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = ".cyna-cache/builds/app.meta", .data = "metadata" });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = ".cyna-cache/modules/app.ll", .data = "llvm" });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = ".cyna-cache/native-objects/app.o", .data = "object" });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = ".cyna-cache/native-artifacts/app.native", .data = "native" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = ".cyna-cache/linker-selections/ld.selection", .data = "linker" });
 
     const root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, ".");
     defer std.testing.allocator.free(root);

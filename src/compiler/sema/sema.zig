@@ -1407,8 +1407,7 @@ pub fn deinitCanonicalTestProgram(context: *SemaContext) void {
     context.protocol_conformances = null;
     context.declarations.registry.?.deinit();
     context.declarations.registry = null;
-    context.canonical.types.?.deinit();
-    context.canonical.types = null;
+    context.canonical.deinitInterner();
 }
 
 pub fn initCanonicalTestTypes(context: *SemaContext) void {
@@ -1417,8 +1416,7 @@ pub fn initCanonicalTestTypes(context: *SemaContext) void {
 
 pub fn deinitCanonicalTestTypes(context: *SemaContext) void {
     context.generic.shapes.deinit();
-    context.canonical.types.?.deinit();
-    context.canonical.types = null;
+    context.canonical.deinitInterner();
 }
 
 pub fn optionalEql(a: ?[]const u8, b: ?[]const u8) bool {

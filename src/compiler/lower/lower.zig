@@ -36,6 +36,8 @@ pub const LowerOptions = struct {
     /// from other modules remain available as externs so cross-module calls
     /// and global references keep resolving.
     module_name: ?[]const u8 = null,
+    /// The caller verified this immutable SIR module before starting parallel lowering.
+    sir_verified: bool = false,
 };
 
 fn optionalEql(a: ?[]const u8, b: ?[]const u8) bool {
@@ -48,7 +50,7 @@ pub fn lowerModule(allocator: std.mem.Allocator, sir_mod: sir.Module) LowerError
 }
 
 pub fn lowerModuleWithOptions(allocator: std.mem.Allocator, sir_mod: sir.Module, options: LowerOptions) LowerError!lir.Module {
-    try sir_mod.verify();
+    if (!options.sir_verified) try sir_mod.verify();
     var builder = ModuleBuilder.init(allocator, sir_mod, options);
     defer builder.deinit();
 

@@ -106,6 +106,27 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         try emitStageText(allocator, artifact_base_path, ".ast", "AST", ast_text);
     }
 
+    const early_cache_eligible = target.output_kind == .exe and emitWritesNativeArtifact(emit) and
+        !emitHasTextStages(emit) and !emit.obj and target.asm_sources.sources.len == 0;
+    const early_cache_hash = if (early_cache_eligible) blk: {
+        var span = invocation_span.child(&session, "build_cache.early_identity", &.{});
+        defer span.end();
+        break :blk try module_build.earlyArtifactCacheIdentity(allocator, loaded, target, diagnostic_context);
+    } else null;
+    if (early_cache_hash) |hash| {
+        const native_output_path = try target.nativeOutputPath(allocator, options.output_path);
+        defer allocator.free(native_output_path);
+        var span = invocation_span.child(&session, "build_cache.early_lookup", &.{});
+        const hit = try build_pkg.build_cache.restore(allocator, target, native_output_path, artifact_base_path, emit, &hash);
+        span.end();
+        if (hit) {
+            reportProgress(options.verbose, "reusing cached native build before semantic analysis\n", .{});
+            try native_mod.emitPostLinkArtifactsWithDiagnostics(allocator, target, emit, artifact_base_path, native_output_path, &diagnostic_context);
+            std.debug.print("wrote native artifact to {s}\n", .{native_output_path});
+            return;
+        }
+    }
+
     reportProgress(options.verbose, "building SIR...\n", .{});
     if (options.progress) std.debug.print("Analyzing source...\n", .{});
     var sema_span = invocation_span.child(&session, "sema", &.{});
@@ -184,6 +205,9 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         );
         if (wrote_native_artifact) {
             try native_mod.emitPostLinkArtifactsWithDiagnostics(allocator, target, emit, artifact_base_path, native_output_path, &diagnostic_context);
+            if (early_cache_hash) |hash| {
+                try build_pkg.build_cache.storeLoaded(allocator, target, native_output_path, artifact_base_path, emit, loaded.source_paths, loaded.sources, &hash);
+            }
             std.debug.print("wrote native artifact to {s}\n", .{native_output_path});
         }
         return;

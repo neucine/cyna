@@ -53,7 +53,7 @@ pub const Registry = struct {
     decls: std.ArrayListUnmanaged(Decl) = .empty,
     source_by_path: std.StringHashMapUnmanaged(SourceId) = .empty,
     module_by_name: std.StringHashMapUnmanaged(ModuleId) = .empty,
-    decl_by_key: std.StringHashMapUnmanaged(DeclId) = .empty,
+    decl_by_key: std.HashMapUnmanaged(DeclQuery, DeclId, DeclQueryContext, std.hash_map.default_max_load_percentage) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) Registry {
         return .{ .allocator = allocator };
@@ -66,8 +66,6 @@ pub const Registry = struct {
             if (decl_record.owner) |owner| self.allocator.free(owner);
             self.allocator.free(decl_record.name);
         }
-        var keys = self.decl_by_key.keyIterator();
-        while (keys.next()) |key| self.allocator.free(key.*);
         self.source_by_path.deinit(self.allocator);
         self.module_by_name.deinit(self.allocator);
         self.decl_by_key.deinit(self.allocator);
@@ -108,9 +106,8 @@ pub const Registry = struct {
         kind: DeclKind,
     ) RegisterError!DeclId {
         if (self.module(module_id) == null) return error.InvalidModule;
-        const key = try declKey(self.allocator, module_id, owner, name, kind);
-        errdefer self.allocator.free(key);
-        if (self.decl_by_key.contains(key)) return error.DuplicateDecl;
+        const query = DeclQuery{ .module = module_id, .owner = owner orelse "", .name = name, .kind = kind };
+        if (self.decl_by_key.contains(query)) return error.DuplicateDecl;
 
         const owned_owner = if (owner) |value| try self.allocator.dupe(u8, value) else null;
         errdefer if (owned_owner) |value| self.allocator.free(value);
@@ -124,7 +121,7 @@ pub const Registry = struct {
             .kind = kind,
         });
         errdefer _ = self.decls.pop();
-        try self.decl_by_key.put(self.allocator, key, id);
+        try self.decl_by_key.put(self.allocator, .{ .module = module_id, .owner = owned_owner orelse "", .name = owned_name, .kind = kind }, id);
         return id;
     }
 
@@ -161,68 +158,46 @@ pub const Registry = struct {
         name: []const u8,
         kind: DeclKind,
     ) !?DeclId {
-        return self.decl_by_key.getAdapted(DeclQuery{ .module = module_id, .owner = owner orelse "", .name = name, .kind = kind }, DeclQueryContext{});
+        return self.decl_by_key.get(.{ .module = module_id, .owner = owner orelse "", .name = name, .kind = kind });
     }
 };
 
 const DeclQuery = struct { module: ModuleId, owner: []const u8, name: []const u8, kind: DeclKind };
 
-/// Adapted lookup hashes the exact registration key without allocating it.
-/// Optional lookup must not turn a failed temporary allocation into absence.
+/// Hash declaration fields directly so lookup does not format a text key.
 const DeclQueryContext = struct {
     pub fn hash(_: @This(), query: DeclQuery) u64 {
-        var prefix_buffer: [128]u8 = undefined;
-        const prefix = std.fmt.bufPrint(&prefix_buffer, "{d}:{s}:{d}:", .{ @backingInt(query.module), @tagName(query.kind), query.owner.len }) catch unreachable;
-        var suffix_buffer: [64]u8 = undefined;
-        const suffix = std.fmt.bufPrint(&suffix_buffer, ":{d}:", .{query.name.len}) catch unreachable;
         var hasher = std.hash.Wyhash.init(0);
-        hasher.update(prefix);
+        const module_id: u32 = @backingInt(query.module);
+        hasher.update(std.mem.asBytes(&module_id));
+        const kind: u8 = @backingInt(query.kind);
+        hasher.update(&.{kind});
+        const owner_len: usize = query.owner.len;
+        hasher.update(std.mem.asBytes(&owner_len));
         hasher.update(query.owner);
-        hasher.update(suffix);
+        const name_len: usize = query.name.len;
+        hasher.update(std.mem.asBytes(&name_len));
         hasher.update(query.name);
         return hasher.final();
     }
 
-    pub fn eql(_: @This(), query: DeclQuery, key: []const u8) bool {
-        var prefix_buffer: [128]u8 = undefined;
-        const prefix = std.fmt.bufPrint(&prefix_buffer, "{d}:{s}:{d}:", .{ @backingInt(query.module), @tagName(query.kind), query.owner.len }) catch unreachable;
-        if (!std.mem.startsWith(u8, key, prefix)) return false;
-        var remaining = key[prefix.len..];
-        if (!std.mem.startsWith(u8, remaining, query.owner)) return false;
-        remaining = remaining[query.owner.len..];
-        var suffix_buffer: [64]u8 = undefined;
-        const suffix = std.fmt.bufPrint(&suffix_buffer, ":{d}:", .{query.name.len}) catch unreachable;
-        if (!std.mem.startsWith(u8, remaining, suffix)) return false;
-        return std.mem.eql(u8, remaining[suffix.len..], query.name);
+    pub fn eql(_: @This(), a: DeclQuery, b: DeclQuery) bool {
+        return a.module == b.module and a.kind == b.kind and
+            std.mem.eql(u8, a.owner, b.owner) and std.mem.eql(u8, a.name, b.name);
     }
 };
 
-fn declKey(
-    allocator: std.mem.Allocator,
-    module: ModuleId,
-    owner: ?[]const u8,
-    name: []const u8,
-    kind: DeclKind,
-) ![]u8 {
-    const owner_text = owner orelse "";
-    return std.fmt.allocPrint(
-        allocator,
-        "{d}:{s}:{d}:{s}:{d}:{s}",
-        .{ @backingInt(module), @tagName(kind), owner_text.len, owner_text, name.len, name },
-    );
-}
-
-test "declaration adapted lookup matches framed registration keys without allocation" {
+test "declaration lookup hashes structured keys without allocation" {
     const allocator = std.testing.allocator;
     for ([_]usize{ 0, 1, 16, 32, 48, 63, 64, 100, 1024 }) |len| {
         const owner = try allocator.alloc(u8, len);
         defer allocator.free(owner);
         @memset(owner, ':');
         const query = DeclQuery{ .module = @fromBackingInt(@intCast(123)), .owner = owner, .name = "name::λ", .kind = .function };
-        const key = try declKey(allocator, query.module, query.owner, query.name, query.kind);
-        defer allocator.free(key);
-        try std.testing.expectEqual(std.hash.Wyhash.hash(0, key), (DeclQueryContext{}).hash(query));
-        try std.testing.expect((DeclQueryContext{}).eql(query, key));
+        const same = DeclQuery{ .module = query.module, .owner = owner, .name = "name::λ", .kind = .function };
+        try std.testing.expectEqual((DeclQueryContext{}).hash(query), (DeclQueryContext{}).hash(same));
+        try std.testing.expect((DeclQueryContext{}).eql(query, same));
+        try std.testing.expect(!(DeclQueryContext{}).eql(query, .{ .module = query.module, .owner = owner, .name = "other", .kind = .function }));
     }
     var failing = std.testing.FailingAllocator.init(allocator, .{});
     var registry = Registry.init(failing.allocator());

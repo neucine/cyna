@@ -1155,6 +1155,24 @@ pub fn TypeAnalysis(comptime host: anytype) type {
         }
 
         fn exprSummaryType(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, expr: *ast.Expr, params: []const ast.Param, param_types: []const semantic_types.TypeId) SemaError!?semantic_types.TypeId {
+            const cacheable = context.borrow_summaries.expr_type_cache_active and
+                context.borrow_summaries.expr_type_cache_params.ptr == params.ptr and
+                context.borrow_summaries.expr_type_cache_params.len == params.len and
+                context.borrow_summaries.expr_type_cache_types.ptr == param_types.ptr and
+                context.borrow_summaries.expr_type_cache_types.len == param_types.len;
+            if (cacheable) {
+                if (context.borrow_summaries.expr_type_cache.get(expr)) |cached| {
+                    return cached;
+                }
+            }
+            const result = try exprSummaryTypeUncached(context, path, program, current_module, expr, params, param_types);
+            if (cacheable) {
+                if (result) |resolved| context.borrow_summaries.expr_type_cache.put(std.heap.page_allocator, expr, resolved) catch {};
+            }
+            return result;
+        }
+
+        fn exprSummaryTypeUncached(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, expr: *ast.Expr, params: []const ast.Param, param_types: []const semantic_types.TypeId) SemaError!?semantic_types.TypeId {
             return switch (expr.*) {
                 .unary => |unary| try exprSummaryType(context, path, program, current_module, unary.expr, params, param_types),
                 .name => |name| blk: {
@@ -1579,8 +1597,8 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             // Live callers cover binding, assignment, return, and resource-typed
             // call-argument sinks; keeping those paths unified here avoids drifting
             // back toward older AST-shape-specific rejection behavior.
-            if (!try canonicalTypeIsOwnedValue(context, path, program, expected_type_id)) return;
             if (value.value_semantics.category != .borrowed_projection) return;
+            if (!try canonicalTypeIsOwnedValue(context, path, program, expected_type_id)) return;
             try emitOwnershipDiagnostic(
                 context,
                 path,
@@ -2641,7 +2659,13 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 return if (function.type_params.len != 0) function.type_params else null;
             }
 
-            fn currentApproximation(self: *BorrowSummaryWorklist, key: BorrowSummaryKey) SemaError!BorrowEscapeSummaryRelation {
+            fn currentApproximation(self: *BorrowSummaryWorklist, ctx: BorrowSummarySolveContext) SemaError!BorrowEscapeSummaryRelation {
+                const key = ctx.summary_key;
+                // A completed relation is independent of this worklist. Only unsolved
+                // nodes need to join its dependency graph and fixed-point scan.
+                if (try cloneCachedBorrowSummaryRelation(self.context, self.allocator, key)) |cached| {
+                    return try makeBorrowEscapeSummaryResult(self.allocator, ctx.facts, cached);
+                }
                 const node_index = try self.ensureNode(key);
                 if (self.current_node_index) |from_index| {
                     try self.addDependency(from_index, node_index);
@@ -2670,6 +2694,16 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 }
                 var next_relation = try BorrowEscapeRelation.init(self.allocator, ctx.function.params.len);
                 errdefer next_relation.deinit(self.allocator);
+                std.debug.assert(!self.context.borrow_summaries.expr_type_cache_active);
+                self.context.borrow_summaries.expr_type_cache.clearRetainingCapacity();
+                self.context.borrow_summaries.expr_type_cache_active = true;
+                self.context.borrow_summaries.expr_type_cache_params = ctx.function.params;
+                self.context.borrow_summaries.expr_type_cache_types = ctx.facts.source_type_ids;
+                defer {
+                    self.context.borrow_summaries.expr_type_cache_active = false;
+                    self.context.borrow_summaries.expr_type_cache_params = &.{};
+                    self.context.borrow_summaries.expr_type_cache_types = &.{};
+                }
                 const saved_current = self.current_node_index;
                 self.current_node_index = node_index;
                 defer self.current_node_index = saved_current;
@@ -2741,7 +2775,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             fn solve(self: BorrowSummarySolver) SemaError!BorrowEscapeSummaryRelation {
                 if (self.ctx.context.borrow_summaries.active_worklist) |worklist| {
                     defer self.ctx.facts.deinit(self.ctx.allocator);
-                    return try worklist.currentApproximation(self.ctx.summary_key);
+                    return try worklist.currentApproximation(self.ctx);
                 }
                 var worklist = try BorrowSummaryWorklist.init(self.ctx);
                 defer worklist.deinit();
@@ -3967,9 +4001,10 @@ pub fn TypeAnalysis(comptime host: anytype) type {
         }
 
         pub fn typeMayCarryBorrowedProvenance(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, type_id: semantic_types.TypeId) SemaError!bool {
+            if (context.canonical.borrowed_provenance_cache.get(type_id)) |cached| return cached;
             var visited: std.ArrayListUnmanaged(semantic_types.TypeId) = .empty;
             defer visited.deinit(context.allocator);
-            return canonicalTypeMayCarryBorrowedProvenance(
+            const result = try canonicalTypeMayCarryBorrowedProvenance(
                 context,
                 path,
                 program,
@@ -3977,6 +4012,9 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 type_id,
                 &visited,
             );
+            // This optional cache must not add a failure point to semantic analysis.
+            context.canonical.borrowed_provenance_cache.put(std.heap.page_allocator, type_id, result) catch {};
+            return result;
         }
 
         fn canonicalTypeMayCarryBorrowedProvenance(
@@ -4226,9 +4264,10 @@ pub fn TypeAnalysis(comptime host: anytype) type {
         }
 
         pub fn ownershipFeatures(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, type_id: semantic_types.TypeId) SemaError!OwnershipFeatures {
+            if (context.canonical.ownership_features_cache.get(type_id)) |bits| return ownershipFeaturesFromBits(bits);
             var visited: std.ArrayListUnmanaged(semantic_types.TypeId) = .empty;
             defer visited.deinit(context.allocator);
-            return canonicalOwnershipFeatures(
+            const result = try canonicalOwnershipFeatures(
                 context,
                 path,
                 program,
@@ -4236,6 +4275,31 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 type_id,
                 &visited,
             );
+            context.canonical.ownership_features_cache.put(std.heap.page_allocator, type_id, ownershipFeaturesBits(result)) catch {};
+            return result;
+        }
+
+        fn ownershipFeaturesBits(features: OwnershipFeatures) u8 {
+            // Keep these bits in sync with OwnershipFeatures and the decoder below.
+            return @as(u8, @intFromBool(features.has_shared)) |
+                (@as(u8, @intFromBool(features.has_owned_value)) << 1) |
+                (@as(u8, @intFromBool(features.has_dense_array)) << 2) |
+                (@as(u8, @intFromBool(features.has_sparse_array)) << 3) |
+                (@as(u8, @intFromBool(features.has_owned_pointer)) << 4) |
+                (@as(u8, @intFromBool(features.has_borrowed_reference)) << 5) |
+                (@as(u8, @intFromBool(features.has_borrowed_view)) << 6);
+        }
+
+        fn ownershipFeaturesFromBits(bits: u8) OwnershipFeatures {
+            return .{
+                .has_shared = bits & 1 != 0,
+                .has_owned_value = bits & 2 != 0,
+                .has_dense_array = bits & 4 != 0,
+                .has_sparse_array = bits & 8 != 0,
+                .has_owned_pointer = bits & 16 != 0,
+                .has_borrowed_reference = bits & 32 != 0,
+                .has_borrowed_view = bits & 64 != 0,
+            };
         }
 
         fn canonicalOwnershipFeatures(

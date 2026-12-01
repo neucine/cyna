@@ -144,11 +144,15 @@ test "build reuses safe lower caches and invalidates changed sources" {
         std.testing.allocator.free(second.stderr);
     }
     try std.testing.expectEqual(@as(u8, 0), second.term.exited);
-    // The autoloaded prelude requires bundled C runtime dependencies, so its
-    // whole-build cache is deliberately ineligible until header tracking exists.
-    try expectStderrNotContains(second.stderr, "reusing cached native build");
-    try expectStderrContains(second.stderr, "reusing cached module main");
-    try expectStderrContains(second.stderr, "native objects ready (0 compiled, 2 reused)");
+    if (@import("builtin").os.tag == .linux or @import("builtin").os.tag == .windows) {
+        try expectStderrContains(second.stderr, "reusing cached module main");
+        try expectStderrNotContains(second.stderr, "reusing cached native build");
+        try expectStderrContains(second.stderr, "native objects ready (0 compiled, 2 reused)");
+    } else {
+        try expectStderrContains(second.stderr, "reusing cached native build before semantic analysis");
+        try expectStderrNotContains(second.stderr, "building SIR");
+        try expectStderrNotContains(second.stderr, "native objects ready");
+    }
     const unchanged = try runCommand(&.{output});
     defer std.testing.allocator.free(unchanged.stdout);
     defer std.testing.allocator.free(unchanged.stderr);
@@ -175,6 +179,40 @@ test "build reuses safe lower caches and invalidates changed sources" {
     defer std.testing.allocator.free(changed.stdout);
     defer std.testing.allocator.free(changed.stderr);
     try std.testing.expectEqual(@as(u8, 1), changed.term.exited);
+}
+
+test "leak-checked native build reuses artifact before semantic analysis" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data = "entry = \"main.cy\"\n[build]\nleak_check = true\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = "fn main(): i32 { return 0; }" });
+    const root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, ".");
+    defer std.testing.allocator.free(root);
+    const output = try std.fs.path.join(std.testing.allocator, &.{ root, "program" });
+    defer std.testing.allocator.free(output);
+    const argv = &.{ "zig", "build", "run", "--", "build", root, "--output", output, "--verbose" };
+
+    const first = try runCommand(argv);
+    defer std.testing.allocator.free(first.stdout);
+    defer std.testing.allocator.free(first.stderr);
+    try std.testing.expectEqual(@as(u8, 0), first.term.exited);
+    try expectStderrNotContains(first.stderr, "reusing cached native build before semantic analysis");
+
+    const second = try runCommand(argv);
+    defer std.testing.allocator.free(second.stdout);
+    defer std.testing.allocator.free(second.stderr);
+    try std.testing.expectEqual(@as(u8, 0), second.term.exited);
+    try expectStderrContains(second.stderr, "reusing cached native build before semantic analysis");
+    try expectStderrNotContains(second.stderr, "building SIR");
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = "fn main(): i32 { return missing_value; }" });
+    const changed = try runCommand(argv);
+    defer std.testing.allocator.free(changed.stdout);
+    defer std.testing.allocator.free(changed.stderr);
+    try std.testing.expect(changed.term.exited != 0);
+    try expectStderrContains(changed.stderr, "unknown value");
+    try expectStderrNotContains(changed.stderr, "reusing cached native build before semantic analysis");
 }
 
 test "project manifest can build and run with companion C source" {
