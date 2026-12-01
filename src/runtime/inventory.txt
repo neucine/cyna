@@ -11,6 +11,7 @@ hosted packages/std/src/std_path.c
 hosted packages/std/src/std_time.c
 hosted packages/std/src/std_math.c
 hosted packages/std/src/std_crypto.c
+hosted packages/std/src/std_utf8.c
 hosted packages/std/src/std_process.c
 hosted packages/std/src/std_thread.c
 hosted packages/std/src/std_task_group.c

@@ -3867,7 +3867,7 @@ pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
         .string_contains => .string_contains,
         .string_find => .string_find,
         .string_rfind => .string_rfind,
-        .string_slice => .string_slice,
+        .string_slice => null,
         .sequence_len => .sequence_len,
         .sequence_clear => .sequence_clear,
         .sequence_push => .sequence_push,
@@ -3889,6 +3889,7 @@ pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
 pub fn intrinsicMatchesBuiltinExpr(expr: *const Expr, intrinsic_id: ?IntrinsicId) bool {
     if (intrinsicForBuiltinExpr(expr) == intrinsic_id) return true;
     return switch (expr.*) {
+        .string_slice => intrinsic_id == .string_slice or intrinsic_id == .string_try_slice,
         .from_raw => intrinsic_id == .resource_from_raw,
         .unary => |unary| switch (unary.op) {
             .copy_list => intrinsic_id == .sequence_clone,

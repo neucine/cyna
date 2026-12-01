@@ -53,7 +53,7 @@ Call these through the module or an imported name.
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `read_file` | `fn read_file(path: string): string ! FsError` | Reads a file as an owned string. |
+| `read_file` | `fn read_file(path: string): string ! FsError` | Reads a file as UTF-8 text. Returns `FsError.invalid_utf8` for malformed contents; use `read_bytes` for binary data. |
 | `read_bytes` | `fn read_bytes(path: string): [:]u8 ! FsError` | Reads a file as owned dense bytes. |
 | `write_file` | `fn write_file(path: string, data: string): void ! FsError` | Replaces a file with string contents. |
 | `write_bytes` | `fn write_bytes(path: string, data: []const u8): void ! FsError` | Replaces a file with byte-slice contents. |
@@ -63,10 +63,16 @@ Call these through the module or an imported name.
 | `open_write` | `fn open_write(path: string): File ! FsError` | Creates or truncates a file for writing. |
 | `mkdir` | `fn mkdir(path: string, recursive: bool = false): void ! FsError` | Creates a directory. With `recursive = true`, creates missing parents and succeeds when the final directory exists. |
 | `ls` | `fn ls(path: string = "."): List<DirEntry> ! FsError` | Lists directory entries. Entry order is unspecified. |
+
 | `rmdir` | `fn rmdir(path: string, recursive: bool = false): void ! FsError` | Removes an empty directory. With `recursive = true`, removes its contents first. |
 | `stdin` | `fn stdin(): Stdin` | Returns the standard-input handle. |
 | `stdout` | `fn stdout(): Stdout` | Returns the standard-output handle. |
 | `stderr` | `fn stderr(): Stderr` | Returns the standard-error handle. |
+
+Directory-entry names with invalid native text are returned with `�` in place
+of invalid sequences. Such a name may not identify the original entry when
+passed back to a filesystem function. Lossless native paths are planned
+separately.
 
 ## Instance methods
 
@@ -101,6 +107,7 @@ Call these through the module or an imported name.
 | `FsError.invalid_path` | The path is not valid for the host. |
 | `FsError.io_error` | Another I/O failure occurred. |
 | `FsError.invalid_mode` | The `OpenMode` flags do not describe a valid open intent. |
+| `FsError.invalid_utf8` | `read_file` found bytes that are not valid UTF-8. Use `read_bytes` for binary data. |
 
 ## Example
 

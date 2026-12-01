@@ -368,23 +368,26 @@ fn emitDescriptorHelperBody(
             } else {
                 try writer.print("  %dense_val = load {s}, ptr %value\n", .{dense_carrier_llvm_type});
                 try writer.print("  %dense_data = extractvalue {s} %dense_val, 0\n", .{dense_carrier_llvm_type});
-                try writer.print("  %dense_len = extractvalue {s} %dense_val, 1\n", .{dense_carrier_llvm_type});
-                try writer.writeAll("  %dense_drop_index = alloca i64\n");
-                try writer.writeAll("  store i64 0, ptr %dense_drop_index\n");
-                try writer.writeAll("  br label %dense_drop_cond\n");
-                try writer.writeAll("dense_drop_cond:\n");
-                try writer.writeAll("  %dense_drop_i = load i64, ptr %dense_drop_index\n");
-                try writer.writeAll("  %dense_drop_keep_going = icmp slt i64 %dense_drop_i, %dense_len\n");
-                try writer.writeAll("  br i1 %dense_drop_keep_going, label %dense_drop_body, label %dense_drop_done\n");
-                try writer.writeAll("dense_drop_body:\n");
-                try writer.print("  %dense_value_elem = getelementptr inbounds {s}, ptr %dense_data, i64 %dense_drop_i\n", .{elem_llvm});
-                try writer.print("  %dense_drop_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_drop_field_index });
-                try writer.writeAll("  %dense_drop_fn = load ptr, ptr %dense_drop_slot\n");
-                try writer.print("  call void %dense_drop_fn(ptr %dense_value_elem, ptr @{s})\n", .{elem_desc});
-                try writer.writeAll("  %dense_drop_next = add i64 %dense_drop_i, 1\n");
-                try writer.writeAll("  store i64 %dense_drop_next, ptr %dense_drop_index\n");
-                try writer.writeAll("  br label %dense_drop_cond\n");
-                try writer.writeAll("dense_drop_done:\n");
+                // Primitive elements have no cleanup. Free their backing once.
+                if (module.types[item_ty] != .bool and module.types[item_ty] != .int and module.types[item_ty] != .float) {
+                    try writer.print("  %dense_len = extractvalue {s} %dense_val, 1\n", .{dense_carrier_llvm_type});
+                    try writer.writeAll("  %dense_drop_index = alloca i64\n");
+                    try writer.writeAll("  store i64 0, ptr %dense_drop_index\n");
+                    try writer.writeAll("  br label %dense_drop_cond\n");
+                    try writer.writeAll("dense_drop_cond:\n");
+                    try writer.writeAll("  %dense_drop_i = load i64, ptr %dense_drop_index\n");
+                    try writer.writeAll("  %dense_drop_keep_going = icmp slt i64 %dense_drop_i, %dense_len\n");
+                    try writer.writeAll("  br i1 %dense_drop_keep_going, label %dense_drop_body, label %dense_drop_done\n");
+                    try writer.writeAll("dense_drop_body:\n");
+                    try writer.print("  %dense_value_elem = getelementptr inbounds {s}, ptr %dense_data, i64 %dense_drop_i\n", .{elem_llvm});
+                    try writer.print("  %dense_drop_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_drop_field_index });
+                    try writer.writeAll("  %dense_drop_fn = load ptr, ptr %dense_drop_slot\n");
+                    try writer.print("  call void %dense_drop_fn(ptr %dense_value_elem, ptr @{s})\n", .{elem_desc});
+                    try writer.writeAll("  %dense_drop_next = add i64 %dense_drop_i, 1\n");
+                    try writer.writeAll("  store i64 %dense_drop_next, ptr %dense_drop_index\n");
+                    try writer.writeAll("  br label %dense_drop_cond\n");
+                    try writer.writeAll("dense_drop_done:\n");
+                }
                 try writer.writeAll("  %dense_has_data = icmp ne ptr %dense_data, null\n");
                 try writer.writeAll("  br i1 %dense_has_data, label %dense_drop_free, label %dense_drop_cont\n");
                 try writer.writeAll("dense_drop_free:\n");

@@ -10,6 +10,7 @@ Use these public surfaces instead:
 | Print or assert from language code | [Language and prelude](PRELUDE.md) |
 | Install an allocator | [std.alloc](ALLOC.md) |
 | Redirect printed output | [std.io](IO.md) |
+| Inspect invalid UTF-8 details | [std.utf8](UTF8.md) |
 | Work with files and standard streams | [std.fs](FS.md) |
 | Work with threads and shared state | [std.thread](THREAD.md), [std.sync](SYNC.md), [std.own](OWN.md) |
 | Expose Cyna declarations to C | `cyna build --emit-c-header` |

@@ -567,9 +567,11 @@ pub fn lowerUnionIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
                 .value = union_v,
                 .union_tag = try self.unionCaseTagResolved(if_stmt.union_decl_id, union_name, case_name),
             } }, capture_ty);
+        // A temporary result owns its success payload. Narrowing transfers it,
+        // even when the payload type also supports shared-value copies.
         const moves_payload = (try @TypeOf(self.*).captureMatchSourceMovesPayload(self, if_stmt.condition)) or
             (drop_union_value != null and try @TypeOf(self.*).typeNeedsDrop(self, capture_ty) and
-                !(try @TypeOf(self.*).typeHasSharedValueSemantics(self, capture_ty)));
+                (result_case == .ok or !(try @TypeOf(self.*).typeHasSharedValueSemantics(self, capture_ty))));
         if (moves_payload) {
             try @TypeOf(self.*).lowerStmtListWithMovedCapturedLocal(
                 self,
@@ -1334,9 +1336,10 @@ pub fn lowerTaggedSumSwitchStmt(self: anytype, switch_stmt: sir.Switch, result: 
         if (case.payload_name) |payload_name| {
             const payload_ty = try sumCasePayloadType(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal);
             const payload_v = try emitExtractSumCasePayload(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal, payload_ty);
+            // A temporary result's success value is consumed by the capture.
             const moves_payload = (try @TypeOf(self.*).captureMatchSourceMovesPayload(self, switch_stmt.value)) or
                 (drop_sum_value != null and try @TypeOf(self.*).typeNeedsDrop(self, payload_ty) and
-                    !(try @TypeOf(self.*).typeHasSharedValueSemantics(self, payload_ty)));
+                    (case.result_case == .ok or !(try @TypeOf(self.*).typeHasSharedValueSemantics(self, payload_ty))));
             if (moves_payload) {
                 try @TypeOf(self.*).lowerStmtListWithMovedCapturedLocal(self, payload_name, payload_ty, payload_v, case.body);
             } else {
@@ -1710,8 +1713,15 @@ pub fn lowerTryResultExpr(self: anytype, expr: *sir.Expr, widen_ordinal: ?u32, s
     } else {
         const tmp_ptr = try self.emit(.{ .stack_alloc = payload_ty }, payload_ty);
         const payload_v = try emitExtractResultCaseValue(self, result_v, false, payload_ty);
-        try @TypeOf(self.*).copyValueInto(self, tmp_ptr, payload_v, payload_ty);
-        try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
+        // The successful value outlives the temporary result carrier.
+        const moves_payload = (try @TypeOf(self.*).captureMatchSourceMovesPayload(self, expr)) or
+            (try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, expr));
+        if (moves_payload) {
+            try self.emitVoid(.{ .store = .{ .ptr = tmp_ptr, .value = payload_v } });
+        } else {
+            try @TypeOf(self.*).copyValueInto(self, tmp_ptr, payload_v, payload_ty);
+            try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
+        }
         try self.endBlock(.{ .br = cont_blk });
 
         self.current_block = err_blk;

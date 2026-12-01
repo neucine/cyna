@@ -25,6 +25,7 @@ typedef enum {
     CYNA_FS_INVALID_PATH = 3,
     CYNA_FS_IO_ERROR = 4,
     CYNA_FS_INVALID_MODE = 5,
+    CYNA_FS_INVALID_UTF8 = 6,
 } CynaFsError;
 
 typedef struct {
@@ -108,22 +109,22 @@ static char *cyna_path_buf(CynaString path) {
 }
 
 static CynaString cyna_copy_bytes_as_string(const char *ptr, int64_t len) {
-    CynaString value = cyna_runtime_string_new_uninit(len);
-    if (len != 0) memcpy((char *)value.ptr, ptr, (size_t)len);
-    return value;
+    return cyna_runtime_string_from_host_lossy(ptr, len);
 }
 
-static CynaDense *cyna_copy_bytes_as_dense(const unsigned char *ptr, int64_t len) {
+static CynaDense *cyna_new_bytes_dense(int64_t len) {
     CynaDense *dense = (CynaDense *)cyna_runtime_tracked_alloc_site(sizeof(CynaDense), __FILE__, __LINE__, "std.fs.bytes.dense");
-    if (dense == NULL) abort();
+    if (dense == NULL) return NULL;
     dense->elem_desc = &cyna_desc_u8;
     dense->len = len;
     dense->cap = len;
     dense->data = NULL;
     if (len != 0) {
         dense->data = (unsigned char *)cyna_runtime_tracked_alloc_site((size_t)len, __FILE__, __LINE__, "std.fs.bytes.data");
-        if (dense->data == NULL) abort();
-        memcpy(dense->data, ptr, (size_t)len);
+        if (dense->data == NULL) {
+            cyna_runtime_tracked_free(dense);
+            return NULL;
+        }
     }
     return dense;
 }
@@ -418,6 +419,10 @@ CynaResultStringFsError cyna_std_fs_read_file(CynaString path) {
         }
     }
     fclose(file);
+    if (!cyna_runtime_utf8_valid((const unsigned char *)value.ptr, (size_t)size)) {
+        cyna_string_release(value);
+        return cyna_std_fs_result_string_err(CYNA_FS_INVALID_UTF8);
+    }
     return cyna_std_fs_result_string_ok(value);
 }
 
@@ -445,23 +450,21 @@ CynaResultBytesFsError cyna_std_fs_read_bytes(CynaString path) {
     }
 
     int64_t size = (int64_t)size_long;
-    unsigned char *data = NULL;
+    CynaDense *dense = cyna_new_bytes_dense(size);
+    if (dense == NULL) {
+        fclose(file);
+        return cyna_std_fs_result_bytes_err(CYNA_FS_IO_ERROR);
+    }
     if (size != 0) {
-        data = (unsigned char *)cyna_runtime_tracked_alloc_site((size_t)size, __FILE__, __LINE__, "std.fs.read_file.data");
-        if (data == NULL) {
-            fclose(file);
-            return cyna_std_fs_result_bytes_err(CYNA_FS_IO_ERROR);
-        }
-        if (fread(data, 1, (size_t)size, file) != (size_t)size) {
-            cyna_runtime_tracked_free(data);
+        if (fread(dense->data, 1, (size_t)size, file) != (size_t)size) {
+            cyna_runtime_tracked_free(dense->data);
+            cyna_runtime_tracked_free(dense);
             fclose(file);
             return cyna_std_fs_result_bytes_err(CYNA_FS_IO_ERROR);
         }
     }
     fclose(file);
-    CynaDense *list = cyna_copy_bytes_as_dense(data, size);
-    cyna_runtime_tracked_free(data);
-    return cyna_std_fs_result_bytes_ok(list);
+    return cyna_std_fs_result_bytes_ok(dense);
 }
 
 CynaResultVoidFsError cyna_std_fs_write_bytes_raw(CynaString path, CynaBytes data) {

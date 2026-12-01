@@ -2,7 +2,7 @@ import { TaskGroup } from std.thread;
 
 fn worker(value: i32): string {
     const ignored = value;
-    return string.from("hello".bytes());
+    return "hello".clone();
 }
 
 fn main(): i32 {

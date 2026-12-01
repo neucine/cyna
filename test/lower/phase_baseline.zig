@@ -111,7 +111,7 @@ test "checked origin read-only string intrinsics traverse operands" {
         \\fn measure(text: string): usize { return text.len(); }
         \\fn contains(text: string): bool { return text.contains("x"); }
         \\fn find(text: string): ?usize { return text.find("x"); }
-        \\fn roundtrip(text: string): string { return string.from(text.bytes()); }
+        \\fn roundtrip(text: string): string { return text.clone(); }
     ;
     const tokens = try lexer.lexAll(allocator, source);
     defer allocator.free(tokens);
@@ -5149,7 +5149,7 @@ const intrinsic_source =
     \\fn pair(text: string, needle: string): bool { return text.starts_with(needle) and text.ends_with(needle); }
     \\fn located(text: string, needle: string): ?usize { return text.find(needle); }
     \\fn window(text: string, start: usize, end: usize): string { return text.slice(start, end); }
-    \\fn roundtrip(text: string): string { return string.from(text.bytes()); }
+    \\fn roundtrip(text: string): string { return text.clone(); }
     \\fn hasSlot(slots: [;]i32, key: usize): bool { return slots.contains_index(key); }
     \\fn composed(items: [:]usize, text: string): usize {
     \\    items.push(text.len());

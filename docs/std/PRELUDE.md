@@ -9,7 +9,15 @@ Available on all bundled targets.
 
 ### `string`
 
-An immutable UTF-8 value with shared backing storage.
+An immutable, valid UTF-8 value with shared backing storage. Constructing a
+`string` from bytes is fallible. Cloning, interpolation, and valid text slices
+preserve the invariant without validation.
+
+### `Utf8Error`, `Utf8Issue`, and `SliceError`
+
+`Utf8Error` identifies why bytes are not valid UTF-8. `Utf8Issue` pairs that
+reason with a zero-based byte offset. `SliceError.invalid_boundary` reports a
+string slice endpoint outside the string or inside a UTF-8 character.
 
 ### `List<T>`
 
@@ -44,7 +52,7 @@ constructors and associated functions.
 | `println` | `println(value): void` | Writes a value followed by a newline. |
 | `assert` | `assert(condition: bool): void` | Stops the program when the condition is false. |
 | `panic` | `panic(message: string): void` | Writes a panic message and aborts. |
-| `string.from` | `fn from(bytes: []const u8): string` | Creates owned string backing from bytes. |
+| `string.from` | `fn from(bytes: []const u8): string ! Utf8Error` | Validates bytes and creates owned string backing. |
 | `list` | `fn list<T>(): List<T>` | Creates an empty list. |
 | `list_from` | `fn list_from<T>(items: [:]T): List<T>` | Creates a list from dense storage. |
 | `set` | `fn set<T: Eq>(): Set<T>` | Creates an empty set. |
@@ -69,7 +77,11 @@ their output.
 | `contains` | `fn contains(self: &const string, needle: string): bool` | Reports whether the needle occurs. |
 | `find` | `fn find(self: &const string, needle: string): ?usize` | Returns the first byte offset, or `none`. |
 | `rfind` | `fn rfind(self: &const string, needle: string): ?usize` | Returns the last byte offset, or `none`. |
-| `slice` | `fn slice(self: &const string, start: usize, end: usize): string` | Slices by byte offsets. |
+| `slice` | `fn slice(self: &const string, start: usize, end: usize): string` | Slices by byte offsets. Traps when a range endpoint is out of range or splits a character. |
+| `try_slice` | `fn try_slice(self: &const string, start: usize, end: usize): string ! SliceError` | Slices by byte offsets after checking the range and character boundaries. |
+
+Use `clone()` when the input is already a `string`, interpolation for newly
+formatted text, and byte slices for arbitrary binary data.
 
 ### `List<T>`
 

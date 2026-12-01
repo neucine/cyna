@@ -4904,8 +4904,9 @@ pub fn Owner(comptime host: anytype) type {
                                     try context.diagnostic_context.emitToken(path, index.token, "`take` through sparse indexing must end at the slot itself", .{});
                                     return SemaError.SemanticFailed;
                                 }
+                                const optional_item = try canonicalOptionalTypeId(context, item);
                                 sparse_final_index = lowered_step_index.expr;
-                                break :blk try canonicalOptionalTypeId(context, item);
+                                break :blk optional_item;
                             },
                             else => unreachable,
                         };
@@ -8578,7 +8579,10 @@ pub fn Owner(comptime host: anytype) type {
             errdefer bytes.expr.destroy(allocator);
             try expectType(context, path, firstExprToken(call.args[0].value), bytes_type, bytes.type_id);
             out.* = .{ .string_from = bytes.expr };
-            return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string)), .string_from);
+            const error_decl_id = maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "Utf8Error", .@"enum") orelse return error.SemanticFailed;
+            const error_type = try canonicalNominalTypeId(context, .@"enum", error_decl_id, null);
+            const result_type = try canonicalResultTypeId(context, try canonicalPrimitiveTypeId(context, .string), error_type);
+            return withIntrinsic(makeTypedExprFromId(out, result_type), .string_from);
         }
 
         pub fn lowerBuiltinAssertCall(
@@ -9260,9 +9264,9 @@ pub fn Owner(comptime host: anytype) type {
                         builtin_method_id.?,
                     );
                 }
-                if (builtin_method_id == .string_slice) {
+                if (builtin_method_id == .string_slice or builtin_method_id == .string_try_slice) {
                     if (call.args.len != 2) {
-                        try context.diagnostic_context.emitToken(path, call.method_token, "string.slice expects two arguments", .{});
+                        try context.diagnostic_context.emitToken(path, call.method_token, "string.{s} expects two arguments", .{call.method});
                         return SemaError.SemanticFailed;
                     }
                     const start = try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.args[0].value, try canonicalIntegerTypeId(context, "usize"));
@@ -9277,7 +9281,13 @@ pub fn Owner(comptime host: anytype) type {
                         .start = start.expr,
                         .end = end.expr,
                     } };
-                    return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string)), .string_slice);
+                    if (builtin_method_id == .string_slice) {
+                        return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string)), .string_slice);
+                    }
+                    const error_decl_id = maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "SliceError", .@"enum") orelse return error.SemanticFailed;
+                    const error_type = try canonicalNominalTypeId(context, .@"enum", error_decl_id, null);
+                    const result_type = try canonicalResultTypeId(context, try canonicalPrimitiveTypeId(context, .string), error_type);
+                    return withIntrinsic(makeTypedExprFromId(out, result_type), .string_try_slice);
                 }
                 try context.diagnostic_context.emitToken(path, call.method_token, "string has no method `{s}`", .{call.method});
                 return SemaError.SemanticFailed;

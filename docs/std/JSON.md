@@ -55,6 +55,11 @@ Call these through the module or an imported name.
 | `encode` | `fn encode(value: &const Value): string` | Serializes to compact JSON. |
 | `encode_pretty` | `fn encode_pretty(value: &const Value): string` | Serializes with a two-space indent. |
 
+`parse` and `validate` accept a Cyna `string`, so malformed UTF-8 is rejected
+earlier by `string.from` or by any other string-construction path. The
+`parse_bytes` and `validate_bytes` entry points keep their own UTF-8 check for
+arbitrary byte input.
+
 ## Instance methods
 
 ### `Number`

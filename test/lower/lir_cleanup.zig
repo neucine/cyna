@@ -162,12 +162,15 @@ test "LIR drops old fixed-array string element on indexed reassignment" {
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_fixed_array_index_reassign_drop.cy", source);
     defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "[2]string") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "index_ptr") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_share_into(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_release_at(") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "[2]string") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "index_ptr") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_share_into(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_release_at(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") == null);
 }
 
 test "LIR returns local string by sharing before local cleanup" {
@@ -187,12 +190,14 @@ test "LIR returns local string by sharing before local cleanup" {
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_return_shares_before_cleanup.cy", source);
     defer std.testing.allocator.free(text);
-
-    const share_at = std.mem.indexOf(u8, text, "call cyna_string_share_into(") orelse return error.TestUnexpectedResult;
-    const release_at = std.mem.indexOfPos(u8, text, share_at, "call cyna_string_release_at(") orelse return error.TestUnexpectedResult;
+    const label_at = std.mem.indexOf(u8, text, "_label(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, label_at + 1, "\nfn ") orelse text.len;
+    const label_body = text[label_at..end];
+    const share_at = std.mem.indexOf(u8, label_body, "call cyna_string_share_into(") orelse return error.TestUnexpectedResult;
+    const release_at = std.mem.indexOfPos(u8, label_body, share_at, "call cyna_string_release_at(") orelse return error.TestUnexpectedResult;
     try std.testing.expect(share_at < release_at);
-    try std.testing.expect(std.mem.indexOf(u8, text, "auto_drop text at return") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, label_body, "auto_drop text at return") != null);
+    try std.testing.expect(std.mem.indexOf(u8, label_body, "call cyna_string_copy(") == null);
 }
 
 test "LIR cleans a call-local resource capture after the non-escaping call" {
@@ -264,13 +269,15 @@ test "LIR returns fixed-array strings through structural copy before cleanup" {
 
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_string_array_return_structural_copy.cy", source);
     defer std.testing.allocator.free(text);
-
-    const copy_at = std.mem.indexOf(u8, text, "call cyna_copy_") orelse return error.TestUnexpectedResult;
-    const release_at = std.mem.indexOfPos(u8, text, copy_at, "call cyna_string_release_at(") orelse return error.TestUnexpectedResult;
+    const labels_at = std.mem.indexOf(u8, text, "_labels(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, labels_at + 1, "\nfn ") orelse text.len;
+    const labels_body = text[labels_at..end];
+    const copy_at = std.mem.indexOf(u8, labels_body, "call cyna_copy_") orelse return error.TestUnexpectedResult;
+    const release_at = std.mem.indexOfPos(u8, labels_body, copy_at, "call cyna_string_release_at(") orelse return error.TestUnexpectedResult;
     try std.testing.expect(copy_at < release_at);
-    try std.testing.expect(std.mem.indexOf(u8, text, "type_desc [2]string") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "auto_drop names at return") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, labels_body, "type_desc [2]string") != null);
+    try std.testing.expect(std.mem.indexOf(u8, labels_body, "auto_drop names at return") != null);
+    try std.testing.expect(std.mem.indexOf(u8, labels_body, "call cyna_string_copy(") == null);
 }
 
 test "LIR lowers defer in reverse order before return" {
@@ -453,9 +460,9 @@ test "LIR auto-drops resource locals before return" {
 
 test "LIR auto-drops dense byte buffer after string.from return" {
     const source =
-        \\fn descriptor(): string {
+        \\fn descriptor(): string!Utf8Error {
         \\    var bytes: [:]u8 = [76, 77, 59];
-        \\    const out = string.from(bytes[..]);
+        \\    const out = try string.from(bytes[..]);
         \\    return out;
         \\}
     ;

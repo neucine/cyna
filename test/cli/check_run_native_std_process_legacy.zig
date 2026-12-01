@@ -45,7 +45,7 @@ test "native std.process command run releases owned program boundary copy" {
         \\import { ProcessError, Stdio } from std.process;
         \\
         \\fn run(): i32!ProcessError {
-        \\    const program = string.from("/usr/bin/true".bytes());
+        \\    const program = "/usr/bin/true".clone();
         \\    const status = try process.command(program)
         \\        .stdout(Stdio.null)
         \\        .stderr(Stdio.null)
@@ -83,8 +83,8 @@ test "native std.process command output releases owned boundary copies" {
         \\import { ProcessError, Stdio } from std.process;
         \\
         \\fn run(): i32!ProcessError {
-        \\    const program = string.from("/bin/echo".bytes());
-        \\    const arg = string.from("sentinel".bytes());
+        \\    const program = "/bin/echo".clone();
+        \\    const arg = "sentinel".clone();
         \\    const out = try process.command(program)
         \\        .arg(arg)
         \\        .stdout(Stdio.piped)

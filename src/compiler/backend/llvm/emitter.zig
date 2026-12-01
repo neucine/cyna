@@ -337,7 +337,7 @@ fn emitRuntimeDeclarations(writer: anytype, module: lir.Module, reachability: ba
     var needs_trace_ops = false;
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i) or function.is_extern) continue;
-        if (abi.needsLocalTraceContext(module, function) and module.types[function.return_type] == .result) needs_trace_ops = true;
+        if (abi.needsLocalTraceContext(module, function)) needs_trace_ops = true;
         for (function.blocks) |block| {
             if (block.catch_exits.len != 0) needs_trace_ops = true;
             for (block.instructions) |inst| {

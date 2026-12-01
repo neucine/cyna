@@ -560,8 +560,8 @@ test "native mixed int and float arithmetic runs" {
 
 test "native list string push keeps stored string alive after local drop and grow" {
     const source =
-        \\fn add(names: &List<string>, value: []const u8): void {
-        \\    const symbol = string.from(value);
+        \\fn add(names: &List<string>, value: []const u8): void!Utf8Error {
+        \\    const symbol = try string.from(value);
         \\    names.push(symbol);
         \\    drop symbol;
         \\}
@@ -579,11 +579,26 @@ test "native list string push keeps stored string alive after local drop and gro
         \\
         \\fn main(): i32 {
         \\    var names: List<string> = list<string>();
-        \\    add(&names, "java/lang/Object".bytes());
-        \\    add(&names, "java/lang/String".bytes());
-        \\    add(&names, "java/lang/Class".bytes());
-        \\    add(&names, "java/lang/System".bytes());
-        \\    add(&names, "[Ljava/lang/String;".bytes());
+        \\    add(&names, "java/lang/Object".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 1;
+        \\    };
+        \\    add(&names, "java/lang/String".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 2;
+        \\    };
+        \\    add(&names, "java/lang/Class".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 3;
+        \\    };
+        \\    add(&names, "java/lang/System".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 4;
+        \\    };
+        \\    add(&names, "[Ljava/lang/String;".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 5;
+        \\    };
         \\    if contains(&names, "java/lang/Object".bytes()) {
         \\        return 42;
         \\    }
@@ -1640,7 +1655,10 @@ test "LLVM emits string query helper calls" {
 test "LLVM emits string.from helper call" {
     const source =
         \\fn main(): i32 {
-        \\    const text = string.from("abc".bytes());
+        \\    const text = string.from("abc".bytes()) catch (problem) {
+        \\        const ignored = problem;
+        \\        return 1;
+        \\    };
         \\    if text == "abc" {
         \\        return 42;
         \\    }
@@ -1651,8 +1669,8 @@ test "LLVM emits string.from helper call" {
     const text = try lowerLlvmText(std.testing.allocator, "llvm_string_from.cy", source);
     defer std.testing.allocator.free(text);
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_string_from_bytes_into(ptr, ptr)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_string_from_bytes_into") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_string_from_bytes_checked_into(ptr, ptr)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_string_from_bytes_checked_into") != null);
 }
 
 test "LLVM emits debug print helper calls" {
@@ -2142,6 +2160,36 @@ test "LLVM emits explicit drop for resource locals" {
     try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_dense_drop(ptr, ptr)") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_drop_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_runtime_tracked_free(ptr %dense_data)") != null);
+}
+
+test "LLVM frees dense primitive storage without per-element drop calls" {
+    const source =
+        \\fn main(): i32 {
+        \\    var bytes: [:]u8 = [1, 2, 3];
+        \\    drop bytes;
+        \\    return 0;
+        \\}
+    ;
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_dense_primitive_drop.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "dense_drop_free:") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "dense_drop_index") == null);
+}
+
+test "LLVM keeps per-element cleanup for dense owned values" {
+    const source =
+        \\fn main(): i32 {
+        \\    var names: [:]string = ["Ada", "Ken"];
+        \\    drop names;
+        \\    return 0;
+        \\}
+    ;
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_dense_owned_drop.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "dense_drop_index") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void %dense_drop_fn") != null);
 }
 
 test "LLVM lowers list clear with direct descriptor walk" {

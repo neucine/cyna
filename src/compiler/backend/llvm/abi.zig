@@ -75,11 +75,7 @@ pub fn needsLocalTraceContext(module: lir.Module, function: lir.Function) bool {
     if (module.types[function.return_type] == .result) return true;
     for (function.blocks) |block| for (block.instructions) |inst| {
         if (inst.ty) |ty| {
-            if (module.types[ty] != .result) continue;
-            switch (inst.data) {
-                .call, .indirect_call => return true,
-                else => {},
-            }
+            if (module.types[ty] == .result) return true;
         }
     };
     return false;
