@@ -8,6 +8,44 @@ The shared interfaces and register access helpers live in `std.embedded`.
 Hardware packages can import them, but a new chip or board does not need to be
 added to `std`.
 
+## Package layout
+
+Keep each hardware package self-contained. Put its manifest, source files, and
+hardware data together so another SoC or board can follow the same pattern:
+
+```text
+hal/
+  vendor/
+    soc/chip/
+      cyna.toml
+      src/device.cy
+      svd/chip.svd
+    bsp/board/
+      cyna.toml
+      src/uart.cy
+```
+
+Use `src = "src"` in each manifest. A SoC package defines chip peripherals;
+a board support package (BSP) adds board-specific pin assignments, clocks,
+and connected devices. Drivers shared by several boards can have their own
+package under `vendor/driver/`.
+
+When a board uses a SoC package, declare that dependency in the board's
+`cyna.toml`. Paths are relative to the board package directory:
+
+```toml
+name = "hal_vendor_board"
+src = "src"
+
+[dependencies]
+hal_vendor_chip = { path = "../../soc/chip" }
+```
+
+The board's source can then import a chip module, such as
+`import hal_vendor_chip.device;`. Applications depend on the board package
+they use. The QEMU AArch64 virt BSP is an exception: it has no separate SoC
+package to depend on.
+
 The [SiFive FE310](sifive/soc/fe310/README.md) package supplies a generated
 register map. The [QEMU AArch64 virt](qemu/bsp/aarch64_virt/README.md) package
 is a seed board package with a UART driver and a runnable example.
