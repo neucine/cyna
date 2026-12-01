@@ -36,6 +36,7 @@ API_PAGES = {
     "TESTING": "std-testing",
     "MEM": "std-mem",
     "IO": "std-io",
+    "UTF8": "std-utf8",
     "JSON": "std-json",
     "FS": "std-fs",
     "PATH": "std-path",

@@ -60,12 +60,18 @@ Call these through the module or an imported name.
 | `pid` | `fn pid(): u32 ! ProcessError` | Returns the current process ID. |
 | `parent_pid` | `fn parent_pid(): ?u32 ! ProcessError` | Returns the parent process ID, if available. |
 | `env_get` | `fn env_get(key: string): ?string` | Returns an environment value, or `none`. |
+
 | `env_set` | `fn env_set(key: string, value: string): void ! ProcessError` | Changes the current environment. |
 | `env_unset` | `fn env_unset(key: string): void ! ProcessError` | Removes a variable from the current environment. |
 | `stdin_is_tty` | `fn stdin_is_tty(): bool ! ProcessError` | Reports whether standard input is a terminal. |
 | `stdout_is_tty` | `fn stdout_is_tty(): bool ! ProcessError` | Reports whether standard output is a terminal. |
 | `stderr_is_tty` | `fn stderr_is_tty(): bool ! ProcessError` | Reports whether standard error is a terminal. |
 | `exit` | `fn exit(code: i32): void` | Ends the process immediately. |
+
+Host arguments, environment names and values, the current directory, and the
+executable path are converted to UTF-8 strings. Invalid native sequences are
+replaced with `�`. A path returned this way may not name the same file when
+passed back to the OS. Lossless native-string support is planned separately.
 
 ## Instance methods
 

@@ -111,13 +111,15 @@ test "checked origin read-only string intrinsics traverse operands" {
         \\fn measure(text: string): usize { return text.len(); }
         \\fn contains(text: string): bool { return text.contains("x"); }
         \\fn find(text: string): ?usize { return text.find("x"); }
-        \\fn roundtrip(text: string): string { return text.clone(); }
+        \\fn roundtrip(text: string): string { return text.slice(0, text.len()); }
     ;
     const tokens = try lexer.lexAll(allocator, source);
     defer allocator.free(tokens);
     const program = try parser.parse(allocator, "string_origin.cy", source, tokens);
     defer program.deinit(allocator);
-    const module = try sema.buildSir(allocator, "string_origin.cy", program);
+    const module = try sema.buildSirWithOptions(allocator, "string_origin.cy", program, .{
+        .diagnostic_context = .{ .destination = .stderr },
+    });
     defer module.deinit(allocator);
     const types = if (module.canonical_types) |*value| value else return error.TestUnexpectedResult;
     const adapter = generic_origins.TypeAdapter{ .types = types };
@@ -143,12 +145,12 @@ test "checked origin read-only string intrinsics traverse operands" {
         if (std.mem.eql(u8, function.name, "roundtrip")) break function;
     } else return error.TestUnexpectedResult;
     const returned = roundtrip.body[0].@"return" orelse return error.TestUnexpectedResult;
-    try std.testing.expect(returned.* == .string_from and returned.string_from.* == .string_bytes);
+    try std.testing.expect(returned.* == .string_slice and returned.string_slice.object.* == .local);
     const corrupted = try allocator.dupe(sir.ExprMetadataEntry, module.expr_metadata);
     defer allocator.free(corrupted);
     var changed = false;
     for (corrupted) |*entry| {
-        if (entry.expr != returned.string_from) continue;
+        if (entry.expr != returned.string_slice.start) continue;
         entry.metadata.type_id = roundtrip.return_type_id.?;
         changed = true;
     }
