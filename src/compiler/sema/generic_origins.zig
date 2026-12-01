@@ -2221,7 +2221,7 @@ pub const StraightLineFlow = struct {
                     result.reachable = false;
                     break;
                 },
-                .unchecked => |body| {
+                .unchecked, .selected_block => |body| {
                     try self.runSegment(store, body, result);
                     // Bindings introduced inside the block cannot be seen by the
                     // statements after it, so their checked origins end here.
@@ -3368,7 +3368,7 @@ pub const PreparedStraightLine = struct {
                     const slot = try bindingSlot(names.items, id, drop.name);
                     try writes.append(allocator, .{ .stmt = stmt, .slot = slot });
                 },
-                .unchecked => |body| {
+                .unchecked, .selected_block => |body| {
                     const outer_names = names.items.len;
                     const start = binding_types.items.len;
                     try collectStatements(allocator, body, metadata, names, binding_types, reads, writes, scope_exits, switch_scopes, loop_scopes, for_scopes, aliases, initial);
@@ -4918,7 +4918,7 @@ pub const method_use = struct {
                     try stack.append(allocator, block.allocator_expr);
                     try pending.append(allocator, block.body);
                 },
-                .unchecked => |body| try pending.append(allocator, body),
+                .unchecked, .selected_block => |body| try pending.append(allocator, body),
                 .@"if" => |branch| {
                     try stack.append(allocator, branch.condition);
                     try pending.append(allocator, branch.then_body);

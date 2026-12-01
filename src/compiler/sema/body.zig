@@ -416,7 +416,7 @@ pub fn Owner(comptime host: anytype) type {
                 .@"return" => true,
                 .expr => |expr| sir.exprDefinitelyDiverges(expr),
                 .@"if" => |if_stmt| sirBlockDefinitelyTerminates(if_stmt.then_body) and sirBlockDefinitelyTerminates(if_stmt.else_body),
-                .unchecked => |body| sirBlockDefinitelyTerminates(body),
+                .unchecked, .selected_block => |body| sirBlockDefinitelyTerminates(body),
                 .using_alloc => |using_alloc| sirBlockDefinitelyTerminates(using_alloc.body),
                 else => false,
             };
@@ -1190,6 +1190,63 @@ pub fn Owner(comptime host: anytype) type {
             return true;
         }
 
+        fn isTypeParameterName(params: []const ast.GenericParam, name: []const u8) bool {
+            for (params) |param| {
+                if (!param.is_const_value and std.mem.eql(u8, param.name, name)) return true;
+            }
+            return false;
+        }
+
+        fn bodyHasTypeCondition(body: []const ast.Stmt, params: []const ast.GenericParam) bool {
+            for (body) |stmt| {
+                switch (stmt) {
+                    .@"if" => |branch| {
+                        if (branch.condition.* == .binary) {
+                            const binary = branch.condition.binary;
+                            if ((binary.op == .eq or binary.op == .ne) and binary.left.* == .name and binary.right.* == .name and
+                                (isTypeParameterName(params, binary.left.name.text) or isTypeParameterName(params, binary.right.name.text))) return true;
+                        }
+                        if (bodyHasTypeCondition(branch.then_body, params) or bodyHasTypeCondition(branch.else_body, params)) return true;
+                    },
+                    .@"while" => |loop| if (bodyHasTypeCondition(loop.body, params)) return true,
+                    .@"for" => |loop| if (bodyHasTypeCondition(loop.body, params)) return true,
+                    .unchecked => |nested| if (bodyHasTypeCondition(nested, params)) return true,
+                    .using_alloc => |nested| if (bodyHasTypeCondition(nested.body, params)) return true,
+                    .@"switch" => |selection| {
+                        for (selection.cases) |case| {
+                            if (bodyHasTypeCondition(case.body, params)) return true;
+                        }
+                        if (bodyHasTypeCondition(selection.else_body, params)) return true;
+                    },
+                    else => {},
+                }
+            }
+            return false;
+        }
+
+        fn knownTypeCondition(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, locals: []const LocalBinding, condition: *const ast.Expr) SemaError!?bool {
+            if (condition.* != .binary) return null;
+            const binary = condition.binary;
+            if (binary.op != .eq and binary.op != .ne) return null;
+            if (binary.left.* != .name or binary.right.* != .name) return null;
+            if (findLocal(locals, binary.left.name.text) != null or findLocal(locals, binary.right.name.text) != null) return null;
+            if (!isTypeParameterName(context.function_state.current_generic_params, binary.left.name.text) and
+                !isTypeParameterName(context.function_state.current_generic_params, binary.right.name.text)) return null;
+            const left = try parseTypeWithSelf(context, path, program, current_module, .{
+                .name = binary.left.name.text,
+                .args = &.{},
+                .token = binary.left.name.token,
+            }, null);
+            const right = try parseTypeWithSelf(context, path, program, current_module, .{
+                .name = binary.right.name.text,
+                .args = &.{},
+                .token = binary.right.name.token,
+            }, null);
+            if (isDefinitionSiteBinder(context, left) or isDefinitionSiteBinder(context, right)) return null;
+            const equal = typeEqual(context, left, right);
+            return if (binary.op == .eq) equal else !equal;
+        }
+
         pub fn lowerDefinitionSiteBody(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -1205,6 +1262,9 @@ pub fn Owner(comptime host: anytype) type {
             receiver_struct: ?ast.StructDecl,
             placeholder_struct_base: usize,
         ) SemaError!void {
+            // A type-dependent branch has no single definition-site body flow.
+            // Its reachable body is checked when concrete arguments are supplied.
+            if (bodyHasTypeCondition(function.body, generic_params)) return;
             definitionSiteTrace("attempt", lowered_owner, lowered_name, "");
             if (context.generic.generic_admission_failure) |failure| failure.deinit(allocator);
             context.generic.generic_admission_failure = null;
@@ -1363,6 +1423,10 @@ pub fn Owner(comptime host: anytype) type {
                     defer allocator.free(params);
                     @memcpy(params[0..decl.type_params.len], decl.type_params);
                     @memcpy(params[decl.type_params.len..], method.type_params);
+                    if (bodyHasTypeCondition(method.body, params)) {
+                        try context.diagnostic_context.emitToken(path, method.name_token, "type-dependent conditions are not supported in generic protocol implementation methods", .{});
+                        return SemaError.SemanticFailed;
+                    }
                     const receiver_struct = findStruct(context, program, decl.module_name, decl.type_name.name);
                     try lowerDefinitionSiteBody(context, allocator, path, program, globals, structs, unions, method, params, decl.method_owner, method.name, receiver_struct, placeholder_struct_base);
                 }
@@ -2034,6 +2098,16 @@ pub fn Owner(comptime host: anytype) type {
             snapshot_len: usize,
             allow_same_name_capture: bool,
         ) SemaError!LoopStmtChannels {
+            if (try knownTypeCondition(context, path, program, current_module, locals.items, if_stmt.condition)) |selected| {
+                const chosen = if (selected) if_stmt.then_body else if_stmt.else_body;
+                const lowered = try lowerLoopBlockChannels(context, allocator, path, program, current_module, globals, return_type, locals, chosen, snapshot_len);
+                return .{
+                    .stmt = .{ .selected_block = lowered.body },
+                    .fallthrough_state = lowered.fallthrough_state,
+                    .continue_state = lowered.continue_state,
+                    .break_state = lowered.break_state,
+                };
+            }
             if (if_stmt.condition.* == .name and optionalLocalPayload(context, locals.items, if_stmt.condition.name) != null) {
                 const name = if_stmt.condition.name;
                 var subject: ast.Expr = .{ .name = name };
@@ -4303,6 +4377,10 @@ pub fn Owner(comptime host: anytype) type {
                     } };
                 },
                 .@"if" => |if_stmt| {
+                    if (try knownTypeCondition(context, path, program, current_module, locals.items, if_stmt.condition)) |selected| {
+                        const chosen = if (selected) if_stmt.then_body else if_stmt.else_body;
+                        return .{ .selected_block = try lowerBlock(context, allocator, path, program, current_module, globals, return_type, locals, chosen) };
+                    }
                     if (if_stmt.condition.* == .is_test) {
                         return lowerNarrowIf(context, allocator, path, program, current_module, globals, return_type, locals, if_stmt, false);
                     }
@@ -4697,6 +4775,15 @@ pub fn Owner(comptime host: anytype) type {
                     return .{ .drop = .{ .name = drop.name, .binding_id = binding_id, .checked_effect = record } };
                 },
                 .expr => |expr| {
+                    if (expr.* == .call and expr.call.owner == null and std.mem.eql(u8, expr.call.callee, "compile_error")) {
+                        const call = expr.call;
+                        if (call.type_args.len != 0 or call.args.len != 1 or call.args[0].name != null or call.args[0].value.* != .string) {
+                            try context.diagnostic_context.emitToken(path, call.callee_token, "`compile_error` expects one string literal", .{});
+                            return SemaError.SemanticFailed;
+                        }
+                        try context.diagnostic_context.emitToken(path, call.callee_token, "{s}", .{call.args[0].value.string.text});
+                        return SemaError.SemanticFailed;
+                    }
                     const value = try lowerExpr(context, allocator, path, program, current_module, globals, locals.items, expr, null);
                     errdefer value.expr.destroy(allocator);
                     try expectType(context, path, firstExprToken(expr), try canonicalPrimitiveTypeId(context, .void), value.type_id);
@@ -6086,7 +6173,7 @@ pub fn Owner(comptime host: anytype) type {
                     .yield, .@"return", .@"continue", .@"break" => false,
                     .expr => |expr| !sir.exprDefinitelyDiverges(expr),
                     .@"if" => |if_stmt| switchArmMayComplete(if_stmt.then_body) or switchArmMayComplete(if_stmt.else_body),
-                    .unchecked => |block| switchArmMayComplete(block),
+                    .unchecked, .selected_block => |block| switchArmMayComplete(block),
                     .using_alloc => |using_alloc| switchArmMayComplete(using_alloc.body),
                     else => true,
                 };
@@ -13836,14 +13923,14 @@ pub fn Owner(comptime host: anytype) type {
                 if (err == error.SemanticFailed) {
                     const labels = [_]diagnostics.Label{.{
                         .span = declarationSpan(program, path, function.module_name, function.name_token),
-                        .message = "generic declaration introduced the unmet operation here",
+                        .message = "generic declaration is here",
                     }};
-                    const notes = [_][]const u8{"the concrete generic function body failed semantic validation at its definition site"};
+                    const notes = [_][]const u8{"the reachable body failed checking for these type arguments"};
                     try context.diagnostic_context.emitTokenWith(path, call_token, .{
                         .code = .generic_inference,
                         .labels = &labels,
                         .notes = &notes,
-                        .help = "review the inferred operations required by this generic declaration",
+                        .help = "review the inferred operations in the reachable body for this specialization",
                     }, "generic function `{s}` is unavailable for these type arguments", .{function.name});
                 }
                 return err;
@@ -14837,7 +14924,7 @@ pub fn Owner(comptime host: anytype) type {
             return instantiateGenericStructMethod(context, allocator, path, program, globals, lowered_owner, method, type_params, type_args) catch |err| {
                 if (err == error.SemanticFailed) {
                     try context.diagnostic_context.emitTokenWith(path, method_token, .{
-                        .notes = &.{"the concrete generic method body failed semantic validation at its definition site"},
+                        .notes = &.{"the reachable method body failed checking for these type arguments"},
                         .help = "review this operation's ownership requirements for the receiver's element, key, and value types",
                     }, "method `{s}` is unavailable for receiver `{s}` with these type arguments", .{ method.name, lowered_owner });
                 }

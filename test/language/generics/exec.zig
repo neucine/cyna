@@ -1980,3 +1980,61 @@ test "generic indexed scalar-derived args do not taint side-effect borrow summar
 
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_indexed_scalar_derived_args_do_not_taint_side_effect_borrow_summaries", "native_generic_indexed_scalar_derived_args_do_not_taint_side_effect_borrow_summaries.cy", source, 42);
 }
+
+test "generic type conditions select only reachable arms" {
+    const source =
+        \\type Count = u64;
+        \\type UserId = distinct u64;
+        \\fn classify<T>(value: T, zero: bool): i32 {
+        \\    if T == u64 { return 1; }
+        \\    else if (T == UserId) { return 2; }
+        \\    else if zero { return 3; }
+        \\    else { return missing(value); }
+        \\}
+        \\fn mixed<T>(value: T, choose_second: bool): i32 {
+        \\    if T == u64 { return 1; }
+        \\    else if choose_second { return 2; }
+        \\    else { return 3; }
+        \\}
+        \\fn main(): i32 {
+        \\    const a = classify<Count>(1 as Count, false);
+        \\    const b = classify<UserId>(1 as UserId, false);
+        \\    return a * 100 + b * 10 + mixed<u32>(1 as u32, true);
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_type_conditions", "generic_type_conditions.cy", source, 122);
+}
+
+test "generic struct methods select type conditions" {
+    const source =
+        \\struct Box<T> {
+        \\    value: T;
+        \\    fn kind(self: &const Box<T>): i32 {
+        \\        if T == u64 { return 1; }
+        \\        else { return 2; }
+        \\    }
+        \\}
+        \\fn main(): i32 {
+        \\    const a = Box<u64> { value: 1 as u64 };
+        \\    const b = Box<usize> { value: 1 as usize };
+        \\    return a.kind() * 10 + b.kind();
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_struct_type_conditions", "generic_struct_type_conditions.cy", source, 12);
+}
+
+test "generic instance aliases compare by concrete type" {
+    const source =
+        \\struct Box<T> { value: T; }
+        \\type U64Box = Box<u64>;
+        \\fn classify<T>(value: T): i32 {
+        \\    if (T == U64Box) { return 1; }
+        \\    else { return 2; }
+        \\}
+        \\fn main(): i32 {
+        \\    const item = Box<u64> { value: 1 as u64 };
+        \\    return classify<Box<u64>>(item);
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_instance_type_condition", "generic_instance_type_condition.cy", source, 1);
+}

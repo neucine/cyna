@@ -1492,7 +1492,7 @@ pub const flow = struct {
                     try appendStatements(allocator, module, events, defers, loop_base, scope.body);
                     try appendControl(allocator, events, stmt, .scope_exit, 0);
                 },
-                .unchecked => |body| {
+                .unchecked, .selected_block => |body| {
                     try appendControl(allocator, events, stmt, .scope_enter, 0);
                     try appendStatements(allocator, module, events, defers, loop_base, body);
                     try appendControl(allocator, events, stmt, .scope_exit, 0);

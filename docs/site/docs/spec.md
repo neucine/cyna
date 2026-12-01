@@ -4954,7 +4954,7 @@ fn identity<T>(x: T): T {
 V1 generic rules:
 
 1. generic functions and types are monomorphized
-2. no specialization in v1
+2. no user-defined specialization declarations in v1
 3. no arbitrary C++-style template metaprogramming in v1
 4. generic behavior is passed explicitly unless a protocol is used
 5. bare generic parameters are type parameters
@@ -4996,6 +4996,40 @@ symbolic origin in both inferred-operation and declared-method inspection.
 When an instantiation fails,
 the compiler diagnoses the call site, links the generic declaration, and keeps
 the operation-level body diagnostic as the concrete reason.
+
+### Type-dependent conditions
+
+An ordinary `if` in a generic function or an ordinary method on a generic
+struct can compare a type parameter with a named type using `==` or `!=`:
+
+```cyna
+fn kind<T>(value: T): i32 {
+    if T == u64 { return 1; }
+    else if T == usize { return 2; }
+    else { compile_error("unsupported type"); }
+}
+```
+
+The type argument is known when the function is specialized. A known
+condition selects one arm before body checking; the other arm is discarded.
+The selected arm runs normally when the function is called. A later `else if`
+can use a runtime condition, in which case both of its reachable arms are
+checked. A transparent alias compares as its target, while distinct
+aliases, C ABI integer types, and `usize` keep their own identities.
+
+All arms must parse. For a generic body with a type-dependent condition,
+semantic body checking happens at specialization. An unused generic may
+therefore contain an unreported body error. A reachable
+`compile_error("message")` rejects the specialization with that message.
+This first form supports simple named type operands in `if` conditions;
+parenthesize a comparison whose right-hand type name starts with a capital
+letter so the following `{` is not parsed as a construction. Type-valued
+variables, generic type expressions as operands, and type `switch` are not
+part of this form. Protocol implementation methods retain their existing
+definition-site checking rules.
+
+Generic functions without a type-dependent condition continue to use the
+definition-site checked-body and requirement-record rules described above.
 
 Example without protocol constraints:
 

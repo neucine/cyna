@@ -218,7 +218,7 @@ pub const type_validation = struct {
                 try validateSirExprTypeIds(state, visited, using_alloc.allocator_expr);
                 try validateSirLocalTypeIds(state, visited, using_alloc.body);
             },
-            .unchecked => |body| try validateSirLocalTypeIds(state, visited, body),
+            .unchecked, .selected_block => |body| try validateSirLocalTypeIds(state, visited, body),
             .@"if" => |if_stmt| {
                 try validateSirExprTypeIds(state, visited, if_stmt.condition);
                 if (if_stmt.capture_type_id != null) try validateSirTypeId(state, if_stmt.capture_type_id);
