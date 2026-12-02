@@ -1738,7 +1738,8 @@ pub fn lowerStringFromExpr(self: anytype, expr: *sir.Expr, bytes: *sir.Expr) Low
             else => return error.LowerInvariantViolation,
         };
         const value = try self.lowerExpr(original);
-        const result = try @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.string_copy), &.{value}, self.mb.string_type);
+        const value_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, value, self.mb.string_type);
+        const result = try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.string_copy_into), &.{value_ptr});
         try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "string clone");
         return result;
     }

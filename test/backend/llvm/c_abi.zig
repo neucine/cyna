@@ -87,6 +87,31 @@ test "Windows C callbacks use an adapter for ordinary Cyna functions" {
     ) != null);
 }
 
+test "Windows x64 string clone uses a pointer-based runtime ABI" {
+    const source =
+        \\fn main(): i32 {
+        \\    const original = "Ada";
+        \\    const copied = original.clone();
+        \\    if copied == original {
+        \\        return 42;
+        \\    }
+        \\    return 1;
+        \\}
+    ;
+
+    const text = try backend_support.lowerLlvmTextWithTarget(
+        std.testing.allocator,
+        "windows_string_clone_abi.cy",
+        source,
+        "x86_64-pc-windows-gnu",
+    );
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_string_copy_into(ptr, ptr)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_string_copy_into") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "@cyna_string_copy(") == null);
+}
+
 test "Darwin AArch64 C ABI passes three-float struct as homogeneous aggregate" {
     const source =
         \\c struct Pixel { red: c_float; green: c_float; blue: c_float; }

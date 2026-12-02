@@ -1260,6 +1260,10 @@ CynaString cyna_string_copy(CynaString value) {
     return out;
 }
 
+void cyna_string_copy_into(CynaString *dst, const CynaString *value) {
+    *dst = cyna_string_copy(*value);
+}
+
 CynaString cyna_string_share(CynaString value) {
     return cyna_copy_string_value(value);
 }

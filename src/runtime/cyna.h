@@ -193,6 +193,7 @@ int cyna_runtime_utf8_first_issue(const unsigned char *ptr, size_t len, size_t *
 CynaString cyna_runtime_string_from_host_lossy(const char *ptr, int64_t len);
 CynaString cyna_string_from_bytes(CynaBytes bytes);
 CynaString cyna_string_copy(CynaString value);
+void cyna_string_copy_into(CynaString *dst, const CynaString *value);
 CynaString cyna_string_share(CynaString value);
 void cyna_string_release(CynaString value);
 void cyna_string_share_into(CynaString *dst, const CynaString *src);

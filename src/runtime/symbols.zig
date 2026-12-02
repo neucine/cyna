@@ -18,6 +18,7 @@ pub const Id = enum {
     string_slice,
     string_from_bytes,
     string_copy,
+    string_copy_into,
     string_share,
     string_release,
     string_share_into,
@@ -68,6 +69,7 @@ pub fn name(id: Id) []const u8 {
         .string_slice => "cyna_string_slice",
         .string_from_bytes => "cyna_string_from_bytes",
         .string_copy => "cyna_string_copy",
+        .string_copy_into => "cyna_string_copy_into",
         .string_share => "cyna_string_share",
         .string_release => "cyna_string_release",
         .string_share_into => "cyna_string_share_into",
@@ -186,6 +188,7 @@ pub const container_runtime_decls = [_]RuntimeDecl{
 pub const string_runtime_decls = [_]RuntimeDecl{
     .{ .id = .string_from_bytes, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 })" },
     .{ .id = .string_copy, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 })" },
+    .{ .id = .string_copy_into, .return_type = "void", .signature = "(ptr, ptr)" },
     .{ .id = .string_share, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 })" },
     .{ .id = .string_release, .return_type = "void", .signature = "({ ptr, i64 })" },
     .{ .id = .string_share_into, .return_type = "void", .signature = "(ptr, ptr)" },
