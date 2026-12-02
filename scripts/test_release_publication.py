@@ -46,6 +46,38 @@ class ReleaseLookupTests(unittest.TestCase):
         sleep.assert_not_called()
 
 
+class ReleaseCreationTests(unittest.TestCase):
+    @patch.object(publish_release, "run")
+    def test_uses_release_id_from_creation_response(self, run):
+        run.return_value = json.dumps({
+            "id": 466693308,
+            "tag_name": "v0.6.0",
+            "draft": True,
+            "html_url": "https://github.com/neucine/cyna/releases/tag/untagged-example",
+        })
+        notes = ROOT / "docs/RELEASE_0_6_0.md"
+        release = publish_release.create_or_get_draft_release("0.6.0", notes)
+        self.assertEqual(release["id"], 466693308)
+        self.assertEqual(run.call_count, 1)
+        args = run.call_args.args
+        self.assertIn("repos/neucine/cyna/releases", args)
+        self.assertIn("tag_name=v0.6.0", args)
+        self.assertIn("draft=true", args)
+        self.assertIn("prerelease=false", args)
+
+    @patch.object(publish_release, "run")
+    def test_uploads_asset_to_known_release_id(self, run):
+        path = ROOT / "dist/release/example.zip"
+        publish_release.upload_release_asset(466693308, path)
+        args = run.call_args.args
+        self.assertIn(
+            "https://uploads.github.com/repos/neucine/cyna/releases/466693308/assets?name=example.zip",
+            args,
+        )
+        self.assertIn("Content-Type: application/octet-stream", args)
+        self.assertIn(str(path), args)
+
+
 class HomepageVersionTests(unittest.TestCase):
     def test_homepage_accepts_hero_version(self):
         homepage = '<h1 class="heading"><span>Cyna 0.5.4</span></h1>'

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -158,7 +159,8 @@ def release_for_tag(releases: list[dict], tag: str) -> dict | None:
 
 
 def find_release(tag: str, wait_seconds: float = 0) -> dict | None:
-    # GitHub's release-by-tag endpoint returns 404 for draft releases.
+    # The release list contains published releases only for some tokens. Draft
+    # releases must be retained by ID from the creation response instead.
     deadline = time.monotonic() + wait_seconds
     while True:
         releases = json.loads(run("gh", "api", "repos/neucine/cyna/releases?per_page=100", capture=True))
@@ -168,14 +170,33 @@ def find_release(tag: str, wait_seconds: float = 0) -> dict | None:
         time.sleep(1)
 
 
+def create_or_get_draft_release(version: str, notes: Path) -> dict:
+    tag = f"v{version}"
+    body = notes.read_text(encoding="utf-8")
+    release = json.loads(run(
+        "gh", "api", "-X", "POST", "repos/neucine/cyna/releases",
+        "-f", f"tag_name={tag}", "-f", f"name=Cyna {version}", "-f", f"body={body}",
+        "-F", "draft=true", "-F", "prerelease=false", capture=True,
+    ))
+    if release.get("tag_name") != tag or not release.get("draft"):
+        raise SystemExit(f"GitHub returned an unexpected draft release for {tag}")
+    print(f"GitHub draft release: {release['html_url']}", flush=True)
+    return release
+
+
+def upload_release_asset(release_id: int, path: Path) -> None:
+    name = urllib.parse.quote(path.name)
+    run(
+        "gh", "api", "-X", "POST",
+        f"https://uploads.github.com/repos/neucine/cyna/releases/{release_id}/assets?name={name}",
+        "-H", "Content-Type: application/octet-stream", "--input", str(path),
+    )
+    print(f"uploaded GitHub release asset {path.name}", flush=True)
+
+
 def github_release(version: str, files: list[tuple[dict, Path]], manifest: Path, notes: Path) -> None:
     tag = f"v{version}"
-    current = find_release(tag)
-    if current is None:
-        run("gh", "release", "create", tag, "--verify-tag", "--draft", "--title", f"Cyna {version}", "--notes-file", str(notes))
-        current = find_release(tag, wait_seconds=20)
-    if current is None:
-        raise SystemExit(f"GitHub release {tag} was not found after creation")
+    current = find_release(tag) or create_or_get_draft_release(version, notes)
     assets = {asset["name"]: asset for asset in current["assets"]}
     for entry, path in [*files, ({"sha256": sha256(manifest)}, manifest)]:
         prior = assets.get(path.name)
@@ -183,8 +204,11 @@ def github_release(version: str, files: list[tuple[dict, Path]], manifest: Path,
             if prior.get("digest") != f"sha256:{entry['sha256']}":
                 raise SystemExit(f"existing GitHub asset needs inspection: {path.name}")
             continue
-        run("gh", "release", "upload", tag, str(path))
-    run("gh", "release", "edit", tag, "--draft=false", "--notes-file", str(notes))
+        upload_release_asset(current["id"], path)
+    run(
+        "gh", "api", "-X", "PATCH", f"repos/neucine/cyna/releases/{current['id']}",
+        "-F", "draft=false", "-f", f"body={notes.read_text(encoding='utf-8')}",
+    )
 
 
 def live_digest(url: str, size: int, expected: str) -> None:
