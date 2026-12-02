@@ -14,14 +14,51 @@ def command(*args: str) -> str:
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
+def pull_number_from_commit_message(message: str) -> int | None:
+    match = re.search(r"\(#([0-9]+)\)\s*$", message.splitlines()[0])
+    if match:
+        return int(match.group(1))
+    match = re.search(r"^Merge pull request #([0-9]+) ", message)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def pull_candidates(commit: str) -> list[dict]:
+    pulls = json.loads(command("gh", "api", f"repos/neucine/cyna/commits/{commit}/pulls"))
+    if pulls:
+        return pulls
+
+    # GitHub does not consistently list squash-merged commits through the
+    # commit-to-PR endpoint, even though the PR records that commit SHA.
+    details = json.loads(command("gh", "api", f"repos/neucine/cyna/commits/{commit}"))
+    number = pull_number_from_commit_message(details["commit"]["message"])
+    if number is not None:
+        pull = json.loads(command("gh", "api", f"repos/neucine/cyna/pulls/{number}"))
+        if pull.get("merge_commit_sha") == commit:
+            return [pull]
+
+    # A custom squash message may omit the pull number. Search recently updated
+    # closed PRs and require the exact merge commit SHA to avoid ambiguity.
+    pages = json.loads(command(
+        "gh", "api", "--paginate", "--slurp",
+        "repos/neucine/cyna/pulls?state=closed&base=master&sort=updated&direction=desc&per_page=100",
+    ))
+    return [
+        pull
+        for page in pages
+        for pull in page
+        if pull.get("merge_commit_sha") == commit
+    ]
+
+
 def main() -> None:
     if os.environ.get("BUILDKITE_BRANCH") != "master":
         raise SystemExit("release detection requires master")
     commit = os.environ["BUILDKITE_COMMIT"]
     if command("git", "rev-parse", "HEAD") != commit:
         raise SystemExit("checkout differs from Buildkite commit")
-    pulls = json.loads(command("gh", "api", f"repos/neucine/cyna/commits/{commit}/pulls"))
-    matches = [pr for pr in pulls if pr.get("merged_at") and pr.get("merge_commit_sha") == commit
+    matches = [pr for pr in pull_candidates(commit) if pr.get("merged_at") and pr.get("merge_commit_sha") == commit
                and pr["base"]["ref"] == "master"
                and re.fullmatch(r"release/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", pr["head"]["ref"])]
     if not matches:
