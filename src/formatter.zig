@@ -495,10 +495,10 @@ fn isOperator(tag: Tag) bool {
 
 fn needsSpace(prev: Tag, current: Tag, previous_unary: bool, gap: []const u8) bool {
     if (current == .dot) return !endsExpression(prev) and prev != .l_paren and prev != .l_bracket;
-    if (current == .colon or current == .semicolon or current == .comma or current == .dot_dot or
+    if (current == .colon or current == .colon_colon or current == .semicolon or current == .comma or current == .dot_dot or
         current == .r_paren or current == .r_bracket or current == .r_brace) return false;
     if (prev == .at) return current == .keyword_const or current == .keyword_var;
-    if (prev == .dot or prev == .dot_dot or prev == .l_paren or prev == .l_bracket) return false;
+    if (prev == .dot or prev == .dot_dot or prev == .colon_colon or prev == .l_paren or prev == .l_bracket) return false;
     if (prev == .l_brace) return current != .r_brace;
     if (current == .l_brace) return true;
     if (prev == .colon or prev == .comma or prev == .semicolon) return true;

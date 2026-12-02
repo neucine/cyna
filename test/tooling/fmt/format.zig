@@ -37,6 +37,22 @@ test "fmt preserves short catch arms" {
     try expectFormat(source, expected);
 }
 
+test "fmt keeps protocol conformance qualification tight" {
+    const source =
+        \\protocol FromString { type Error; fn from_string(text: string): Self ! Self.Error; }
+        \\struct Number { value: i32; }
+        \\enum ParseError { invalid }
+        \\impl Number: FromString { type Error = ParseError; fn from_string(text: string): Number ! ParseError { return Number { value: 42 }; } }
+        \\fn main(): i32 { const number = Number :: FromString . from_string("42") catch (problem) { return 1; }; return number.value; }
+    ;
+    const actual = try formatted(source);
+    defer std.testing.allocator.free(actual);
+    try std.testing.expect(std.mem.indexOf(u8, actual, "Number::FromString.from_string(\"42\")") != null);
+    const twice = try formatted(actual);
+    defer std.testing.allocator.free(twice);
+    try std.testing.expectEqualStrings(actual, twice);
+}
+
 test "fmt separates assignment capture from attribute syntax" {
     const source =
         \\struct Box { value: i32; }

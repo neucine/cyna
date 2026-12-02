@@ -7948,6 +7948,464 @@ pub fn Owner(comptime host: anytype) type {
             }
         }
 
+        fn typeSubjectForProtocolCall(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            call: ast.Call,
+        ) SemaError!?semantic_types.TypeId {
+            const owner = call.owner orelse return null;
+            const type_name = ast.TypeName{
+                .name = owner,
+                .args = &.{},
+                .token = call.callee_token,
+            };
+            const saved_diagnostics = context.diagnostic_context;
+            context.diagnostic_context = diagnostics.Context.discarded();
+            defer context.diagnostic_context = saved_diagnostics;
+            return parseTypeWithBindings(
+                context,
+                path,
+                program,
+                current_module,
+                type_name,
+                null,
+                context.function_state.current_generic_params,
+                context.function_state.current_generic_args,
+            ) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => null,
+            };
+        }
+
+        fn lowerTypeSubjectProtocolCall(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            expected_type_id: ?semantic_types.TypeId,
+        ) SemaError!?TypedExpr {
+            const subject = (try typeSubjectForProtocolCall(context, path, program, current_module, call)) orelse return null;
+            if (canonicalGenericParameterOf(context, subject) != null) {
+                return try lowerGenericTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, subject, expected_type_id);
+            }
+
+            var protocol_decl: ?ast.ProtocolDecl = null;
+            var protocol_id: ?identity.DeclId = null;
+            if (call.protocol_qualifier) |name| {
+                protocol_decl = findProtocol(context, program, current_module, name) orelse {
+                    try context.diagnostic_context.emitToken(path, call.protocol_token orelse call.callee_token, "unknown protocol `{s}` in conformance qualifier", .{name});
+                    return SemaError.SemanticFailed;
+                };
+                protocol_id = try registeredDeclId(context, protocol_decl.?.module_name, null, protocol_decl.?.name, .protocol);
+            }
+
+            var candidates: std.ArrayListUnmanaged(protocols.MethodCandidate) = .empty;
+            defer candidates.deinit(allocator);
+            try protocols.resolveProtocolMethodCandidatesForType(
+                SemaContext,
+                context,
+                path,
+                program,
+                subject,
+                call.callee,
+                protocol_id,
+                null,
+                &candidates,
+            );
+            if (candidates.items.len == 0) {
+                if (protocol_decl) |decl| {
+                    try context.diagnostic_context.emitToken(path, call.callee_token, "type has no accessible conformance to protocol `{s}` for method `{s}`", .{ decl.name, call.callee });
+                } else {
+                    try context.diagnostic_context.emitToken(path, call.callee_token, "type has no protocol method `{s}`", .{call.callee});
+                }
+                return SemaError.SemanticFailed;
+            }
+
+            var matching: std.ArrayListUnmanaged(protocols.MethodCandidate) = .empty;
+            defer matching.deinit(allocator);
+            for (candidates.items) |candidate| {
+                if (candidate.method.params.len != call.args.len) continue;
+                if (!try protocolTypeCallArgumentsMatch(context, path, program, locals, call.args, candidate.method.params, subject)) continue;
+                try matching.append(allocator, candidate);
+            }
+            if (matching.items.len == 0) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "no protocol method `{s}` accepts this argument signature for the type subject", .{call.callee});
+                return SemaError.SemanticFailed;
+            }
+            if (matching.items.len > 1 and try protocolCandidatesShareParameterSignature(context, path, program, subject, matching.items)) {
+                try context.diagnostic_context.emitTokenWith(path, call.callee_token, .{
+                    .code = .generic_constraint,
+                    .help = "qualify the call with the protocol whose method is intended",
+                }, "protocol method call `{s}` is ambiguous for this type", .{call.callee});
+                return SemaError.SemanticFailed;
+            }
+            if (matching.items.len > 1) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "protocol method call `{s}` is ambiguous for this type subject", .{call.callee});
+                return SemaError.SemanticFailed;
+            }
+
+            const selected = matching.items[0];
+            if (protocols.protocolMethodHasReceiver(selected.method)) {
+                const method_call = ast.MethodCall{
+                    .object = call.args[0].value,
+                    .method = call.callee,
+                    .method_token = call.callee_token,
+                    .type_args = call.type_args,
+                    .args = call.args[1..],
+                };
+                return try lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, method_call, selected.protocol.id);
+            }
+            return try lowerConcreteReceiverlessProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, selected);
+        }
+
+        fn resolveProtocolMethodForReceiverCall(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            subject: semantic_types.TypeId,
+            method_name: []const u8,
+            token: lexer.Token,
+            forced_protocol: ?identity.DeclId,
+            forced_method: ?identity.DeclId,
+            args: []const ast.CallArg,
+            locals: []const LocalBinding,
+        ) SemaError!?declarations.ResolvedFunction {
+            var candidates: std.ArrayListUnmanaged(protocols.MethodCandidate) = .empty;
+            defer candidates.deinit(context.allocator);
+            try protocols.resolveProtocolMethodCandidatesForType(
+                SemaContext,
+                context,
+                path,
+                program,
+                subject,
+                method_name,
+                forced_protocol,
+                forced_method,
+                &candidates,
+            );
+            if (candidates.items.len == 0) return null;
+
+            var matching: std.ArrayListUnmanaged(protocols.MethodCandidate) = .empty;
+            defer matching.deinit(context.allocator);
+            for (candidates.items) |candidate| {
+                const params = protocolParamsForCall(candidate.method, args.len) orelse continue;
+                if (!try protocolTypeCallArgumentsMatch(context, path, program, locals, args, params, subject)) continue;
+                try matching.append(context.allocator, candidate);
+            }
+            if (matching.items.len == 0) {
+                try context.diagnostic_context.emitToken(path, token, "no protocol method `{s}` accepts this argument signature for the receiver type", .{method_name});
+                return error.SemanticFailed;
+            }
+            if (matching.items.len > 1) {
+                if (try protocolCallCandidatesShareSignature(context, path, program, subject, args.len, matching.items)) {
+                    try generics.recordAdmission(SemaContext, context, path, token, .{
+                        .code = .generic_constraint,
+                        .help = "qualify the call with the protocol whose method is intended",
+                    }, "protocol method call `{s}` is ambiguous for this type", .{method_name});
+                    return error.SemanticFailed;
+                }
+                try context.diagnostic_context.emitToken(path, token, "protocol method call `{s}` has multiple signatures that accept these arguments", .{method_name});
+                return error.SemanticFailed;
+            }
+            return matching.items[0].resolved;
+        }
+
+        fn protocolCallCandidatesShareSignature(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            subject: semantic_types.TypeId,
+            argument_count: usize,
+            candidates: []const protocols.MethodCandidate,
+        ) SemaError!bool {
+            const first_params = protocolParamsForCall(candidates[0].method, argument_count) orelse return false;
+            for (candidates[1..]) |candidate| {
+                const params = protocolParamsForCall(candidate.method, argument_count) orelse return false;
+                if (first_params.len != params.len) return false;
+                for (first_params, params) |left, right| {
+                    const left_type = try parseTypeWithBindings(context, path, program, candidates[0].protocol.decl.module_name, left.type_name, subject, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                    const right_type = try parseTypeWithBindings(context, path, program, candidate.protocol.decl.module_name, right.type_name, subject, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                    if (left_type != right_type) return false;
+                }
+            }
+            return true;
+        }
+
+        fn lowerGenericTypeSubjectProtocolCall(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            subject: semantic_types.TypeId,
+            expected_type_id: ?semantic_types.TypeId,
+        ) SemaError!?TypedExpr {
+            _ = expected_type_id;
+            var placeholder = ast.Expr{ .none = call.callee_token };
+            const method_call = ast.MethodCall{
+                .object = &placeholder,
+                .method = call.callee,
+                .method_token = call.callee_token,
+                .type_args = call.type_args,
+                .args = call.args,
+            };
+            var qualified_protocol: ?identity.DeclId = null;
+            if (call.protocol_qualifier) |name| {
+                const protocol_decl = findProtocol(context, program, current_module, name) orelse {
+                    try context.diagnostic_context.emitToken(path, call.protocol_token orelse call.callee_token, "unknown protocol `{s}` in conformance qualifier", .{name});
+                    return SemaError.SemanticFailed;
+                };
+                qualified_protocol = try registeredDeclId(context, protocol_decl.module_name, null, protocol_decl.name, .protocol);
+            }
+            const authority = (try genericBinderMethodAuthority(context, path, program, method_call, subject, qualified_protocol, locals)) orelse {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "type parameter subject requires a declared protocol bound for method `{s}`", .{call.callee});
+                return SemaError.SemanticFailed;
+            };
+            const protocol_decl = try protocols.declarationForId(protocols.contextFromSession(SemaContext, context), program, authority.protocol);
+            const method = try protocols.methodOf(protocol_decl, call.callee);
+            if (!protocols.protocolMethodHasReceiver(method)) {
+                return try lowerGenericReceiverlessProtocolCall(
+                    context,
+                    allocator,
+                    path,
+                    program,
+                    current_module,
+                    globals,
+                    locals,
+                    out,
+                    method_call,
+                    subject,
+                    authority,
+                    protocol_decl,
+                    method,
+                );
+            }
+            if (call.args.len == 0) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "protocol method `{s}` requires a receiver argument", .{call.callee});
+                return SemaError.SemanticFailed;
+            }
+            var receiver_call = method_call;
+            receiver_call.object = call.args[0].value;
+            receiver_call.args = call.args[1..];
+            return try lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, receiver_call, authority.protocol);
+        }
+
+        fn lowerConcreteReceiverlessProtocolCall(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            selected: protocols.MethodCandidate,
+        ) SemaError!TypedExpr {
+            if (hasNamedCallArguments(call.args)) {
+                try rejectNamedCallArguments(context, path, call.args, "protocol type-subject calls");
+                return SemaError.SemanticFailed;
+            }
+            if (call.type_args.len != 0) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "protocol method `{s}` does not accept explicit type arguments", .{call.callee});
+                return SemaError.SemanticFailed;
+            }
+            const method = selected.resolved.decl;
+            try rejectIsolatedCallToFunction(context, allocator, path, program, current_module, globals, call.callee_token, method);
+            var args: std.ArrayListUnmanaged(sir.CallArg) = .empty;
+            errdefer {
+                for (args.items) |arg| arg.deinit(allocator);
+                args.deinit(allocator);
+            }
+            for (call.args, method.params) |arg, param| {
+                const expected = if (selected.resolved.generic_params) |params|
+                    try parseTypeWithBindings(context, path, program, method.module_name, param.type_name, null, params, selected.resolved.generic_args.?)
+                else
+                    try parseType(context, path, program, method.module_name, param.type_name);
+                try appendOwnedLowered(allocator, &args, try lowerCallArg(context, allocator, path, program, current_module, globals, locals, arg, expected, .{
+                    .path = moduleSourcePath(program, method.module_name, path),
+                    .token = param.type_name.token,
+                    .message = "protocol method parameter type declared here",
+                }));
+            }
+            const return_type = try resolvedFunctionReturnType(
+                context,
+                path,
+                program,
+                method,
+                selected.resolved.generic_params orelse &.{},
+                selected.resolved.generic_args orelse &.{},
+            );
+            const owned_args = try args.toOwnedSlice(allocator);
+            out.* = .{ .call = .{
+                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, method.owner, method.name),
+                .decl_id = selected.resolved.id,
+                .module_name = method.module_name,
+                .owner = method.owner,
+                .callee = method.name,
+                .args = owned_args,
+            } };
+            try attachCheckedCallUse(context, out, return_type, context.function_state.active_source_decl_id, call.callee_token.offset);
+            return try makeTypedExprWithProvenance(
+                context,
+                out,
+                return_type,
+                try inferredCallReturnProvenance(context, path, program, current_module, globals, locals, return_type, call.args, method, selected.resolved.generic_params, selected.resolved.generic_args),
+            );
+        }
+
+        fn lowerGenericReceiverlessProtocolCall(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.MethodCall,
+            subject: semantic_types.TypeId,
+            authority: CheckedMethodAuthority,
+            protocol_decl: ast.ProtocolDecl,
+            method: ast.ProtocolMethod,
+        ) SemaError!TypedExpr {
+            if (hasNamedCallArguments(call.args)) {
+                try rejectNamedCallArguments(context, path, call.args, "protocol type-subject calls");
+                return SemaError.SemanticFailed;
+            }
+            try expectNoExplicitMethodTypeArgs(context, path, call);
+            const contract_index = try genericBinderContractFunction(context, allocator, path, program, subject, protocol_decl, authority.protocol, method);
+            const contract = context.generic.generic_contract_functions.items[contract_index];
+            const contract_decl_id = contract.decl_id orelse return error.SemanticFailed;
+            const contract_return_type = contract.return_type_id orelse return error.SemanticFailed;
+            if (call.args.len != contract.params.len) {
+                try context.diagnostic_context.emitToken(path, call.method_token, "protocol method `{s}` expects {d} arguments", .{ call.method, contract.params.len });
+                return SemaError.SemanticFailed;
+            }
+            var args: std.ArrayListUnmanaged(sir.CallArg) = .empty;
+            errdefer {
+                for (args.items) |arg| arg.deinit(allocator);
+                args.deinit(allocator);
+            }
+            for (call.args, contract.params) |arg, param| {
+                try appendOwnedLowered(allocator, &args, try lowerCallArg(context, allocator, path, program, current_module, globals, locals, arg, param.type_id orelse return error.SemanticFailed, .{
+                    .path = moduleSourcePath(program, protocol_decl.module_name, path),
+                    .token = method.params[args.items.len].type_name.token,
+                    .message = "protocol method parameter type declared here",
+                }));
+            }
+            var method_use = try checkedMethodUse(context, call, authority, contract_decl_id, contract_return_type, null);
+            errdefer if (method_use != null and method_use.?.substitution.len != 0) allocator.free(method_use.?.substitution);
+            var owned_args = try args.toOwnedSlice(allocator);
+            errdefer allocator.free(owned_args);
+            out.* = .{ .call = .{
+                .decl_id = contract_decl_id,
+                .checked_method_use = method_use,
+                .module_name = protocol_decl.module_name,
+                .owner = protocol_decl.name,
+                .callee = contract.name,
+                .args = owned_args,
+            } };
+            owned_args = &.{};
+            if (method_use == null) try attachCheckedCallUse(context, out, contract_return_type, context.function_state.active_source_decl_id, call.method_token.offset);
+            method_use = null;
+            return makeTypedExprFromIdWithProvenanceAndValueSemantics(
+                out,
+                contract_return_type,
+                .none(),
+                std.mem.zeroes(sir.ValueSemantics),
+            );
+        }
+
+        fn protocolTypeCallArgumentsMatch(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            locals: []const LocalBinding,
+            args: []const ast.CallArg,
+            params: []const ast.Param,
+            subject: semantic_types.TypeId,
+        ) SemaError!bool {
+            for (args, params) |arg, param| {
+                const expected = try parseTypeWithBindings(
+                    context,
+                    path,
+                    program,
+                    "",
+                    param.type_name,
+                    subject,
+                    context.function_state.current_generic_params,
+                    context.function_state.current_generic_args,
+                );
+                const actual = (try protocolArgumentType(context, path, program, locals, arg.value)) orelse continue;
+                if (!type_resolution.compatible(canonicalTypeInterner(context), expected, actual)) return false;
+            }
+            return true;
+        }
+
+        fn protocolCandidatesShareParameterSignature(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            subject: semantic_types.TypeId,
+            candidates: []const protocols.MethodCandidate,
+        ) SemaError!bool {
+            const first = candidates[0];
+            for (candidates[1..]) |candidate| {
+                if (first.method.params.len != candidate.method.params.len) return false;
+                for (first.method.params, candidate.method.params) |left, right| {
+                    const left_type = try parseTypeWithBindings(context, path, program, first.protocol.decl.module_name, left.type_name, subject, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                    const right_type = try parseTypeWithBindings(context, path, program, candidate.protocol.decl.module_name, right.type_name, subject, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                    if (left_type != right_type) return false;
+                }
+            }
+            return true;
+        }
+
+        fn protocolArgumentType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            locals: []const LocalBinding,
+            expr: *ast.Expr,
+        ) SemaError!?semantic_types.TypeId {
+            return switch (expr.*) {
+                .int => try canonicalInferredIntegerTypeId(context),
+                .float => try canonicalFloatTypeId(context, "f64"),
+                .string => try canonicalPrimitiveTypeId(context, .string),
+                .rune => try canonicalPrimitiveTypeId(context, .rune),
+                .bool => try canonicalPrimitiveTypeId(context, .bool),
+                .name => |name| blk: {
+                    if (findLocal(locals, name.text)) |local| break :blk local.type_id;
+                    for (context.function_state.current_generic_params) |param| {
+                        if (std.mem.eql(u8, param.name, name.text)) {
+                            const type_name = ast.TypeName{ .name = name.text, .args = &.{}, .token = name.token };
+                            break :blk try parseTypeWithBindings(context, path, program, "", type_name, null, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                        }
+                    }
+                    break :blk null;
+                },
+                .address_of => |address| blk: {
+                    const inner = (try protocolArgumentType(context, path, program, locals, address.expr)) orelse break :blk null;
+                    if (canonicalTypeKind(context, inner) == .ref) break :blk inner;
+                    break :blk try canonicalRefTypeId(context, inner);
+                },
+                .cast => |cast| if (cast.fallible) null else try parseType(context, path, program, "", cast.target),
+                else => null,
+            };
+        }
+
         pub fn lowerCall(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -7972,6 +8430,13 @@ pub fn Owner(comptime host: anytype) type {
                     .string_from => return lowerBuiltinStringFromCall(context, allocator, path, program, current_module, globals, locals, out, call),
                     else => {},
                 }
+            }
+            if (call.protocol_qualifier != null) {
+                return (try lowerTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, expected_type_id)) orelse
+                    blk: {
+                        try context.diagnostic_context.emitToken(path, call.protocol_token orelse call.callee_token, "protocol qualification requires a type subject before `::`", .{});
+                        break :blk SemaError.SemanticFailed;
+                    };
             }
             if (call.owner) |owner| {
                 if (findProtocol(context, program, current_module, owner)) |protocol_decl| {
@@ -7998,6 +8463,11 @@ pub fn Owner(comptime host: anytype) type {
                 }
             }
             const resolved_callee = (try resolveAstFunction(context, program, current_module, call.owner, call.callee)) orelse {
+                if (call.owner != null) {
+                    if (try lowerTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, expected_type_id)) |result| {
+                        return result;
+                    }
+                }
                 if (call.owner == null) {
                     if (findLocal(locals, call.callee)) |local| {
                         if (local.kind(context) == .function or local.kind(context) == .arrow_callable) {
@@ -8881,7 +9351,7 @@ pub fn Owner(comptime host: anytype) type {
             qualified_protocol: ?identity.DeclId,
             owns_object_expr: *bool,
         ) SemaError!TypedExpr {
-            const authority = checked_authority orelse try genericBinderMethodAuthority(context, path, program, call, binder_type, qualified_protocol);
+            const authority = checked_authority orelse try genericBinderMethodAuthority(context, path, program, call, binder_type, qualified_protocol, locals);
             if (authority == null) {
                 try context.diagnostic_context.emitToken(path, call.method_token, "type has no method `{s}`", .{call.method});
                 return SemaError.SemanticFailed;
@@ -9123,7 +9593,7 @@ pub fn Owner(comptime host: anytype) type {
             var receiver_origins: std.ArrayListUnmanaged(GenericReceiverOrigin) = .empty;
             defer receiver_origins.deinit(allocator);
             try receiverOrigins(allocator, object, &receiver_origins);
-            const shape_protocol = try declaredGenericMethodForOrigins(context, path, program, receiver_origins.items, call, qualified_protocol);
+            const shape_protocol = try declaredGenericMethodForOrigins(context, path, program, receiver_origins.items, call, qualified_protocol, locals);
             var checked_authority = try checkedProtocolForMethodUse(context, path, current_module, call);
             if (shape_protocol != null and checked_authority == null and context.function_state.active_source_decl_id != null and receiver_origins.items.len != 0) {
                 // The use is recorded by the body that lowers it, so the authority a
@@ -9586,7 +10056,7 @@ pub fn Owner(comptime host: anytype) type {
                 return try lowerGenericBinderMethodCall(context, allocator, path, program, current_module, globals, locals, out, call, object, checked_authority, primitive_receiver_type, qualified_protocol, &owns_object_expr);
             }
             const primitive_protocol_method = if (nominal_receiver_type == null)
-                try protocols.resolveProtocolMethodForType(SemaContext, context, path, program, primitive_receiver_type, call.method, call.method_token, forced_protocol, forced_method)
+                try resolveProtocolMethodForReceiverCall(context, path, program, primitive_receiver_type, call.method, call.method_token, forced_protocol, forced_method, call.args, locals)
             else
                 null;
             const receiver_type_id = nominal_receiver_type orelse if (primitive_protocol_method != null)
@@ -9643,7 +10113,7 @@ pub fn Owner(comptime host: anytype) type {
                     break :blk resolved;
                 }
 
-                const protocol_method = try protocols.resolveProtocolMethodForType(SemaContext, context, path, program, receiver_type, call.method, call.method_token, forced_protocol, forced_method) orelse {
+                const protocol_method = (try resolveProtocolMethodForReceiverCall(context, path, program, receiver_type, call.method, call.method_token, forced_protocol, forced_method, call.args, locals)) orelse {
                     try context.diagnostic_context.emitToken(path, call.method_token, "struct `{s}` has no method `{s}`", .{ struct_name, call.method });
                     return SemaError.SemanticFailed;
                 };
@@ -9685,7 +10155,7 @@ pub fn Owner(comptime host: anytype) type {
                     break :blk method_decl;
                 }
                 const resolved = primitive_protocol_method orelse
-                    (try protocols.resolveProtocolMethodForType(SemaContext, context, path, program, receiver_type, call.method, call.method_token, forced_protocol, forced_method) orelse {
+                    (try resolveProtocolMethodForReceiverCall(context, path, program, receiver_type, call.method, call.method_token, forced_protocol, forced_method, call.args, locals) orelse {
                         try context.diagnostic_context.emitToken(path, call.method_token, "struct `{s}` has no method `{s}`", .{ struct_name, call.method });
                         return SemaError.SemanticFailed;
                     });
@@ -12958,11 +13428,19 @@ pub fn Owner(comptime host: anytype) type {
             }
             try origins.appendSlice(allocator, joined.items);
         }
-        pub fn declaredGenericMethodForOrigins(context: *SemaContext, path: []const u8, program: ast.Program, origins: []const GenericReceiverOrigin, call: ast.MethodCall, qualified: ?identity.DeclId) SemaError!?identity.DeclId {
+        pub fn declaredGenericMethodForOrigins(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            origins: []const GenericReceiverOrigin,
+            call: ast.MethodCall,
+            qualified: ?identity.DeclId,
+            locals: []const LocalBinding,
+        ) SemaError!?identity.DeclId {
             var selected = qualified;
             for (origins) |origin| {
                 if (qualified == null and isDeclaredGenericStorageOperation(origin, call.method)) continue;
-                const protocol = try declaredGenericMethodProtocol(context, path, program, origin, call, qualified);
+                const protocol = try declaredGenericMethodProtocol(context, path, program, origin, call, qualified, locals);
                 if (selected != null and selected.? != protocol) {
                     try context.diagnostic_context.emitToken(path, call.method_token, "generic method `{s}` has incompatible declared protocols across return paths", .{call.method});
                     return error.SemanticFailed;
@@ -12971,8 +13449,15 @@ pub fn Owner(comptime host: anytype) type {
             }
             return selected;
         }
-        pub fn declaredGenericMethodProtocol(context: *SemaContext, path: []const u8, program: ast.Program, origin: GenericReceiverOrigin, call: ast.MethodCall, qualified: ?identity.DeclId) SemaError!identity.DeclId {
-            var selected: ?identity.DeclId = null;
+        pub fn declaredGenericMethodProtocol(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            origin: GenericReceiverOrigin,
+            call: ast.MethodCall,
+            qualified: ?identity.DeclId,
+            locals: []const LocalBinding,
+        ) SemaError!identity.DeclId {
             const parameter = origin.parameter;
             if (origin.projected) {
                 try recordGenericAdmission(context, path, call.method_token, .{
@@ -12981,28 +13466,45 @@ pub fn Owner(comptime host: anytype) type {
                 }, "generic projection derived from `{s}` requires a declared protocol for method `{s}`", .{ parameter.name, call.method });
                 return error.SemanticFailed;
             }
+            const subject = try genericOriginSubject(context, path, program, origin);
+            var candidates: std.ArrayListUnmanaged(protocols.ResolvedProtocolDecl) = .empty;
+            defer candidates.deinit(context.allocator);
             const constraints = [_]?ast.TypeName{parameter.constraint};
             for (constraints) |maybe_constraint| {
                 if (maybe_constraint) |constraint| {
                     const protocol = try protocols.resolveProtocolConstraint(protocols.contextFromSession(SemaContext, context), path, program, origin.module_name, constraint);
-                    for (protocol.decl.methods) |method| {
-                        if (!std.mem.eql(u8, method.name, call.method) or (qualified != null and qualified.? != protocol.id)) continue;
-                        selected = protocol.id;
-                    }
+                    try appendDeclaredMethodProtocol(context.allocator, &candidates, protocol, call, qualified);
                 }
             }
             for (parameter.extra_constraints) |constraint| {
                 const protocol = try protocols.resolveProtocolConstraint(protocols.contextFromSession(SemaContext, context), path, program, origin.module_name, constraint);
-                for (protocol.decl.methods) |method| {
-                    if (!std.mem.eql(u8, method.name, call.method) or (qualified != null and qualified.? != protocol.id)) continue;
-                    if (selected != null and selected.? != protocol.id) {
+                try appendDeclaredMethodProtocol(context.allocator, &candidates, protocol, call, qualified);
+            }
+            if (candidates.items.len == 1) return candidates.items[0].id;
+            if (candidates.items.len > 1) {
+                var matches: std.ArrayListUnmanaged(protocols.ResolvedProtocolDecl) = .empty;
+                defer matches.deinit(context.allocator);
+                for (candidates.items) |candidate| {
+                    const method = try protocols.methodOf(candidate.decl, call.method);
+                    if (!try protocolMethodAcceptsCall(context, path, program, subject, locals, call.args, method)) continue;
+                    try matches.append(context.allocator, candidate);
+                }
+                if (matches.items.len == 1) return matches.items[0].id;
+                if (matches.items.len > 1) {
+                    if (try declaredProtocolsShareMethodParameterSignature(context, path, program, subject, call.args.len, matches.items, call.method)) {
                         try recordGenericAdmission(context, path, call.method_token, .{}, "generic method `{s}` is ambiguous between declared protocols; qualify the protocol call", .{call.method});
                         return error.SemanticFailed;
                     }
-                    selected = protocol.id;
+                    try recordGenericAdmission(context, path, call.method_token, .{
+                        .help = "qualify the call with the protocol whose method is intended",
+                    }, "generic method `{s}` has multiple declared protocol signatures that accept this call", .{call.method});
+                    return error.SemanticFailed;
                 }
+                try recordGenericAdmission(context, path, call.method_token, .{
+                    .help = "check the argument types or qualify the call with the protocol whose method is intended",
+                }, "no declared protocol bound on `{s}` accepts method `{s}` with these arguments", .{ parameter.name, call.method });
+                return error.SemanticFailed;
             }
-            if (selected) |protocol| return protocol;
             const labels = [_]diagnostics.Label{.{ .span = declarationSpan(program, path, origin.module_name, parameter.name_token), .message = "generic parameter declared here" }};
             try recordGenericAdmission(context, path, call.method_token, .{
                 .code = .generic_constraint,
@@ -13010,6 +13512,89 @@ pub fn Owner(comptime host: anytype) type {
                 .help = "declare a protocol bound exposing this method, or pass the behavior as a function",
             }, "generic parameter `{s}` requires a declared protocol for method `{s}`", .{ parameter.name, call.method });
             return error.SemanticFailed;
+        }
+        fn appendDeclaredMethodProtocol(
+            allocator: std.mem.Allocator,
+            candidates: *std.ArrayListUnmanaged(protocols.ResolvedProtocolDecl),
+            protocol: protocols.ResolvedProtocolDecl,
+            call: ast.MethodCall,
+            qualified: ?identity.DeclId,
+        ) SemaError!void {
+            if (qualified != null and qualified.? != protocol.id) return;
+            for (protocol.decl.methods) |method| {
+                if (!std.mem.eql(u8, method.name, call.method)) continue;
+                for (candidates.items) |existing| {
+                    if (existing.id == protocol.id) return;
+                }
+                try candidates.append(allocator, protocol);
+                return;
+            }
+        }
+        fn genericOriginSubject(context: *SemaContext, path: []const u8, program: ast.Program, origin: GenericReceiverOrigin) SemaError!?semantic_types.TypeId {
+            const type_name = ast.TypeName{
+                .name = origin.parameter.name,
+                .args = &.{},
+                .token = origin.parameter.name_token,
+            };
+            return parseTypeWithBindings(
+                context,
+                path,
+                program,
+                origin.module_name,
+                type_name,
+                null,
+                context.function_state.current_generic_params,
+                context.function_state.current_generic_args,
+            ) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => null,
+            };
+        }
+        fn protocolParamsForCall(method: ast.ProtocolMethod, argument_count: usize) ?[]const ast.Param {
+            if (protocols.protocolMethodHasReceiver(method)) {
+                if (argument_count + 1 == method.params.len) return method.params[1..];
+                if (argument_count == method.params.len) return method.params;
+                return null;
+            }
+            if (argument_count != method.params.len) return null;
+            return method.params;
+        }
+        fn protocolMethodAcceptsCall(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            subject: ?semantic_types.TypeId,
+            locals: []const LocalBinding,
+            args: []const ast.CallArg,
+            method: ast.ProtocolMethod,
+        ) SemaError!bool {
+            const params = protocolParamsForCall(method, args.len) orelse return false;
+            const resolved_subject = subject orelse return true;
+            return protocolTypeCallArgumentsMatch(context, path, program, locals, args, params, resolved_subject);
+        }
+        fn declaredProtocolsShareMethodParameterSignature(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            subject: ?semantic_types.TypeId,
+            argument_count: usize,
+            candidates: []const protocols.ResolvedProtocolDecl,
+            method_name: []const u8,
+        ) SemaError!bool {
+            const resolved_subject = subject orelse return true;
+            const first_method = try protocols.methodOf(candidates[0].decl, method_name);
+            const first_params = protocolParamsForCall(first_method, argument_count) orelse return false;
+            for (candidates[1..]) |candidate| {
+                const method = try protocols.methodOf(candidate.decl, method_name);
+                const params = protocolParamsForCall(method, argument_count) orelse return false;
+                if (first_params.len != params.len) return false;
+                for (first_params, params) |left, right| {
+                    const left_type = try parseTypeWithBindings(context, path, program, candidates[0].decl.module_name, left.type_name, resolved_subject, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                    const right_type = try parseTypeWithBindings(context, path, program, candidate.decl.module_name, right.type_name, resolved_subject, context.function_state.current_generic_params, context.function_state.current_generic_args);
+                    if (left_type != right_type) return false;
+                }
+            }
+            return true;
         }
         pub fn appendOwnedLowered(allocator: std.mem.Allocator, list: anytype, value: anytype) SemaError!void {
             list.append(allocator, value) catch |err| {
@@ -13709,6 +14294,7 @@ pub fn Owner(comptime host: anytype) type {
             call: ast.MethodCall,
             receiver_type: semantic_types.TypeId,
             qualified: ?identity.DeclId,
+            locals: []const LocalBinding,
         ) SemaError!?CheckedMethodAuthority {
             const binder = canonicalGenericParameterOf(context, receiver_type) orelse return null;
             const scopes = context.generic_scopes orelse return null;
@@ -13720,7 +14306,7 @@ pub fn Owner(comptime host: anytype) type {
             const protocol_id = try declaredGenericMethodProtocol(context, path, program, GenericReceiverOrigin{
                 .parameter = declared,
                 .module_name = decl_module.name,
-            }, call, qualified);
+            }, call, qualified, locals);
             const protocol_decl = try protocols.declarationForId(protocols.contextFromSession(SemaContext, context), program, protocol_id);
             const method = try protocols.methodOf(protocol_decl, call.method);
             const method_id = try registeredDeclId(context, protocol_decl.module_name, protocol_decl.name, method.name, .protocol_method);

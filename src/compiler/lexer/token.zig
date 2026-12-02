@@ -63,6 +63,7 @@ pub const TokenTag = enum {
     l_bracket,
     r_bracket,
     colon,
+    colon_colon,
     semicolon,
     comma,
     dot,
