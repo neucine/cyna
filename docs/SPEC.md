@@ -620,7 +620,13 @@ void
 `bool`. The common widths `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64`
 should be preferred in
 ordinary code; sub-byte and unusual widths are mainly for packed layouts,
-register descriptions, protocols, and generated bindings.
+register descriptions, and generated bindings.
+
+Language support does not imply prelude protocol coverage. The bundled prelude
+currently implements `Eq`, `Hash`, and `Clone` for the common integer widths
+and `isize`/`usize`, not for every `iN` or `uN`. Unusual widths remain valid
+integer types for arithmetic and packed layout, but generic protocol-based APIs
+need an accessible conformance.
 
 Semantic width and physical storage are separate concepts:
 
@@ -5086,6 +5092,12 @@ protocol Writable {
 }
 ```
 
+Protocol methods are ordinary function declarations with an optional receiver.
+The parameter name does not decide whether a method has receiver sugar. If the
+first parameter has type `Self` or `&Self`, the method can be called with dot
+syntax. A protocol method whose first parameter is anything else, or which has
+no parameters, is called explicitly.
+
 A source-defined conformance owns its protocol method bodies:
 
 ```cyna
@@ -5152,9 +5164,58 @@ Associated types may be exact reference or optional types. Recursive
 projection chains, generic associated types, associated constants, defaults,
 and projection-specific `where` clauses are not supported.
 
-An explicit qualified call such as `Source.get(value)` chooses that protocol's
-canonical witness. It is the ambiguity escape hatch; it does not introduce
-overload ranking.
+When the subject type is known, a protocol method can be called explicitly:
+
+```cyna
+value.read()                 // receiver sugar
+T.read(&value)               // generic type subject
+Number.read(&value)          // concrete type subject
+T::Readable.read(&value)     // protocol-qualified generic call
+u64::Eq.eq(&left, &right)    // protocol-qualified concrete call
+```
+
+An explicit call takes the receiver as an ordinary argument. A generic type
+subject must have the named protocol in its bounds. A concrete type subject
+must have an accessible conformance to that protocol.
+
+`Subject::Protocol.method(args)` names the protocol explicitly. The left side
+is a type or type parameter, not a value. `::` is only a conformance qualifier;
+module and type paths continue to use `.`, as in `std.io` and `Type.member`.
+The current parser accepts a direct type name or type parameter as the subject;
+instantiated subjects such as `Box<i32>` and namespaced type expressions are
+not part of this form yet.
+The formatter writes `::` without surrounding spaces. The older
+`Protocol.method(receiver, ...)` spelling remains available for compatibility,
+but it does not replace the type-subject form. Type-subject protocol calls take
+positional arguments; named arguments are not supported in this form yet.
+
+An explicit call selects among accessible protocols by method name and the
+parameter signature after substituting the subject type. Existing argument
+checking then decides whether the signature accepts the call. If two methods
+have the same name and the same substituted parameter signature, the call is
+ambiguous; `Subject::Protocol` selects one. Return types never choose a method,
+and declaration order or apparent specificity does not rank candidates.
+Inherent namespace functions are looked up first, before protocol type-subject
+fallback.
+
+A protocol method does not need a receiver. This lets a protocol describe a
+type-directed factory:
+
+```cyna
+protocol FromString {
+    type Error;
+    fn from_string(text: string): Self ! Self.Error;
+}
+
+fn parse<T: FromString>(text: string): T ! T.Error {
+    return T.from_string(text);
+}
+```
+
+Concrete calls such as `u64.from_string("42")` are valid when exactly one
+accessible protocol method named `from_string` accepts the call. The qualified
+form `u64::FromString.from_string("42")` selects a specific protocol when more
+than one applies.
 
 Generic constraints use protocol names. Multiple protocol constraints use `&`:
 

@@ -1034,6 +1034,156 @@ test "generic cstruct structs instantiate concrete C-layout fields" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_cstruct_values", "native_generic_cstruct_values.cy", source, 42);
 }
 
+test "protocol explicit receiver calls accept generic and concrete type subjects" {
+    const source =
+        \\protocol Reader {
+        \\    fn read(borrowed: &const Self): i32;
+        \\}
+        \\struct Number { value: i32; }
+        \\impl Number: Reader {
+        \\    fn read(this: &const Number): i32 { return this.value; }
+        \\}
+        \\fn read_generic<T: Reader>(value: &const T): i32 { return T.read(value); }
+        \\fn main(): i32 {
+        \\    const number = Number { value: 21 };
+        \\    return Number.read(&number) + Number::Reader.read(&number) + read_generic<Number>(&number) / 21;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "protocol_explicit_receiver_calls", "protocol_explicit_receiver_calls.cy", source, 43);
+}
+
+test "protocol explicit calls dispatch receiverless associated-error methods" {
+    const source =
+        \\protocol FromString {
+        \\    type Error;
+        \\    fn from_string(text: string): Self ! Self.Error;
+        \\}
+        \\enum ParseError { invalid }
+        \\struct Number { value: i32; }
+        \\impl Number: FromString {
+        \\    type Error = ParseError;
+        \\    fn from_string(text: string): Number ! ParseError { return Number { value: 21 }; }
+        \\}
+        \\fn main(): i32 {
+        \\    const first = Number.from_string("21") catch (problem) { return 1; };
+        \\    const second = Number::FromString.from_string("21") catch (problem) { return 2; };
+        \\    return first.value + second.value;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "protocol_receiverless_associated_error", "protocol_receiverless_associated_error.cy", source, 42);
+}
+
+test "generic protocol type-subject calls dispatch receiverless methods" {
+    const source =
+        \\protocol FromString {
+        \\    type Error;
+        \\    fn from_string(text: string): Self ! Self.Error;
+        \\}
+        \\enum ParseError { invalid }
+        \\struct Number { value: i32; }
+        \\impl Number: FromString {
+        \\    type Error = ParseError;
+        \\    fn from_string(text: string): Number ! ParseError { return Number { value: 21 }; }
+        \\}
+        \\fn parse<T: FromString>(text: string): T ! T.Error {
+        \\    return T::FromString.from_string(text);
+        \\}
+        \\fn main(): i32 {
+        \\    const first = parse<Number>("21") catch (problem) { return 1; };
+        \\    const second = parse<Number>("21") catch (problem) { return 2; };
+        \\    return first.value + second.value;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_receiverless_protocol_call", "generic_receiverless_protocol_call.cy", source, 42);
+}
+
+test "protocol type-subject calls select by substituted parameter signature" {
+    const source =
+        \\protocol IntegerPick { fn pick(value: i32): i32; }
+        \\protocol TextPick { fn pick(value: string): i32; }
+        \\struct Number {}
+        \\impl Number: IntegerPick { fn pick(value: i32): i32 { return 21; } }
+        \\impl Number: TextPick { fn pick(value: string): i32 { return 21; } }
+        \\fn main(): i32 {
+        \\    return Number.pick(0) + Number.pick("value");
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "protocol_signature_selection", "protocol_signature_selection.cy", source, 42);
+}
+
+test "generic protocol bounds select methods by substituted parameter signature" {
+    const source =
+        \\protocol IntegerPick { fn pick(value: i32): i32; }
+        \\protocol TextPick { fn pick(value: string): i32; }
+        \\protocol IntegerRead { fn read(self: &const Self, key: i32): i32; }
+        \\protocol TextRead { fn read(self: &const Self, key: string): i32; }
+        \\struct Number {}
+        \\impl Number: IntegerPick { fn pick(value: i32): i32 { return 0; } }
+        \\impl Number: TextPick { fn pick(value: string): i32 { return 21; } }
+        \\impl Number: IntegerRead { fn read(self: &const Number, key: i32): i32 { return 0; } }
+        \\impl Number: TextRead { fn read(self: &const Number, key: string): i32 { return 21; } }
+        \\fn parse<T: IntegerPick & TextPick>(text: string): i32 { return T.pick(text); }
+        \\fn inspect<T: IntegerRead & TextRead>(value: &const T): i32 { return value.read("value"); }
+        \\fn main(): i32 {
+        \\    const number = Number {};
+        \\    return parse<Number>("42") + inspect<Number>(&number);
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_protocol_signature_selection", "generic_protocol_signature_selection.cy", source, 42);
+}
+
+test "concrete receiver calls select protocol methods by parameter signature" {
+    const source =
+        \\protocol IntegerRead { fn read(self: &const Self, key: i32): i32; }
+        \\protocol TextRead { fn read(self: &const Self, key: string): i32; }
+        \\struct Number {}
+        \\impl Number: IntegerRead { fn read(self: &const Number, key: i32): i32 { return 0; } }
+        \\impl Number: TextRead { fn read(self: &const Number, key: string): i32 { return 42; } }
+        \\fn main(): i32 {
+        \\    const number = Number {};
+        \\    return number.read(0) + number.read("value");
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "concrete_receiver_signature_selection", "concrete_receiver_signature_selection.cy", source, 42);
+}
+
+test "protocol conformance qualifier resolves identical method signatures" {
+    const source =
+        \\protocol Left { fn pick(value: i32): i32; }
+        \\protocol Right { fn pick(value: i32): i32; }
+        \\struct Number {}
+        \\impl Number: Left { fn pick(value: i32): i32 { return 21; } }
+        \\impl Number: Right { fn pick(value: i32): i32 { return 21; } }
+        \\fn main(): i32 {
+        \\    return Number::Left.pick(0) + Number::Right.pick(0);
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "protocol_qualified_collision", "protocol_qualified_collision.cy", source, 42);
+}
+
+test "primitive concrete type-subject calls use protocol conformances" {
+    const source =
+        \\fn main(): i32 {
+        \\    const left: u64 = 42;
+        \\    const right: u64 = 42;
+        \\    if u64.eq(&left, &right) and u64::Eq.eq(&left, &right) { return 42; }
+        \\    return 0;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "primitive_protocol_type_subject", "primitive_protocol_type_subject.cy", source, 42);
+}
+
+test "inherent namespace functions take priority over protocol type subjects" {
+    const source =
+        \\protocol Factory { fn make(value: i32): i32; }
+        \\struct Widget { fn make(value: i32): i32 { return 42; } }
+        \\struct Other {}
+        \\impl Other: Factory { fn make(value: i32): i32 { return 0; } }
+        \\fn main(): i32 { return Widget.make(0); }
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "inherent_namespace_priority", "inherent_namespace_priority.cy", source, 42);
+}
+
 test "protocols validate explicit impl conformance" {
     const source =
         \\protocol Writer {

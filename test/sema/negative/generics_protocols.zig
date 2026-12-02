@@ -308,6 +308,77 @@ test "generic nominal protocol dispatch reports ambiguous method before instanti
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "generic_ambiguous_nominal_method.cy", source, "protocol method call `project` is ambiguous for this type");
 }
 
+test "protocol type-subject calls reject identical substituted signatures" {
+    const source =
+        \\protocol Left { fn pick(value: i32): i32; }
+        \\protocol Right { fn pick(value: i32): bool; }
+        \\struct Number {}
+        \\impl Number: Left { fn pick(value: i32): i32 { return 1; } }
+        \\impl Number: Right { fn pick(value: i32): bool { return true; } }
+        \\fn main(): i32 { return Number.pick(0); }
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "protocol_same_signature_collision.cy", source, "protocol method call `pick` is ambiguous for this type");
+}
+
+test "generic protocol type-subject calls require the named bound" {
+    const source =
+        \\protocol Readable { fn read(self: &const Self): i32; }
+        \\protocol Other { fn read(self: &const Self): i32; }
+        \\fn inspect<T: Other>(value: &const T): i32 {
+        \\    return T::Readable.read(value);
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "generic_protocol_qualifier_missing_bound.cy", source, "requires a declared protocol");
+}
+
+test "concrete protocol type-subject calls require an accessible conformance" {
+    const source =
+        \\protocol Readable { fn read(value: &const Self): i32; }
+        \\struct Number { value: i32; }
+        \\fn main(): i32 {
+        \\    const number = Number { value: 1 };
+        \\    return Number::Readable.read(&number);
+        \\}
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "concrete_protocol_qualifier_missing_conformance.cy", source, "no accessible conformance");
+}
+
+test "protocol qualification rejects value subjects" {
+    const source =
+        \\protocol Readable { fn read(self: &const Self): i32; }
+        \\struct Number { value: i32; }
+        \\impl Number: Readable { fn read(self: &const Number): i32 { return self.value; } }
+        \\fn main(): i32 {
+        \\    const number = Number { value: 1 };
+        \\    return number::Readable.read(&number);
+        \\}
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "value_protocol_qualifier.cy", source, "protocol qualification requires a type subject before `::`");
+}
+
+test "protocol type-subject calls recognize unusual integer widths" {
+    const source =
+        \\fn main(): i32 {
+        \\    const value: u3 = 1;
+        \\    return u3.read(&value);
+        \\}
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "unusual_integer_width_protocol_subject.cy", source, "type has no protocol method `read`");
+}
+
+test "derived type-union forwarding rejects receiverless protocol methods" {
+    const source =
+        \\protocol FromString { fn from_string(text: string): i32; }
+        \\union Value = Number | Text;
+        \\struct Number { value: i32; }
+        \\struct Text { value: i32; }
+        \\impl Value: FromString;
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "union_receiverless_protocol_method.cy", source, "derived type-union impls require protocol methods with a receiver");
+}
+
 test "generic method admission preserves inferred arithmetic result origin" {
     const source = "fn inspect<T>(value: T): i32 { const sum = value + value; return sum.secret(); } fn main(): i32 { return 0; }";
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "generic_arithmetic_method.cy", source, "generic parameter `T` requires a declared protocol for method `secret`");
@@ -810,7 +881,7 @@ test "protocol set constraints use ampersand" {
     try helpers.expectParseFailedMessage(std.testing.allocator, "protocol_set_rejects_plus", source, "protocol constraints use `&`, not `+`");
 }
 
-test "protocol set constraints reject conflicting method requirements" {
+test "protocol set constraints defer identical method collisions to the call" {
     const source =
         \\protocol Readable {
         \\    fn action(self: &Self): i32;
@@ -820,8 +891,8 @@ test "protocol set constraints reject conflicting method requirements" {
         \\    fn action(self: &Self): bool;
         \\}
         \\
-        \\fn f<T: Readable & Writable>(value: T): i32 {
-        \\    return 0;
+        \\fn f<T: Readable & Writable>(value: &const T): i32 {
+        \\    return value.action();
         \\}
         \\
         \\fn main(): i32 {
@@ -829,7 +900,7 @@ test "protocol set constraints reject conflicting method requirements" {
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "protocol_set_conflicting_method", source, "protocol constraint set has conflicting method requirement `action`");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "protocol_set_conflicting_method", source, "generic method `action` is ambiguous between declared protocols; qualify the protocol call");
 }
 
 test "user modules cannot declare compiler intrinsics" {

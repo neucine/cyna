@@ -3749,6 +3749,43 @@ const Parser = struct {
         errdefer expr.destroy(self.allocator);
 
         while (true) {
+            if (self.match(.colon_colon)) {
+                const qualifier_token = self.previous();
+                if (expr.* != .name) {
+                    try self.diagnostic_context.emitToken(self.path, qualifier_token, "protocol qualification requires a type subject before `::`", .{});
+                    return ParseError.ParseFailed;
+                }
+                const subject = expr.name.text;
+                const protocol_name = try self.expectPathSegment("expected protocol name after `::`");
+                _ = try self.expect(.dot, "expected `.` and method name after protocol qualification");
+                const field = try self.expectPathSegment("expected method name after protocol qualification");
+                const call_type_args = try self.parseCallTypeArgsIfPresent();
+                if (!self.match(.l_paren)) {
+                    try self.diagnostic_context.emitToken(self.path, field, "expected a method call after protocol qualification", .{});
+                    return ParseError.ParseFailed;
+                }
+                var args: std.ArrayListUnmanaged(ast.CallArg) = .empty;
+                errdefer {
+                    for (args.items) |arg| arg.deinit(self.allocator);
+                    args.deinit(self.allocator);
+                }
+                try self.parseCallArgs(&args);
+                _ = try self.expect(.r_paren, "expected `)` after method call arguments");
+                const parent = try self.allocator.create(ast.Expr);
+                parent.* = .{ .call = .{
+                    .owner = subject,
+                    .callee = field.lexeme,
+                    .callee_token = field,
+                    .type_args = call_type_args,
+                    .args = try args.toOwnedSlice(self.allocator),
+                    .protocol_qualifier = protocol_name.lexeme,
+                    .protocol_token = qualifier_token,
+                } };
+                expr.destroy(self.allocator);
+                expr = parent;
+                continue;
+            }
+
             if (self.match(.l_bracket)) {
                 const token = self.previous();
                 const parent = try self.allocator.create(ast.Expr);
@@ -5295,7 +5332,27 @@ fn stripSeparatorsAlloc(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 }
 
 fn isTypeLikeName(name: []const u8) bool {
-    return (name.len > 0 and std.ascii.isUpper(name[0])) or std.mem.eql(u8, name, "string");
+    if (name.len > 0 and std.ascii.isUpper(name[0])) return true;
+    if (isFixedWidthIntegerName(name)) return true;
+    const primitive_names = [_][]const u8{
+        "bool",   "rune",    "char",        "void",    "string",     "usize",   "isize",
+        "i8",     "i16",     "i32",         "i64",     "i128",       "u8",      "u16",
+        "u32",    "u64",     "u128",        "f16",     "f32",        "f64",     "f128",
+        "c_char", "c_short", "c_int",       "c_long",  "c_longlong", "c_uchar", "c_ushort",
+        "c_uint", "c_ulong", "c_ulonglong", "c_float", "c_double",   "c_str",
+    };
+    for (primitive_names) |primitive| {
+        if (std.mem.eql(u8, name, primitive)) return true;
+    }
+    return false;
+}
+
+fn isFixedWidthIntegerName(name: []const u8) bool {
+    if (name.len < 2 or (name[0] != 'i' and name[0] != 'u')) return false;
+    for (name[1..]) |c| {
+        if (!std.ascii.isDigit(c)) return false;
+    }
+    return true;
 }
 
 fn typeAcceptsArgs(name: []const u8) bool {

@@ -6,6 +6,7 @@ const identity = @import("identity.zig");
 const semantic_types = @import("types.zig");
 const sir = @import("sir.zig");
 const intrinsics = @import("../intrinsics.zig");
+const language_contracts = @import("../language_contracts.zig");
 const declarations = @import("declarations.zig");
 const generic_origins = @import("generic_origins.zig");
 const generics = @import("generics.zig");
@@ -444,24 +445,6 @@ fn checkProtocolRequirementConflicts(context: Context, path: []const u8, left: a
             return Error.SemanticFailed;
         }
     }
-    for (left.methods) |left_method| {
-        for (right.methods) |right_method| {
-            if (!std.mem.eql(u8, left_method.name, right_method.name)) continue;
-            if (sameProtocolMethodRequirement(left_method, right_method)) continue;
-            try context.diagnostic_context.emitToken(path, token, "protocol constraint set has conflicting method requirement `{s}`", .{left_method.name});
-            return Error.SemanticFailed;
-        }
-    }
-}
-
-fn sameProtocolMethodRequirement(left: ast.ProtocolMethod, right: ast.ProtocolMethod) bool {
-    if (left.params.len != right.params.len) return false;
-    for (left.params, right.params) |left_param, right_param| {
-        if (!declarations.sameTypeName(left_param.type_name, right_param.type_name)) return false;
-    }
-    if (left.return_type == null and right.return_type == null) return true;
-    if (left.return_type == null or right.return_type == null) return false;
-    return declarations.sameTypeName(left.return_type.?, right.return_type.?);
 }
 
 pub fn expectGenericParamProtocolConformance(
@@ -664,23 +647,15 @@ pub fn checkDeclarations(
             }
         }
         for (decl.methods) |method| {
-            if (method.params.len == 0) {
-                try context.diagnostic_context.emitToken(path, method.name_token, "protocol methods must declare a `self` parameter", .{});
-                return Error.SemanticFailed;
-            }
-
-            if (!isProtocolSelfReceiverTypeName(method.params[0].type_name)) {
-                try context.diagnostic_context.emitToken(path, method.params[0].name_token, "protocol method receiver must be `Self` or `&Self`", .{});
-                return Error.SemanticFailed;
-            }
-
-            for (method.params[1..]) |param| {
-                if (protocolAssociatedProjection(decl, param.type_name) == null)
-                    _ = try parseTypeDepth(context, path, program, decl.module_name, param.type_name, placeholder_self, &.{}, &.{}, 0);
+            const params = if (method.params.len != 0 and isProtocolReceiverTypeName(method.params[0].type_name))
+                method.params[1..]
+            else
+                method.params;
+            for (params) |param| {
+                try validateProtocolRequirementType(parseTypeDepth, context, path, program, decl, param.type_name, placeholder_self);
             }
             if (method.return_type) |return_type| {
-                if (protocolAssociatedProjection(decl, return_type) == null)
-                    _ = try parseTypeDepth(context, path, program, decl.module_name, return_type, placeholder_self, &.{}, &.{}, 0);
+                try validateProtocolRequirementType(parseTypeDepth, context, path, program, decl, return_type, placeholder_self);
             }
         }
     }
@@ -693,6 +668,17 @@ pub fn protocolAssociatedProjection(decl: ast.ProtocolDecl, type_name: ast.TypeN
         if (std.mem.eql(u8, associated.name, type_name.name)) return @intCast(index);
     }
     return null;
+}
+
+fn isProtocolReceiverTypeName(type_name: ast.TypeName) bool {
+    var receiver = type_name;
+    receiver.is_ref = false;
+    receiver.ref_is_const = false;
+    return isProtocolSelfReceiverTypeName(receiver);
+}
+
+pub fn protocolMethodHasReceiver(method: ast.ProtocolMethod) bool {
+    return method.params.len != 0 and isProtocolReceiverTypeName(method.params[0].type_name);
 }
 
 fn isProtocolSelfReceiverTypeName(type_name: ast.TypeName) bool {
@@ -710,6 +696,26 @@ fn isProtocolSelfReceiverTypeName(type_name: ast.TypeName) bool {
         type_name.module_name == null and
         type_name.args.len == 0 and
         std.mem.eql(u8, type_name.name, "Self");
+}
+
+fn validateProtocolRequirementType(
+    comptime parseTypeDepth: anytype,
+    context: anytype,
+    path: []const u8,
+    program: ast.Program,
+    decl: ast.ProtocolDecl,
+    type_name: ast.TypeName,
+    placeholder_self: semantic_types.TypeId,
+) Error!void {
+    if (protocolAssociatedProjection(decl, type_name) != null) return;
+    if (std.mem.eql(u8, type_name.name, language_contracts.result_type_name) and
+        type_name.module_name == null and type_name.args.len == 2)
+    {
+        try validateProtocolRequirementType(parseTypeDepth, context, path, program, decl, type_name.args[0], placeholder_self);
+        try validateProtocolRequirementType(parseTypeDepth, context, path, program, decl, type_name.args[1], placeholder_self);
+        return;
+    }
+    _ = try parseTypeDepth(context, path, program, decl.module_name, type_name, placeholder_self, &.{}, &.{}, 0);
 }
 
 fn findAssociatedTypeBinding(decl: ast.ImplDecl, name: []const u8) ?ast.AssociatedTypeBinding {
@@ -1337,8 +1343,8 @@ pub fn checkImpls(
                 },
                 .type_union => |target_union| {
                     const target_union_decl = target_union.decl;
-                    if (required.params.len == 0) {
-                        try context.diagnostic_context.emitToken(path, required.name_token, "protocol methods must declare a `self` parameter", .{});
+                    if (!protocolMethodHasReceiver(required)) {
+                        try context.diagnostic_context.emitToken(path, required.name_token, "derived type-union impls require protocol methods with a receiver", .{});
                         return Error.SemanticFailed;
                     }
                     const union_self = try parseTypeDepth(session_context, path, program, protocol_decl.module_name, required.params[0].type_name, self_type, session_context.function_state.current_generic_params, session_context.function_state.current_generic_args, 0);
@@ -1377,6 +1383,12 @@ pub const TypeUnionProtocolMethod = struct {
     method: ast.ProtocolMethod,
 };
 
+pub const MethodCandidate = struct {
+    protocol: ResolvedProtocolDecl,
+    method: ast.ProtocolMethod,
+    resolved: declarations.ResolvedFunction,
+};
+
 pub fn declarationForId(context: Context, program: ast.Program, protocol_id: identity.DeclId) Error!ast.ProtocolDecl {
     for (program.protocols) |candidate| {
         if (try declarations.registration.find(context.identity_registry, candidate.module_name, null, candidate.name, .protocol) == protocol_id) return candidate;
@@ -1400,9 +1412,47 @@ pub fn resolveProtocolMethodForType(
     forced_protocol: ?identity.DeclId,
     forced_method: ?identity.DeclId,
 ) Error!?declarations.ResolvedFunction {
+    var candidates: std.ArrayListUnmanaged(MethodCandidate) = .empty;
+    defer candidates.deinit(session_context.allocator);
+    try resolveProtocolMethodCandidatesForType(
+        SemaContext,
+        session_context,
+        path,
+        program,
+        subject,
+        method_name,
+        forced_protocol,
+        forced_method,
+        &candidates,
+    );
+    if (candidates.items.len == 0) return null;
+    if (candidates.items.len > 1) {
+        for (candidates.items[1..]) |candidate| {
+            if (!sameProtocolMethodParameterSyntax(candidates.items[0].method, candidate.method)) continue;
+            try generics.recordAdmission(SemaContext, session_context, path, token, .{
+                .code = .generic_constraint,
+                .help = "qualify the call with the protocol whose method is intended",
+            }, "protocol method call `{s}` is ambiguous for this type", .{method_name});
+            return Error.SemanticFailed;
+        }
+    }
+    return candidates.items[0].resolved;
+}
+
+pub fn resolveProtocolMethodCandidatesForType(
+    comptime SemaContext: type,
+    session_context: *SemaContext,
+    path: []const u8,
+    program: ast.Program,
+    subject: semantic_types.TypeId,
+    method_name: []const u8,
+    forced_protocol: ?identity.DeclId,
+    forced_method: ?identity.DeclId,
+    candidates: *std.ArrayListUnmanaged(MethodCandidate),
+) Error!void {
     const context = contextFromSession(SemaContext, session_context);
     const conformances = context.conformances orelse return Error.SemanticFailed;
-    var resolved: ?declarations.ResolvedFunction = null;
+    _ = path;
     for (conformances.records.items) |record| {
         if (record.key.subject != subject) continue;
         if (forced_protocol) |required_protocol| {
@@ -1427,17 +1477,21 @@ pub fn resolveProtocolMethodForType(
             } else continue;
             var candidate = findImplMethodById(context, program, function_id) orelse return Error.SemanticFailed;
             try bindGenericImplMethod(&candidate, record.generic_args);
-            if (resolved != null) {
-                try generics.recordAdmission(SemaContext, session_context, path, token, .{
-                    .code = .generic_constraint,
-                    .help = "qualify the call with the protocol whose method is intended",
-                }, "protocol method call `{s}` is ambiguous for this type", .{method_name});
-                return Error.SemanticFailed;
-            }
-            resolved = candidate;
+            try candidates.append(session_context.allocator, .{
+                .protocol = .{ .id = record.key.protocol, .decl = protocol_decl },
+                .method = required,
+                .resolved = candidate,
+            });
         }
     }
-    return resolved;
+}
+
+fn sameProtocolMethodParameterSyntax(left: ast.ProtocolMethod, right: ast.ProtocolMethod) bool {
+    if (left.params.len != right.params.len) return false;
+    for (left.params, right.params) |left_param, right_param| {
+        if (!declarations.sameTypeName(left_param.type_name, right_param.type_name)) return false;
+    }
+    return true;
 }
 
 fn findImplMethodById(context: Context, program: ast.Program, function_id: identity.DeclId) ?declarations.ResolvedFunction {

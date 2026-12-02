@@ -1111,6 +1111,8 @@ pub const Call = struct {
     callee_token: lexer.Token,
     type_args: []TypeName,
     args: []CallArg,
+    protocol_qualifier: ?[]const u8 = null,
+    protocol_token: ?lexer.Token = null,
 };
 
 pub const MethodCall = struct {
