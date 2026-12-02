@@ -620,7 +620,13 @@ void
 `bool`. The common widths `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64`
 should be preferred in
 ordinary code; sub-byte and unusual widths are mainly for packed layouts,
-register descriptions, protocols, and generated bindings.
+register descriptions, and generated bindings.
+
+Language support does not imply prelude protocol coverage. The bundled prelude
+currently implements `Eq`, `Hash`, and `Clone` for the common integer widths
+and `isize`/`usize`, not for every `iN` or `uN`. Unusual widths remain valid
+integer types for arithmetic and packed layout, but generic protocol-based APIs
+need an accessible conformance.
 
 Semantic width and physical storage are separate concepts:
 

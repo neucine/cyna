@@ -357,6 +357,16 @@ test "protocol qualification rejects value subjects" {
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "value_protocol_qualifier.cy", source, "protocol qualification requires a type subject before `::`");
 }
 
+test "protocol type-subject calls recognize unusual integer widths" {
+    const source =
+        \\fn main(): i32 {
+        \\    const value: u3 = 1;
+        \\    return u3.read(&value);
+        \\}
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "unusual_integer_width_protocol_subject.cy", source, "type has no protocol method `read`");
+}
+
 test "derived type-union forwarding rejects receiverless protocol methods" {
     const source =
         \\protocol FromString { fn from_string(text: string): i32; }

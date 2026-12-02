@@ -5333,6 +5333,7 @@ fn stripSeparatorsAlloc(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 
 fn isTypeLikeName(name: []const u8) bool {
     if (name.len > 0 and std.ascii.isUpper(name[0])) return true;
+    if (isFixedWidthIntegerName(name)) return true;
     const primitive_names = [_][]const u8{
         "bool",   "rune",    "char",        "void",    "string",     "usize",   "isize",
         "i8",     "i16",     "i32",         "i64",     "i128",       "u8",      "u16",
@@ -5344,6 +5345,14 @@ fn isTypeLikeName(name: []const u8) bool {
         if (std.mem.eql(u8, name, primitive)) return true;
     }
     return false;
+}
+
+fn isFixedWidthIntegerName(name: []const u8) bool {
+    if (name.len < 2 or (name[0] != 'i' and name[0] != 'u')) return false;
+    for (name[1..]) |c| {
+        if (!std.ascii.isDigit(c)) return false;
+    }
+    return true;
 }
 
 fn typeAcceptsArgs(name: []const u8) bool {

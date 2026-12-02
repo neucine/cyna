@@ -36,6 +36,12 @@ is removed.
 
 Unicode scalar-value iteration over a string.
 
+### Integer protocol coverage
+
+The prelude implements `Eq`, `Hash`, and `Clone` for the common integer widths
+and `isize`/`usize`. Unusual fixed widths such as `u3` remain valid integer
+types, but they do not automatically implement these protocols.
+
 ### Iterator types
 
 `ListIter<T>`, `SetIter<T>`, `MapKeys<K, V>`, `MapValues<K, V>`, and the
