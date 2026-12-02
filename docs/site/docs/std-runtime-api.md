@@ -21,11 +21,12 @@ know the module, open it from the API Reference sidebar.
 | Format a value into a fixed buffer | [std.fmt](std-fmt.md) |
 | Use shared embedded hardware contracts or MMIO | [std.embedded](std-embedded.md) |
 | Write test assertions | [std.testing](std-testing.md) |
-| Search, fill, or copy bytes | [std.mem](std-mem.md) |
+| Search, sort, or mutate slices | [std.slice](std-slice.md) |
+| Convert fixed-width integers to or from bytes | [std.binary](std-binary.md) |
 | Read or write a byte stream | [std.io](std-io.md) |
 | Parse or write JSON | [std.json](std-json.md) |
-| Inspect malformed UTF-8 and locate its first invalid byte | [std.utf8](std-utf8.md) |
-| Open files, inspect directories, or use standard streams | [std.fs](std-fs.md) |
+| Inspect UTF-8 or encode and decode hexadecimal text | [std.encoding](std-encoding.md) |
+| Open files or inspect directories | [std.fs](std-fs.md) |
 | Join or inspect paths | [std.path](std-path.md) |
 | Read environment variables or run a child process | [std.process](std-process.md) |
 | Measure elapsed time or sleep | [std.time](std-time.md) |
@@ -76,9 +77,9 @@ groups at the current release:
 
 | Modules | Available on |
 | --- | --- |
-| `std.prelude`, `std.alloc`, `std.fmt`, `std.io`, `std.mem`, `std.json` | macOS arm64, Linux x86-64, Windows x86-64, and bundled freestanding targets |
+| `std.prelude`, `std.alloc`, `std.fmt`, `std.io`, `std.slice`, `std.binary`, `std.json` | macOS arm64, Linux x86-64, Windows x86-64, and bundled freestanding targets |
 | `std.testing` | The same targets except Windows x86-64 |
-| `std.crypto`, `std.fs`, `std.utf8`, `std.path`, `std.time`, `std.math`, `std.process`, `std.telemetry`, `std.sync` | macOS arm64, Linux x86-64, and Windows x86-64 |
+| `std.crypto`, `std.fs`, `std.encoding`, `std.path`, `std.time`, `std.math`, `std.process`, `std.telemetry`, `std.sync` | macOS arm64, Linux x86-64, and Windows x86-64 |
 | `std.config`, `std.thread`, `std.own` | macOS arm64 and Linux x86-64 |
 
 `std.embedded` provides shared architecture primitives, MMIO register access,

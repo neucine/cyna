@@ -39,6 +39,7 @@ test "Thread scope exit and explicit drop leave workers running" {
     try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "thread_scope_drop.cy",
         \\import std.thread;
         \\import std.time;
+        \\import { Duration } from std.time;
         \\import { AtomicI32, MemoryOrder, SyncStatus } from std.sync;
         \\struct Work { counter: AtomicI32; amount: i32; }
         \\@concurrency.isolated
@@ -64,7 +65,8 @@ test "Thread scope exit and explicit drop leave workers running" {
         \\    if not explicit_drop(counter) { return 2; }
         \\    var tries: i32 = 0;
         \\    while counter.load(MemoryOrder.seq_cst) != 2 and tries < 1000 {
-        \\        const ignored = time.sleep_ms(1);
+        \\        const pause = Duration.milliseconds(1) catch (code) => Duration.zero();
+        \\        time.sleep(pause) catch (code) { const ignored = code; };
         \\        tries = tries + 1;
         \\    }
         \\    const total = counter.load(MemoryOrder.seq_cst);
@@ -493,10 +495,10 @@ test "nested if else binds correctly with else if chains" {
 
 test "native runtime writer receives installed writes" {
     const llvm_ir =
-        \\declare void @cyna_std_io_install_writer(ptr, ptr)
+        \\declare void @cyna_std_io_install_stdout_writer(ptr, ptr)
         \\declare void @cyna_runtime_writer_write(ptr, i64)
-        \\declare void @cyna_std_io_clear_writer()
-        \\declare void @cyna_test_sink_write(ptr, i64, ptr)
+        \\declare void @cyna_std_io_clear_stdout_writer()
+        \\declare i64 @cyna_test_sink_write(ptr, i64, ptr)
         \\declare i64 @cyna_test_verify_writer()
         \\
         \\@msg0 = private unnamed_addr constant [6 x i8] c"hello\00"
@@ -504,12 +506,12 @@ test "native runtime writer receives installed writes" {
         \\
         \\define i64 @main() {
         \\entry:
-        \\  call void @cyna_std_io_install_writer(ptr @cyna_test_sink_write, ptr null)
+        \\  call void @cyna_std_io_install_stdout_writer(ptr @cyna_test_sink_write, ptr null)
         \\  %msg0_ptr = getelementptr [6 x i8], ptr @msg0, i64 0, i64 0
         \\  call void @cyna_runtime_writer_write(ptr %msg0_ptr, i64 5)
         \\  %msg1_ptr = getelementptr [2 x i8], ptr @msg1, i64 0, i64 0
         \\  call void @cyna_runtime_writer_write(ptr %msg1_ptr, i64 1)
-        \\  call void @cyna_std_io_clear_writer()
+        \\  call void @cyna_std_io_clear_stdout_writer()
         \\  %status = call i64 @cyna_test_verify_writer()
         \\  ret i64 %status
         \\}
@@ -522,15 +524,16 @@ test "native runtime writer receives installed writes" {
         \\static char cyna_test_sink_buffer[32];
         \\static int64_t cyna_test_sink_len = 0;
         \\
-        \\void cyna_test_sink_write(const char *ptr, int64_t len, void *ctx) {
+        \\int64_t cyna_test_sink_write(const char *ptr, int64_t len, void *ctx) {
         \\    (void)ctx;
-        \\    if (len < 0) return;
+        \\    if (len < 0) return -1;
         \\    if (cyna_test_sink_len + len > (int64_t)sizeof(cyna_test_sink_buffer)) {
         \\        len = (int64_t)sizeof(cyna_test_sink_buffer) - cyna_test_sink_len;
         \\    }
-        \\    if (len <= 0) return;
+        \\    if (len <= 0) return 0;
         \\    memcpy(cyna_test_sink_buffer + cyna_test_sink_len, ptr, (size_t)len);
         \\    cyna_test_sink_len += len;
+        \\    return len;
         \\}
         \\
         \\int64_t cyna_test_verify_writer(void) {

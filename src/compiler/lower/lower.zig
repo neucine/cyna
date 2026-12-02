@@ -942,6 +942,7 @@ const FunctionLowerer = struct {
     pub const materializeRuntimeArgument = expression_lowering.materializeRuntimeArgument;
     pub const emitStringResultAt = expression_lowering.emitStringResultAt;
     pub const appendRuntimeString = expression_lowering.appendRuntimeString;
+    pub const appendRuntimeFormattedString = expression_lowering.appendRuntimeFormattedString;
     pub const stringRuntimeParts = expression_lowering.stringRuntimeParts;
     pub const lowerTestAssertExpr = expression_lowering.lowerTestAssertExpr;
 

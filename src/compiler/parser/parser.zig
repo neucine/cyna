@@ -4764,25 +4764,74 @@ const Parser = struct {
 
     fn parseInterpolationHole(self: *Parser, token: lexer.Token, text: []const u8) ParseError!ast.InterpolationHole {
         var path_text = text;
-        var format: ast.InterpolationFormat = .direct;
+        var format: ast.InterpolationFormat = .{};
         if (std.mem.indexOfScalar(u8, text, ':')) |colon| {
             path_text = std.mem.trim(u8, text[0..colon], " \t\r\n");
             const format_text = std.mem.trim(u8, text[colon + 1 ..], " \t\r\n");
-            if (format_text.len != 1) {
-                try self.diagnostic_context.emitToken(self.path, token, "interpolation format must be one of `d`, `x`, `X`, `b`, or `o`", .{});
+            if (format_text.len == 0) {
+                try self.diagnostic_context.emitToken(self.path, token, "empty interpolation format specifier", .{});
                 return ParseError.ParseFailed;
             }
-            format = switch (format_text[0]) {
-                'd' => .decimal,
-                'x' => .hex_lower,
-                'X' => .hex_upper,
-                'b' => .binary,
-                'o' => .octal,
-                else => {
-                    try self.diagnostic_context.emitToken(self.path, token, "unknown interpolation format `{s}`", .{format_text});
-                    return ParseError.ParseFailed;
+
+            var cursor: usize = 0;
+            format.alignment = switch (format_text[cursor]) {
+                '<' => blk: {
+                    cursor += 1;
+                    break :blk .left;
                 },
+                '>' => blk: {
+                    cursor += 1;
+                    break :blk .right;
+                },
+                '^' => blk: {
+                    cursor += 1;
+                    break :blk .center;
+                },
+                else => .default,
             };
+
+            const width_start = cursor;
+            while (cursor < format_text.len and std.ascii.isDigit(format_text[cursor])) cursor += 1;
+            if (cursor > width_start) {
+                format.width = std.fmt.parseInt(usize, format_text[width_start..cursor], 10) catch {
+                    try self.diagnostic_context.emitToken(self.path, token, "interpolation width is too large", .{});
+                    return ParseError.ParseFailed;
+                };
+            }
+
+            if (cursor < format_text.len and format_text[cursor] == '.') {
+                cursor += 1;
+                const precision_start = cursor;
+                while (cursor < format_text.len and std.ascii.isDigit(format_text[cursor])) cursor += 1;
+                if (cursor == precision_start) {
+                    try self.diagnostic_context.emitToken(self.path, token, "interpolation precision requires decimal digits after `.`", .{});
+                    return ParseError.ParseFailed;
+                }
+                format.precision = std.fmt.parseInt(usize, format_text[precision_start..cursor], 10) catch {
+                    try self.diagnostic_context.emitToken(self.path, token, "interpolation precision is too large", .{});
+                    return ParseError.ParseFailed;
+                };
+            }
+
+            if (cursor < format_text.len) {
+                format.style = switch (format_text[cursor]) {
+                    'd' => .decimal,
+                    'x' => .hex_lower,
+                    'X' => .hex_upper,
+                    'b' => .binary,
+                    'o' => .octal,
+                    'f' => .fixed,
+                    else => {
+                        try self.diagnostic_context.emitToken(self.path, token, "unknown interpolation format `{s}`", .{format_text});
+                        return ParseError.ParseFailed;
+                    },
+                };
+                cursor += 1;
+            }
+            if (cursor != format_text.len) {
+                try self.diagnostic_context.emitToken(self.path, token, "invalid interpolation format `{s}`; expected `[alignment][width][.precision][type]`", .{format_text});
+                return ParseError.ParseFailed;
+            }
         }
         if (path_text.len == 0) {
             try self.diagnostic_context.emitToken(self.path, token, "empty interpolation expression", .{});

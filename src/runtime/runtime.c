@@ -108,6 +108,10 @@ static size_t cyna_freed_alloc_next = 0;
 static int cyna_memory_diagnostics_enabled = -1;
 static CynaWriterWriteFn cyna_writer_write = NULL;
 static void *cyna_writer_ctx = NULL;
+static CynaWriterWriteFn cyna_stderr_writer_write = NULL;
+static void *cyna_stderr_writer_ctx = NULL;
+static CynaReaderReadFn cyna_stdin_reader_read = NULL;
+static void *cyna_stdin_reader_ctx = NULL;
 static CynaBumpAllocatorState cyna_bump_allocator_state = { NULL, NULL, NULL };
 #ifdef CYNA_FREESTANDING
 static CynaAllocator cyna_root_allocator = { NULL, NULL, NULL, NULL };
@@ -207,6 +211,23 @@ void cyna_runtime_bounds_fail(int64_t index, int64_t length) {
     cyna_runtime_language_fail();
 }
 
+void cyna_runtime_slice_swap(void *data, int64_t length, int64_t left, int64_t right, const CynaTypeDesc *desc) {
+    if (left < 0 || left >= length) cyna_runtime_bounds_fail(left, length);
+    if (right < 0 || right >= length) cyna_runtime_bounds_fail(right, length);
+    if (desc == NULL || desc->size < 0) cyna_abort();
+    if (left == right || desc->size == 0) return;
+    if (data == NULL) cyna_abort();
+    const size_t size = (size_t)desc->size;
+    if (size > ((size_t)-1) / (size_t)length) cyna_abort();
+    unsigned char *a = (unsigned char *)data + (size_t)left * size;
+    unsigned char *b = (unsigned char *)data + (size_t)right * size;
+    for (size_t offset = 0; offset < size; offset += 1) {
+        const unsigned char byte = a[offset];
+        a[offset] = b[offset];
+        b[offset] = byte;
+    }
+}
+
 void cyna_runtime_capacity_fail(int64_t requested, int64_t capacity) {
 #ifdef CYNA_FREESTANDING
     (void)requested;
@@ -219,18 +240,28 @@ void cyna_runtime_capacity_fail(int64_t requested, int64_t capacity) {
     cyna_runtime_language_fail();
 }
 
-static void cyna_runtime_default_writer_write(const char *ptr, int64_t len) {
-    if (ptr == NULL && len != 0) cyna_abort();
-    if (len < 0) cyna_abort();
-    if (len == 0) return;
-#ifdef CYNA_FREESTANDING
-    (void)ptr;
-    (void)len;
-    return;
-#else
-    if (fwrite(ptr, 1, (size_t)len, stdout) != (size_t)len) cyna_abort();
-    fflush(stdout);
-#endif
+typedef struct {
+    uint8_t is_ok;
+    size_t ok;
+    int32_t err;
+} CynaResultSizeIoError;
+
+typedef struct {
+    uint8_t is_ok;
+    uint8_t ok;
+    int32_t err;
+} CynaResultVoidIoError;
+
+static CynaResultSizeIoError cyna_io_size_ok(size_t value) {
+    return (CynaResultSizeIoError){ .is_ok = 0, .ok = value, .err = 0 };
+}
+
+static CynaResultSizeIoError cyna_io_size_err(int32_t error) {
+    return (CynaResultSizeIoError){ .is_ok = 1, .ok = 0, .err = error };
+}
+
+static CynaResultVoidIoError cyna_io_void_result(int32_t error) {
+    return (CynaResultVoidIoError){ .is_ok = (uint8_t)(error != 0), .ok = 0, .err = error };
 }
 
 static uint8_t cyna_root_allocator_is_installed(void) {
@@ -333,25 +364,103 @@ uint8_t cyna_runtime_has_root_allocator(void) {
     return cyna_root_allocator_is_installed();
 }
 
-void cyna_std_io_install_writer(CynaWriterWriteFn write_fn, void *ctx) {
+void cyna_std_io_install_stdout_writer(CynaWriterWriteFn write_fn, void *ctx) {
     cyna_writer_write = write_fn;
     cyna_writer_ctx = ctx;
 }
 
-void cyna_std_io_clear_writer(void) {
+void cyna_std_io_clear_stdout_writer(void) {
     cyna_writer_write = NULL;
     cyna_writer_ctx = NULL;
 }
 
-void cyna_runtime_writer_write(const char *ptr, int64_t len) {
-    if (ptr == NULL && len != 0) cyna_abort();
-    if (len < 0) cyna_abort();
-    if (len == 0) return;
-    if (cyna_writer_write != NULL) {
-        cyna_writer_write(ptr, len, cyna_writer_ctx);
-        return;
+void cyna_std_io_install_stderr_writer(CynaWriterWriteFn write_fn, void *ctx) {
+    cyna_stderr_writer_write = write_fn;
+    cyna_stderr_writer_ctx = ctx;
+}
+
+void cyna_std_io_clear_stderr_writer(void) {
+    cyna_stderr_writer_write = NULL;
+    cyna_stderr_writer_ctx = NULL;
+}
+
+void cyna_std_io_install_stdin_reader(CynaReaderReadFn read_fn, void *ctx) {
+    cyna_stdin_reader_read = read_fn;
+    cyna_stdin_reader_ctx = ctx;
+}
+
+void cyna_std_io_clear_stdin_reader(void) {
+    cyna_stdin_reader_read = NULL;
+    cyna_stdin_reader_ctx = NULL;
+}
+
+CynaResultSizeIoError cyna_std_io_read_channel_raw(uint8_t channel, CynaBytes dest) {
+    if (channel != 0 || dest.len < 0 || (dest.ptr == NULL && dest.len != 0)) return cyna_io_size_err(3);
+    if (dest.len == 0) return cyna_io_size_ok(0);
+    if (cyna_stdin_reader_read != NULL) {
+        const int64_t count = cyna_stdin_reader_read((char *)dest.ptr, dest.len, cyna_stdin_reader_ctx);
+        if (count < 0) return cyna_io_size_err(0);
+        if (count > dest.len) return cyna_io_size_err(3);
+        return cyna_io_size_ok((size_t)count);
     }
-    cyna_runtime_default_writer_write(ptr, len);
+#ifdef CYNA_FREESTANDING
+    return cyna_io_size_err(5);
+#else
+    const size_t count = fread(dest.ptr, 1, (size_t)dest.len, stdin);
+    if (count == 0 && ferror(stdin)) return cyna_io_size_err(0);
+    return cyna_io_size_ok(count);
+#endif
+}
+
+CynaResultSizeIoError cyna_std_io_write_channel_raw(uint8_t channel, CynaBytes data) {
+    if ((channel != 1 && channel != 2) || data.len < 0 || (data.ptr == NULL && data.len != 0)) return cyna_io_size_err(3);
+    if (data.len == 0) return cyna_io_size_ok(0);
+    const CynaWriterWriteFn write_fn = channel == 1 ? cyna_writer_write : cyna_stderr_writer_write;
+    void *ctx = channel == 1 ? cyna_writer_ctx : cyna_stderr_writer_ctx;
+    if (write_fn != NULL) {
+        const int64_t count = write_fn((const char *)data.ptr, data.len, ctx);
+        if (count < 0) return cyna_io_size_err(1);
+        if (count > data.len) return cyna_io_size_err(3);
+        return cyna_io_size_ok((size_t)count);
+    }
+#ifdef CYNA_FREESTANDING
+    return cyna_io_size_err(5);
+#else
+    FILE *file = channel == 1 ? stdout : stderr;
+    const size_t count = fwrite(data.ptr, 1, (size_t)data.len, file);
+    if (count == 0 && ferror(file)) return cyna_io_size_err(1);
+    return cyna_io_size_ok(count);
+#endif
+}
+
+CynaResultVoidIoError cyna_std_io_flush_channel_raw(uint8_t channel) {
+    if (channel != 1 && channel != 2) return cyna_io_void_result(3);
+    if ((channel == 1 ? cyna_writer_write : cyna_stderr_writer_write) != NULL) return cyna_io_void_result(0);
+#ifdef CYNA_FREESTANDING
+    return cyna_io_void_result(5);
+#else
+    return cyna_io_void_result(fflush(channel == 1 ? stdout : stderr) == 0 ? 0 : 1);
+#endif
+}
+
+static void cyna_runtime_channel_print(uint8_t channel, const char *ptr, int64_t len) {
+    if (len < 0 || (ptr == NULL && len != 0)) cyna_abort();
+    int64_t offset = 0;
+    while (offset < len) {
+        const CynaBytes remaining = { .ptr = (unsigned char *)(ptr + offset), .len = len - offset };
+        const CynaResultSizeIoError result = cyna_std_io_write_channel_raw(channel, remaining);
+        if (result.is_ok || result.ok == 0) cyna_runtime_language_fail();
+        offset += (int64_t)result.ok;
+    }
+    if (cyna_std_io_flush_channel_raw(channel).is_ok) cyna_runtime_language_fail();
+}
+
+void cyna_runtime_writer_write(const char *ptr, int64_t len) {
+    cyna_runtime_channel_print(1, ptr, len);
+}
+
+void cyna_runtime_stderr_write(const char *ptr, int64_t len) {
+    cyna_runtime_channel_print(2, ptr, len);
 }
 
 static size_t cyna_tracked_raw_size(size_t size) {
@@ -1173,11 +1282,32 @@ static void cyna_fmt_copy(char *dst, const char *src, int64_t len) {
     }
 }
 
-static CynaString cyna_fmt_append_bytes(CynaString acc, const char *ptr, int64_t len) {
+static int64_t cyna_fmt_scalar_count(const char *ptr, int64_t len) {
+    int64_t count = 0;
+    for (int64_t i = 0; i < len; i += 1) {
+        if ((((unsigned char)ptr[i]) & 0xc0u) != 0x80u) count += 1;
+    }
+    return count;
+}
+
+static CynaString cyna_fmt_append_padded_bytes(CynaString acc, const char *ptr, int64_t len, int64_t width, int32_t alignment) {
     const int64_t acc_len = cyna_string_logical_len(acc);
-    CynaString out = cyna_runtime_string_new_uninit(acc_len + len);
+    const int64_t content_width = cyna_fmt_scalar_count(ptr, len);
+    int64_t padding = width > content_width ? width - content_width : 0;
+    int64_t left_padding = 0;
+    int64_t right_padding = padding;
+    if (alignment == 1) {
+        left_padding = padding;
+        right_padding = 0;
+    } else if (alignment == 2) {
+        left_padding = padding / 2;
+        right_padding = padding - left_padding;
+    }
+    CynaString out = cyna_runtime_string_new_uninit(acc_len + left_padding + len + right_padding);
     cyna_fmt_copy((char *)out.ptr, acc.ptr, acc_len);
-    cyna_fmt_copy((char *)out.ptr + acc_len, ptr, len);
+    for (int64_t i = 0; i < left_padding; i += 1) ((char *)out.ptr)[acc_len + i] = ' ';
+    cyna_fmt_copy((char *)out.ptr + acc_len + left_padding, ptr, len);
+    for (int64_t i = 0; i < right_padding; i += 1) ((char *)out.ptr)[acc_len + left_padding + len + i] = ' ';
     cyna_string_release(acc);
     return out;
 }
@@ -1211,11 +1341,11 @@ CynaString cyna_runtime_fmt_empty(void) {
     return cyna_runtime_string_new_uninit(0);
 }
 
-CynaString cyna_runtime_fmt_append_string(CynaString acc, CynaString value) {
-    return cyna_fmt_append_bytes(acc, value.ptr, cyna_string_logical_len(value));
+CynaString cyna_runtime_fmt_append_string(CynaString acc, CynaString value, int64_t width, int32_t alignment) {
+    return cyna_fmt_append_padded_bytes(acc, value.ptr, cyna_string_logical_len(value), width, alignment);
 }
 
-CynaString cyna_runtime_fmt_append_int(CynaString acc, int64_t value, int32_t is_signed, int32_t format) {
+CynaString cyna_runtime_fmt_append_int(CynaString acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment) {
     char buf[66];
     int64_t len;
     if (format == 0 && is_signed) {
@@ -1224,19 +1354,93 @@ CynaString cyna_runtime_fmt_append_int(CynaString acc, int64_t value, int32_t is
         const uint32_t base = format == 1 ? 2u : (format == 2 ? 8u : (format == 3 || format == 4 ? 16u : 10u));
         len = cyna_fmt_write_unsigned(buf, (uint64_t)value, base, format == 4);
     }
-    return cyna_fmt_append_bytes(acc, buf, len);
+    return cyna_fmt_append_padded_bytes(acc, buf, len, width, alignment);
+}
+
+static int64_t cyna_fmt_write_float_freestanding(char *buf, double value, int64_t precision) {
+    if (value != value) {
+        cyna_fmt_copy(buf, "nan", 3);
+        return 3;
+    }
+    int64_t cursor = 0;
+    if (value < 0.0) {
+        buf[cursor] = '-';
+        cursor += 1;
+        value = -value;
+    }
+    if (value > 1.0e18) {
+        cyna_fmt_copy(buf + cursor, "inf", 3);
+        return cursor + 3;
+    }
+    uint64_t scale = 1;
+    for (int64_t i = 0; i < precision; i += 1) scale *= 10u;
+    const uint64_t rounded = (uint64_t)(value * (double)scale + 0.5);
+    const uint64_t whole = rounded / scale;
+    const uint64_t fraction = rounded % scale;
+    char reverse[32];
+    int reverse_len = 0;
+    uint64_t remaining = whole;
+    reverse_len = 0;
+    do {
+        reverse[reverse_len] = (char)('0' + (remaining % 10u));
+        reverse_len += 1;
+        remaining /= 10u;
+    } while (remaining != 0);
+    while (reverse_len > 0) {
+        reverse_len -= 1;
+        buf[cursor] = reverse[reverse_len];
+        cursor += 1;
+    }
+    if (precision > 0) {
+        buf[cursor] = '.';
+        cursor += 1;
+        uint64_t divisor = scale / 10u;
+        while (divisor != 0) {
+            buf[cursor] = (char)('0' + ((fraction / divisor) % 10u));
+            cursor += 1;
+            divisor /= 10u;
+        }
+    }
+    return cursor;
+}
+
+static int64_t cyna_fmt_write_float(char *buf, double value, int64_t precision) {
+#ifdef CYNA_FREESTANDING
+    return cyna_fmt_write_float_freestanding(buf, value, precision);
+#else
+    const int written = snprintf(buf, 512, "%.*f", (int)precision, value);
+    if (written < 0) cyna_runtime_abort();
+    if (written >= 512) {
+        cyna_fmt_copy(buf, "inf", 3);
+        return 3;
+    }
+    for (int i = 0; i < written; i += 1) {
+        if (buf[i] == ',') buf[i] = '.';
+    }
+    return (int64_t)written;
+#endif
+}
+
+CynaString cyna_runtime_fmt_append_float(CynaString acc, double value, int64_t precision, int64_t width, int32_t alignment) {
+    char buf[512];
+    const int64_t len = cyna_fmt_write_float(buf, value, precision);
+    return cyna_fmt_append_padded_bytes(acc, buf, len, width, alignment);
 }
 
 void cyna_runtime_fmt_empty_into(CynaString *dst) {
     *dst = cyna_runtime_fmt_empty();
 }
 
-void cyna_runtime_fmt_append_string_into(CynaString *dst, const CynaString *acc, const CynaString *value) {
-    *dst = cyna_runtime_fmt_append_string(*acc, *value);
+void cyna_runtime_fmt_append_string_into(CynaString *dst, const CynaString *acc, const CynaString *value, int64_t width, int32_t alignment) {
+    *dst = cyna_runtime_fmt_append_string(*acc, *value, width, alignment);
 }
 
-void cyna_runtime_fmt_append_int_into(CynaString *dst, const CynaString *acc, int64_t value, int32_t is_signed, int32_t format) {
-    *dst = cyna_runtime_fmt_append_int(*acc, value, is_signed, format);
+void cyna_runtime_fmt_append_int_into(CynaString *dst, const CynaString *acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment) {
+    *dst = cyna_runtime_fmt_append_int(*acc, value, is_signed, format, width, alignment);
+}
+
+void cyna_runtime_fmt_append_float_into(CynaString *dst, const CynaString *acc, double value, int64_t precision, int64_t width, int32_t alignment) {
+    *dst = cyna_runtime_fmt_append_float(*acc, value, precision, width, alignment);
 }
 
 uint8_t cyna_string_eq(const char *lhs_ptr, int64_t lhs_len, const char *rhs_ptr, int64_t rhs_len) {

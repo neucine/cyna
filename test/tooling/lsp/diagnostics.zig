@@ -170,7 +170,7 @@ test "lsp keeps collection bound and ownership failures on the user operation" {
             \\    return values.len() as i32;
             \\}
             ,
-            .expected = "does not implement protocol `std.prelude.Eq`",
+            .expected = "does not implement protocol `std.prelude.Equal`",
             .expected_line = 5,
             .expects_definition_diagnostic = false,
         },
@@ -181,8 +181,8 @@ test "lsp keeps collection bound and ownership failures on the user operation" {
             \\    id: i32;
             \\    values: List<i32>;
             \\}
-            \\impl Key: Eq {
-            \\    fn eq(self: &const Key, other: &const Key): bool {
+            \\impl Key: Equal {
+            \\    fn equal(self: &const Key, other: &const Key): bool {
             \\        return self.id == other.id;
             \\    }
             \\}

@@ -10,20 +10,48 @@ Available on all bundled targets.
 import std.fmt;
 ```
 
-## Static functions
+## Formatting
 
 | Function | Signature | Result |
 | --- | --- | --- |
-| `bytes_into` | `fn bytes_into(dest: []u8, value: []const u8): usize ! FormatError` | Copies bytes and returns the count. |
-| `bool_into` | `fn bool_into(dest: []u8, value: bool): usize ! FormatError` | Writes `true` or `false`. |
-| `u64_into` | `fn u64_into(dest: []u8, value: u64): usize ! FormatError` | Writes an unsigned decimal integer. |
-| `i64_into` | `fn i64_into(dest: []u8, value: i64): usize ! FormatError` | Writes a signed decimal integer. |
+| `into<T>` | `fn into<T>(dest: []u8, value: T): usize ! FormatError` | Writes a supported value in its default form. |
+| `into_formatted<T>` | `fn into_formatted<T>(dest: []u8, value: T, spec: FormatSpec): usize ! FormatError` | Writes a supported value with the requested layout and integer base. |
 
-Each function returns `FormatError.buffer_too_small` if the destination is too
-short. In that case it leaves the destination unchanged. This first version
-supports decimal integers and Boolean values; it does not yet parse format
-templates or format arbitrary user types. `bytes_into` expects source and
-destination to be separate or safely nonoverlapping slices.
+The generic parameter is inferred from `value`. The supported types are byte
+slices, `bool`, `u64`, and `i64`. Byte slices are copied, Booleans become
+`true` or `false`, and integers default to decimal notation. Other types
+produce a compile-time error.
+
+`into` returns `FormatError.buffer_too_small` if the destination is too short.
+In that case it leaves the destination unchanged. Byte slices must be separate
+from the destination or safely nonoverlapping.
+
+`FormatSpec` controls width, alignment, and integer style:
+
+```cyna
+import { Alignment, FormatSpec, Style } from std.fmt;
+
+const spec = FormatSpec {
+    width: 8,
+    alignment: Alignment.right,
+    style: Style.lower_hex
+};
+```
+
+`width` is the minimum number of Unicode scalar values in the result. It pads
+with ASCII spaces and never truncates. The default alignment is left for byte
+slices and booleans, and right for integers. `Alignment.center` puts an odd
+extra space on the right.
+
+`Style.decimal`, `.lower_hex`, `.upper_hex`, `.binary`, and `.octal` match the
+corresponding interpolation suffixes `d`, `x`, `X`, `b`, and `o`. A negative
+`i64` includes its minus sign in decimal output. In nondecimal output, it uses
+the same unsigned bit pattern as interpolation.
+
+This API writes into caller-owned storage without allocating. Interpolation
+uses the same layout rules, but supports fixed-point floats through `f` and
+`.Nf`. Float formatting in this fixed-buffer API is not yet part of the
+supported type set.
 
 ## Example
 
@@ -31,7 +59,7 @@ destination to be separate or safely nonoverlapping slices.
 import std.fmt;
 
 fn encode_count(dest: []u8, count: u64): usize ! fmt.FormatError {
-    return fmt.u64_into(dest, count);
+    return fmt.into(dest, count);
 }
 ```
 

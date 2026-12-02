@@ -601,6 +601,9 @@ pub const SharedRuntime = enum {
 pub const DropRuntime = enum {
     none,
     task_discard,
+    walker_close,
+    process_drop,
+    process_pipe_drop,
 };
 
 pub const StructField = struct {

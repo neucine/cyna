@@ -12,7 +12,7 @@ protocols: `@syntax.index`, `@syntax.index_set`, `@syntax.iter`,
 `@syntax.iter_has_next`, `@syntax.iter_next`, and `@syntax.iter_item`.
 Iteration requires all four roles with matching state and cursor signatures.
 See SPEC §22.3 for signatures and `examples/syntax_roles.cy` for renamed methods.
-`Eq` and `Hash` remain ordinary protocols.
+`Equal` and `Hash` remain ordinary protocols.
 
 ## Source Shape
 

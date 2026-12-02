@@ -366,10 +366,10 @@ test "generic method admission retains Self return protocol sets" {
 
 test "generic method admission preserves inferred arithmetic and fixed boolean results" {
     const source =
-        \\fn doubled<T: Eq>(value: T, expected: T): bool { const sum = value + value; return sum.eq(&expected); }
-        \\fn compared<T>(value: T): bool { const result = value == value; const expected = true; return result.eq(&expected); }
+        \\fn doubled<T: Equal>(value: T, expected: T): bool { const sum = value + value; return sum.equal(&expected); }
+        \\fn compared<T>(value: T): bool { const result = value == value; const expected = true; return result.equal(&expected); }
         \\fn seed(): i32 { return 21; }
-        \\fn fixed<T>(value: T): bool { const sum = seed() + value; const expected: i32 = 42; return sum.eq(&expected); }
+        \\fn fixed<T>(value: T): bool { const sum = seed() + value; const expected: i32 = 42; return sum.equal(&expected); }
         \\fn main(): i32 { if doubled<i32>(21, 42) and compared<i32>(21) and fixed<i32>(21) { return 42; } return 0; }
     ;
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_arithmetic_authority", "generic_arithmetic_authority.cy", source, 42);
@@ -451,10 +451,10 @@ test "generic forwarding resolves impl witnesses and associated projections" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_forwarding_associated", "generic_forwarding_associated.cy", source, 42);
 }
 
-test "core Eq implementations are callable for primitive and char values" {
+test "core Equal implementations are callable for primitive and char values" {
     const source =
-        \\fn same<T: Eq>(left: &T, right: &T): bool {
-        \\    return left.eq(right);
+        \\fn same<T: Equal>(left: &T, right: &T): bool {
+        \\    return left.equal(right);
         \\}
         \\
         \\fn main(): i32 {
@@ -500,7 +500,28 @@ test "core Eq implementations are callable for primitive and char values" {
     );
 }
 
-test "collection keys outside explicit Eq are rejected at instantiation" {
+test "Order compares integers booleans and strings through a total order" {
+    const source =
+        \\fn compare<T: Order>(left: &const T, right: &const T): Ordering { return left.compare(right); }
+        \\fn main(): i32 {
+        \\    const small: i32 = -3;
+        \\    const large: i32 = 7;
+        \\    if compare<i32>(&small, &large) != Ordering.less { return 1; }
+        \\    if compare<i32>(&large, &small) != Ordering.greater { return 2; }
+        \\    if compare<i32>(&small, &small) != Ordering.equal { return 3; }
+        \\    const no = false;
+        \\    const yes = true;
+        \\    if compare<bool>(&no, &yes) != Ordering.less { return 4; }
+        \\    const a = "apple";
+        \\    const b = "apply";
+        \\    if compare<string>(&a, &b) != Ordering.less { return 5; }
+        \\    return 0;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "order_protocol", "order_protocol.cy", source, 0);
+}
+
+test "collection keys outside explicit Equal are rejected at instantiation" {
     const cases = [_]struct {
         name: []const u8,
         source: []const u8,
@@ -554,29 +575,29 @@ test "collection keys outside explicit Eq are rejected at instantiation" {
             std.testing.allocator,
             case.name,
             case.source,
-            "does not implement protocol `std.prelude.Eq`",
+            "does not implement protocol `std.prelude.Equal`",
         );
     }
 }
 
-test "borrowed sparse capture supports Eq for a resource-bearing value" {
+test "borrowed sparse capture supports Equal for a resource-bearing value" {
     const source =
         \\struct Bag {
         \\    values: List<i32>;
         \\    tag: i32;
         \\}
         \\
-        \\impl Bag: Eq {
-        \\    fn eq(self: &const Bag, other: &const Bag): bool {
+        \\impl Bag: Equal {
+        \\    fn equal(self: &const Bag, other: &const Bag): bool {
         \\        return self.tag == other.tag;
         \\    }
         \\}
         \\
-        \\fn scan<T: Eq>(slots: &[;]T, value: T): bool {
+        \\fn scan<T: Equal>(slots: &[;]T, value: T): bool {
         \\    var query = value;
         \\    for idx in slots.indices() {
         \\        if &slots[idx] is current {
-        \\            if current.eq(&query) {
+        \\            if current.equal(&query) {
         \\                return true;
         \\            }
         \\        }
@@ -608,15 +629,15 @@ test "borrowed sparse capture supports Eq for a resource-bearing value" {
     );
 }
 
-test "Set and Map use Eq through resource-safe growth and replacement" {
+test "Set and Map use Equal through resource-safe growth and replacement" {
     const source =
         \\struct Key {
         \\    id: i32;
         \\    values: List<i32>;
         \\}
         \\
-        \\impl Key: Eq {
-        \\    fn eq(self: &const Key, other: &const Key): bool {
+        \\impl Key: Equal {
+        \\    fn equal(self: &const Key, other: &const Key): bool {
         \\        return self.id == other.id;
         \\    }
         \\}
@@ -664,15 +685,15 @@ test "Set and Map use Eq through resource-safe growth and replacement" {
     );
 }
 
-test "resource Eq collections support literals value snapshots clear and reuse" {
+test "resource Equal collections support literals value snapshots clear and reuse" {
     const source =
         \\struct Key {
         \\    id: i32;
         \\    values: List<i32>;
         \\}
         \\
-        \\impl Key: Eq {
-        \\    fn eq(self: &const Key, other: &const Key): bool {
+        \\impl Key: Equal {
+        \\    fn equal(self: &const Key, other: &const Key): bool {
         \\        return self.id == other.id;
         \\    }
         \\}
@@ -752,8 +773,8 @@ test "by-value collection indexing rejects resource reads before lowering" {
             \\    id: i32;
             \\    values: List<i32>;
             \\}
-            \\impl Key: Eq {
-            \\    fn eq(self: &const Key, other: &const Key): bool {
+            \\impl Key: Equal {
+            \\    fn equal(self: &const Key, other: &const Key): bool {
             \\        return self.id == other.id;
             \\    }
             \\}
@@ -774,8 +795,8 @@ test "by-value collection indexing rejects resource reads before lowering" {
             \\    id: i32;
             \\    values: List<i32>;
             \\}
-            \\impl Key: Eq {
-            \\    fn eq(self: &const Key, other: &const Key): bool {
+            \\impl Key: Equal {
+            \\    fn equal(self: &const Key, other: &const Key): bool {
             \\        return self.id == other.id;
             \\    }
             \\}
@@ -810,8 +831,8 @@ test "by-value collection indexing rejects resource reads before lowering" {
             \\    id: i32;
             \\    values: List<i32>;
             \\}
-            \\impl Key: Eq {
-            \\    fn eq(self: &const Key, other: &const Key): bool {
+            \\impl Key: Equal {
+            \\    fn equal(self: &const Key, other: &const Key): bool {
             \\        return self.id == other.id;
             \\    }
             \\}
@@ -874,7 +895,7 @@ test "generic collection iterator hook symbols remain stable through lowering" {
     );
 }
 
-test "alias pointer collection items are rejected by their missing Eq bound" {
+test "alias pointer collection items are rejected by their missing Equal bound" {
     const source =
         \\fn main(): i32 {
         \\    var value: i32 = 7;
@@ -892,11 +913,11 @@ test "alias pointer collection items are rejected by their missing Eq bound" {
         std.testing.allocator,
         "alias_pointer_set_requires_eq",
         source,
-        "does not implement protocol `std.prelude.Eq`",
+        "does not implement protocol `std.prelude.Equal`",
     );
 }
 
-test "owned sequence Set key is rejected by its missing Eq bound" {
+test "owned sequence Set key is rejected by its missing Equal bound" {
     const source =
         \\fn main(): i32 {
         \\    var first: [:]i32 = [1, 2];
@@ -914,11 +935,11 @@ test "owned sequence Set key is rejected by its missing Eq bound" {
         std.testing.allocator,
         "owned_sequence_set_requires_eq",
         source,
-        "type `[:]i32` does not implement protocol `std.prelude.Eq`",
+        "type `[:]i32` does not implement protocol `std.prelude.Equal`",
     );
 }
 
-test "owned sequence Map key is rejected by its missing Eq bound" {
+test "owned sequence Map key is rejected by its missing Equal bound" {
     const source =
         \\fn main(): i32 {
         \\    var key: [:]i32 = [1, 2];
@@ -933,18 +954,18 @@ test "owned sequence Map key is rejected by its missing Eq bound" {
         std.testing.allocator,
         "owned_sequence_map_requires_eq",
         source,
-        "type `[:]i32` does not implement protocol `std.prelude.Eq`",
+        "type `[:]i32` does not implement protocol `std.prelude.Equal`",
     );
 }
 
-test "enum declarations cannot provide explicit Eq conformance" {
+test "enum declarations cannot provide explicit Equal conformance" {
     const source =
         \\enum Color {
         \\    red,
         \\    blue,
         \\}
         \\
-        \\impl Color: Eq;
+        \\impl Color: Equal;
         \\
         \\fn main(): i32 {
         \\    return 42;
@@ -959,14 +980,14 @@ test "enum declarations cannot provide explicit Eq conformance" {
     );
 }
 
-test "Eq conformance enables generic Set equality" {
+test "Equal conformance enables generic Set equality" {
     const source =
         \\struct UserId {
         \\    value: i32;
         \\}
         \\
-        \\impl UserId: Eq {
-        \\    fn eq(self: &const UserId, other: &const UserId): bool {
+        \\impl UserId: Equal {
+        \\    fn equal(self: &const UserId, other: &const UserId): bool {
         \\        return self.value == other.value;
         \\    }
         \\}
@@ -990,14 +1011,14 @@ test "Eq conformance enables generic Set equality" {
     );
 }
 
-test "Eq conformance enables generic Map key equality" {
+test "Equal conformance enables generic Map key equality" {
     const source =
         \\struct UserId {
         \\    value: i32;
         \\}
         \\
-        \\impl UserId: Eq {
-        \\    fn eq(self: &const UserId, other: &const UserId): bool {
+        \\impl UserId: Equal {
+        \\    fn equal(self: &const UserId, other: &const UserId): bool {
         \\        return self.value == other.value;
         \\    }
         \\}
@@ -1166,7 +1187,7 @@ test "primitive concrete type-subject calls use protocol conformances" {
         \\fn main(): i32 {
         \\    const left: u64 = 42;
         \\    const right: u64 = 42;
-        \\    if u64.eq(&left, &right) and u64::Eq.eq(&left, &right) { return 42; }
+        \\    if u64.equal(&left, &right) and u64::Equal.equal(&left, &right) { return 42; }
         \\    return 0;
         \\}
     ;
@@ -1304,9 +1325,9 @@ test "conditional generic impl body uses its declared protocol bound" {
         \\    value: T;
         \\}
         \\
-        \\impl<T: Eq> Box<T>: Same {
+        \\impl<T: Equal> Box<T>: Same {
         \\    fn same(self: &const Box<T>, other: &const Box<T>): bool {
-        \\        return self.value.eq(&other.value);
+        \\        return self.value.equal(&other.value);
         \\    }
         \\}
         \\
@@ -1335,7 +1356,7 @@ test "conditional generic impl exists only when its bound is satisfied" {
         \\    value: T;
         \\}
         \\
-        \\impl<T: Eq> Box<T>: Scored {
+        \\impl<T: Equal> Box<T>: Scored {
         \\    fn score(self: &const Box<T>): i32 {
         \\        return 42;
         \\    }
@@ -1551,9 +1572,9 @@ test "generic functions enforce protocol set constraints" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_protocol_set_constraints", "native_generic_protocol_set_constraints.cy", source, 42);
 }
 
-test "autoloaded Eq protocol accepts core primitive impl" {
+test "autoloaded Equal protocol accepts core primitive impl" {
     const source =
-        \\fn accepts<T: Eq>(value: T): i32 {
+        \\fn accepts<T: Equal>(value: T): i32 {
         \\    return 42;
         \\}
         \\
@@ -2136,13 +2157,13 @@ test "generic type conditions select only reachable arms" {
         \\type Count = u64;
         \\type UserId = distinct u64;
         \\fn classify<T>(value: T, zero: bool): i32 {
-        \\    if T == u64 { return 1; }
+        \\    if (T == u64) { return 1; }
         \\    else if (T == UserId) { return 2; }
         \\    else if zero { return 3; }
         \\    else { return missing(value); }
         \\}
         \\fn mixed<T>(value: T, choose_second: bool): i32 {
-        \\    if T == u64 { return 1; }
+        \\    if (T == u64) { return 1; }
         \\    else if choose_second { return 2; }
         \\    else { return 3; }
         \\}
@@ -2160,7 +2181,7 @@ test "generic struct methods select type conditions" {
         \\struct Box<T> {
         \\    value: T;
         \\    fn kind(self: &const Box<T>): i32 {
-        \\        if T == u64 { return 1; }
+        \\        if (T == u64) { return 1; }
         \\        else { return 2; }
         \\    }
         \\}

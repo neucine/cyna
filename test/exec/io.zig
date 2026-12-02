@@ -2,26 +2,80 @@ const std = @import("std");
 
 const helpers = @import("../helpers.zig");
 
-test "bounded formatting writes into caller storage" {
+test "generic bounded formatting writes into caller storage" {
     const source =
         \\import std.fmt;
         \\
         \\fn main(): i32 {
         \\    var buffer: [24]u8 = [];
         \\    const max: u64 = 18446744073709551615;
-        \\    const count = fmt.u64_into(buffer[..], max) catch (code) { return 1; };
+        \\    const count = fmt.into(buffer[..], max) catch (code) { return 1; };
         \\    if count != 20 or buffer[0] != 49 or buffer[19] != 53 { return 2; }
-        \\    const signed_count = fmt.i64_into(buffer[..], -9223372036854775807 - 1) catch (code) { return 3; };
+        \\    const min: i64 = -9223372036854775807 - 1;
+        \\    const signed_count = fmt.into(buffer[..], min) catch (code) { return 3; };
         \\    if signed_count != 20 or buffer[0] != 45 or buffer[19] != 56 { return 4; }
         \\    var tiny: [1]u8 = [99];
-        \\    const failure = fmt.u64_into(tiny[..], 42) catch (code) => 0;
+        \\    const failure = fmt.into(tiny[..], 42 as u64) catch (code) => 0;
         \\    if failure != 0 or tiny[0] != 99 { return 5; }
-        \\    const truth = fmt.bool_into(buffer[..], true) catch (code) { return 6; };
+        \\    const truth = fmt.into(buffer[..], true) catch (code) { return 6; };
         \\    if truth != 4 or buffer[0] != 116 { return 7; }
+        \\    const bytes = fmt.into(buffer[..], "abc".bytes()) catch (code) { return 8; };
+        \\    if bytes != 3 or buffer[0] != 97 or buffer[2] != 99 { return 9; }
         \\    return 42;
         \\}
     ;
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt", "native_bounded_fmt.cy", source, 42);
+}
+
+test "fixed-buffer formatting shares width alignment and integer bases" {
+    const source =
+        \\import std.fmt;
+        \\import { Alignment, FormatSpec, Style } from std.fmt;
+        \\
+        \\fn main(): i32 {
+        \\    var buffer: [24]u8 = [];
+        \\    const integer_spec = FormatSpec {
+        \\        width: 5,
+        \\        alignment: Alignment.right,
+        \\        style: Style.lower_hex
+        \\    };
+        \\    const count = fmt.into_formatted(buffer[..], 42 as u64, integer_spec) catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    if count != 5 or buffer[0] != 32 or buffer[3] != 50 or buffer[4] != 97 { return 2; }
+        \\
+        \\    const centered = FormatSpec {
+        \\        width: 6,
+        \\        alignment: Alignment.center
+        \\    };
+        \\    const truth_count = fmt.into_formatted(buffer[..], true, centered) catch (problem) {
+        \\        return 3;
+        \\    };
+        \\    if truth_count != 6 or buffer[0] != 32 or buffer[1] != 116 or buffer[5] != 32 { return 4; }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_layout", "native_bounded_fmt_layout.cy", source, 42);
+}
+
+test "generic formatter rejects unsupported types at specialization" {
+    const source =
+        \\import std.fmt;
+        \\
+        \\fn main(): i32 {
+        \\    var buffer: [8]u8 = [];
+        \\    const value: u32 = 42;
+        \\    const count = fmt.into(buffer[..], value) catch (code) => 0;
+        \\    return count as i32;
+        \\}
+    ;
+    try helpers.expectLoadedSemanticFailedMessage(
+        std.testing.allocator,
+        "unsupported_fmt_type",
+        source,
+        "unsupported std.fmt type",
+    );
 }
 
 test "print and println support string bool and integer values" {
@@ -114,6 +168,24 @@ test "interpolated strings support projection bool and integer formats" {
     ;
 
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "interpolated_string_projection_formats", "native_interpolated_string_projection_formats.cy", source, 42);
+}
+
+test "interpolation supports width alignment and fixed float precision" {
+    const source =
+        \\fn main(): i32 {
+        \\    const name = "Ada";
+        \\    const count: u32 = 42;
+        \\    const ratio: f64 = 1.25;
+        \\    const unicode = "名字";
+        \\    const msg = $"[{name:<5}][{name:>5}][{name:^6}][{count:>5}][{count:4x}][{ratio:.2f}][{ratio:8.2f}][{unicode:4}]";
+        \\    if msg != "[Ada  ][  Ada][ Ada  ][   42][  2a][1.25][    1.25][名字  ]" {
+        \\        return 0;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "interpolated_string_layout_formats", "native_interpolated_string_layout_formats.cy", source, 42);
 }
 
 test "numeric plus still works after string plus rejection" {

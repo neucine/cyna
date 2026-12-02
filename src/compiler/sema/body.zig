@@ -857,13 +857,24 @@ pub fn Owner(comptime host: anytype) type {
         }
 
         pub fn interpolationFormatToDebugFormat(format: ast.InterpolationFormat) sir.DebugFormat {
-            return switch (format) {
-                .direct => .direct,
-                .decimal => .decimal,
-                .binary => .binary,
-                .octal => .octal,
-                .hex_lower => .hex_lower,
-                .hex_upper => .hex_upper,
+            return .{
+                .style = switch (format.style) {
+                    .direct => .direct,
+                    .decimal => .decimal,
+                    .binary => .binary,
+                    .octal => .octal,
+                    .hex_lower => .hex_lower,
+                    .hex_upper => .hex_upper,
+                    .fixed => .fixed,
+                },
+                .alignment = switch (format.alignment) {
+                    .default => null,
+                    .left => .left,
+                    .right => .right,
+                    .center => .center,
+                },
+                .width = format.width,
+                .precision = format.precision,
             };
         }
 
@@ -1654,11 +1665,6 @@ pub fn Owner(comptime host: anytype) type {
                 if (param.default_value != null) {
                     if (function.is_extern or function.is_export or function.calling_convention != .cyna) {
                         try context.diagnostic_context.emitToken(path, param.name_token, "extern and exported functions cannot declare parameter defaults", .{});
-                        return SemaError.SemanticFailed;
-                    }
-                    const is_method = function.params.len != 0 and std.mem.eql(u8, function.params[0].name, "self");
-                    if (is_method) {
-                        try context.diagnostic_context.emitToken(path, param.name_token, "method parameters cannot declare defaults yet", .{});
                         return SemaError.SemanticFailed;
                     }
                     if (!call_normalization.defaultExpressionSupported(param.default_value.?)) {
@@ -8425,7 +8431,7 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 }
                 switch (intrinsic) {
-                    .builtin_print, .builtin_println => return lowerBuiltinPrintCall(context, allocator, path, program, current_module, globals, locals, out, call),
+                    .builtin_print, .builtin_println, .builtin_eprint, .builtin_eprintln => return lowerBuiltinPrintCall(context, allocator, path, program, current_module, globals, locals, out, call),
                     .builtin_assert => return lowerBuiltinAssertCall(context, allocator, path, program, current_module, globals, locals, out, call),
                     .string_from => return lowerBuiltinStringFromCall(context, allocator, path, program, current_module, globals, locals, out, call),
                     else => {},
@@ -9210,22 +9216,27 @@ pub fn Owner(comptime host: anytype) type {
             // record instead of searching the module for a name. A synthetic SIR that
             // never declares the prelude leaves the identity absent, and lowering then
             // rejects the print as a shape gap rather than guessing a helper.
+            const to_stderr = std.mem.eql(u8, call.callee, "eprint") or std.mem.eql(u8, call.callee, "eprintln");
             const helper_declaration_id = switch (value.kind(context)) {
-                .string => maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "print_string", .function),
-                .bool => maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "print_bool", .function),
-                .int => maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "print_int", .function),
+                .string => maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, if (to_stderr) "eprint_string" else "print_string", .function),
+                .bool => maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, if (to_stderr) "eprint_bool" else "print_bool", .function),
+                .int => maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, if (to_stderr) "eprint_int" else "print_int", .function),
                 else => null,
             };
-            const append_newline = std.mem.eql(u8, call.callee, "println");
-            parts[0] = .{ .value = .{ .expr = value.expr, .format = .direct, .helper_declaration_id = helper_declaration_id } };
+            const append_newline = std.mem.eql(u8, call.callee, "println") or std.mem.eql(u8, call.callee, "eprintln");
+            parts[0] = .{ .value = .{ .expr = value.expr, .format = .{}, .helper_declaration_id = helper_declaration_id } };
             out.* = .{ .builtin_print = .{
                 .parts = parts,
                 .append_newline = append_newline,
-                .newline_helper_declaration_id = if (append_newline) maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "print_newline", .function) else null,
+                .to_stderr = to_stderr,
+                .newline_helper_declaration_id = if (append_newline) maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, if (to_stderr) "eprint_newline" else "print_newline", .function) else null,
             } };
             return withIntrinsic(
                 makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)),
-                if (out.builtin_print.append_newline) .builtin_println else .builtin_print,
+                if (to_stderr)
+                    (if (append_newline) .builtin_eprintln else .builtin_eprint)
+                else
+                    (if (append_newline) .builtin_println else .builtin_print),
             );
         }
 
@@ -9256,23 +9267,111 @@ pub fn Owner(comptime host: anytype) type {
                     const projection = try buildInterpolationProjectionExpr(allocator, hole);
                     defer projection.destroy(allocator);
 
-                    const lowered = try lowerExpr(context, allocator, path, program, current_module, globals, locals, projection, null);
+                    var lowered = try lowerExpr(context, allocator, path, program, current_module, globals, locals, projection, null);
                     try recordLoweredOperationUse(context, "format", hole.token, lowered);
 
                     const format = interpolationFormatToDebugFormat(hole.format);
                     switch (lowered.kind(context)) {
-                        .string, .bool => if (format != .direct) {
-                            try context.diagnostic_context.emitToken(path, hole.token, "interpolation format specifiers require an integer value", .{});
-                            lowered.expr.destroy(allocator);
-                            return SemaError.SemanticFailed;
+                        .string, .bool => {
+                            if (format.style != .direct or format.precision != null) {
+                                try context.diagnostic_context.emitToken(path, hole.token, "strings and booleans support width and alignment, but no numeric format or precision", .{});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
                         },
-                        .int => {},
+                        .int => {
+                            if (format.style == .fixed or format.precision != null) {
+                                try context.diagnostic_context.emitToken(path, hole.token, "integer interpolation supports `d`, `x`, `X`, `b`, and `o`; precision requires a float with `f`", .{});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
+                        },
+                        .float => {
+                            if (format.style != .direct and format.style != .fixed) {
+                                try context.diagnostic_context.emitToken(path, hole.token, "float interpolation supports only the `f` fixed-point format", .{});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
+                            if (format.precision != null and format.style != .fixed) {
+                                try context.diagnostic_context.emitToken(path, hole.token, "float precision requires the `f` suffix, for example `:.2f`", .{});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
+                            if (format.precision) |precision| {
+                                if (precision > 9) {
+                                    try context.diagnostic_context.emitToken(path, hole.token, "float precision greater than 9 is not supported", .{});
+                                    lowered.expr.destroy(allocator);
+                                    return SemaError.SemanticFailed;
+                                }
+                            }
+                        },
                         else => {
-                            const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
-                            defer allocator.free(actual_name);
-                            try context.diagnostic_context.emitToken(path, hole.token, "cannot interpolate value of type {s}; use a string, bool, or integer value", .{actual_name});
+                            if (format.style != .direct or format.precision != null) {
+                                const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
+                                defer allocator.free(actual_name);
+                                try context.diagnostic_context.emitToken(path, hole.token, "cannot apply a numeric format to ToString value of type {s}", .{actual_name});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
+                            const to_string_protocol = findProtocol(context, program, current_module, "ToString") orelse {
+                                const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
+                                defer allocator.free(actual_name);
+                                try context.diagnostic_context.emitToken(path, hole.token, "cannot interpolate value of type {s}; implement ToString for it", .{actual_name});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            };
+                            const to_string_protocol_id = try registeredDeclId(context, to_string_protocol.module_name, null, to_string_protocol.name, .protocol);
+                            const resolved = try protocols.resolveProtocolMethodForType(
+                                SemaContext,
+                                context,
+                                path,
+                                program,
+                                lowered.type_id,
+                                "to_string",
+                                hole.token,
+                                to_string_protocol_id,
+                                null,
+                            );
+                            if (resolved == null) {
+                                const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
+                                defer allocator.free(actual_name);
+                                try context.diagnostic_context.emitToken(path, hole.token, "cannot interpolate value of type {s}; implement ToString for it", .{actual_name});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
+
+                            const conversion_projection = try buildInterpolationProjectionExpr(allocator, hole);
+                            defer conversion_projection.destroy(allocator);
+                            const method_call = ast.MethodCall{
+                                .object = conversion_projection,
+                                .method = "to_string",
+                                .method_token = hole.token,
+                                .type_args = &.{},
+                                .args = &.{},
+                            };
                             lowered.expr.destroy(allocator);
-                            return SemaError.SemanticFailed;
+                            const converted_expr = try allocator.create(sir.Expr);
+                            errdefer allocator.destroy(converted_expr);
+                            lowered = try lowerMethodCallInternal(
+                                context,
+                                allocator,
+                                path,
+                                program,
+                                current_module,
+                                globals,
+                                locals,
+                                converted_expr,
+                                method_call,
+                                null,
+                            );
+                            try finalizeAndRecordExprSemantics(context, path, program, current_module, &lowered);
+                            if (lowered.kind(context) != .string) {
+                                const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
+                                defer allocator.free(actual_name);
+                                try context.diagnostic_context.emitToken(path, hole.token, "ToString must return string, got {s}", .{actual_name});
+                                lowered.expr.destroy(allocator);
+                                return SemaError.SemanticFailed;
+                            }
                         },
                     }
 
@@ -9476,14 +9575,11 @@ pub fn Owner(comptime host: anytype) type {
             globals: []const GlobalBinding,
             locals: []const LocalBinding,
             out: *sir.Expr,
-            call: ast.MethodCall,
+            input_call: ast.MethodCall,
             qualified_protocol: ?identity.DeclId,
             prelowered_receiver: ?TypedExpr,
         ) SemaError!TypedExpr {
-            if (hasNamedCallArguments(call.args)) {
-                try rejectNamedCallArguments(context, path, call.args, "method calls");
-                return SemaError.SemanticFailed;
-            }
+            var call = input_call;
             if (call.object.* == .name) {
                 const object_name = call.object.name.text;
                 if (findLocal(locals, object_name)) |local| {
@@ -9523,6 +9619,13 @@ pub fn Owner(comptime host: anytype) type {
                     };
                     return lowerCall(context, allocator, path, program, current_module, globals, locals, out, module_call, null);
                 }
+            }
+            if (hasNamedCallArguments(call.args)) {
+                try rejectNamedCallArguments(context, path, call.args, "method calls");
+                return SemaError.SemanticFailed;
+            }
+            if (call.object.* == .name) {
+                const object_name = call.object.name.text;
                 if (std.mem.eql(u8, object_name, "resource") and findLocal(locals, object_name) == null) {
                     if (std.mem.eql(u8, call.method, "leak")) {
                         if (call.type_args.len != 0) {
@@ -10182,6 +10285,27 @@ pub fn Owner(comptime host: anytype) type {
             if (method.params.len == 0) {
                 try context.diagnostic_context.emitToken(path, call.method_token, "method `{s}` must declare explicit self parameter", .{call.method});
                 return SemaError.SemanticFailed;
+            }
+
+            var normalized_method_args: ?call_normalization.NormalizedCall = null;
+            defer if (normalized_method_args) |result| result.deinit(allocator);
+            if (callNeedsNormalization(method.params[1..], call.args)) {
+                const result = call_normalization.normalizeCall(allocator, method.params[1..], call.args) catch |err| {
+                    const message = switch (err) {
+                        error.UnknownName => "method call uses an unknown named argument",
+                        error.DuplicateArgument => "method call supplies the same parameter more than once",
+                        error.MissingArgument => "method call is missing a required argument",
+                        error.PositionalAfterNamed => "positional arguments must precede named arguments",
+                        error.TooManyArguments => "method call supplies too many arguments",
+                        error.NonTrailingDefault => "method parameters with defaults must form a trailing suffix",
+                        error.UnsupportedDefault => "method parameter defaults must be literal values or enum/flags members",
+                        error.OutOfMemory => return SemaError.OutOfMemory,
+                    };
+                    try context.diagnostic_context.emitToken(path, call.method_token, "{s}", .{message});
+                    return SemaError.SemanticFailed;
+                };
+                normalized_method_args = result;
+                call.args = result.args;
             }
 
             if (method.params.len != call.args.len + 1) {

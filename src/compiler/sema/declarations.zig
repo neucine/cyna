@@ -2480,6 +2480,15 @@ pub const lowering = struct {
 
             pub fn dropRuntimeForContract(module_name: []const u8, type_name: []const u8) sir.DropRuntime {
                 if (std.mem.eql(u8, module_name, "std.thread") and std.mem.eql(u8, type_name, "Task")) return .task_discard;
+                if (std.mem.eql(u8, module_name, "std.fs") and std.mem.eql(u8, type_name, "Walker")) return .walker_close;
+                if (std.mem.eql(u8, module_name, "std.process") and std.mem.eql(u8, type_name, "Process")) return .process_drop;
+                if (std.mem.eql(u8, module_name, "std.process") and
+                    (std.mem.eql(u8, type_name, "ProcessStdin") or
+                        std.mem.eql(u8, type_name, "ProcessStdout") or
+                        std.mem.eql(u8, type_name, "ProcessStderr")))
+                {
+                    return .process_pipe_drop;
+                }
                 return .none;
             }
 

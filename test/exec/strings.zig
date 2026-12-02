@@ -27,25 +27,25 @@ test "read_file reports malformed UTF-8" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "read_file_invalid_utf8.cy", source, 0);
 }
 
-test "std.utf8 reports the first malformed sequence and offset" {
+test "std.encoding reports the first malformed sequence and offset" {
     const source =
-        \\import std.utf8;
+        \\import std.encoding;
         \\import { Utf8Error } from std.prelude;
         \\fn main(): i32 {
         \\    const valid: [4]u8 = [0x41, 0xe4, 0xb8, 0xad];
-        \\    if utf8.first_error(valid[..]) is issue {
+        \\    if encoding.utf8_first_error(valid[..]) is issue {
         \\        const unexpected = issue;
         \\        return 1;
         \\    }
         \\    const overlong: [2]u8 = [0xc0, 0x80];
-        \\    if utf8.first_error(overlong[..]) is issue {
+        \\    if encoding.utf8_first_error(overlong[..]) is issue {
         \\        if issue.offset != 0 { return 2; }
         \\        if issue.reason != Utf8Error.overlong_encoding { return 3; }
         \\    } else {
         \\        return 4;
         \\    }
         \\    const truncated: [3]u8 = [0x41, 0xe4, 0xb8];
-        \\    if utf8.first_error(truncated[..]) is issue {
+        \\    if encoding.utf8_first_error(truncated[..]) is issue {
         \\        if issue.offset != 1 { return 5; }
         \\        if issue.reason != Utf8Error.truncated_sequence { return 6; }
         \\        return 42;
@@ -54,7 +54,7 @@ test "std.utf8 reports the first malformed sequence and offset" {
         \\}
         \\
     ;
-    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_std_utf8_first_error.cy", source, 42);
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_std_encoding_first_error.cy", source, 42);
 }
 const test_exec = @import("../support.zig");
 

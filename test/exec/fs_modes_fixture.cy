@@ -18,9 +18,9 @@ fn write_once(path: string, data: []const u8): void ! FsError {
     var file = try fs.open(path, OpenMode.write | OpenMode.create | OpenMode.truncate);
     io.write_all(&file, data) catch (code) {
         file.close() catch (close_code) {
-            return FsError.io_error;
+            throw FsError.io_error;
         };
-        return FsError.io_error;
+        throw FsError.io_error;
     };
     try file.close();
     return;
@@ -30,9 +30,9 @@ fn append(path: string, data: []const u8): void ! FsError {
     var file = try fs.open(path, OpenMode.write | OpenMode.append);
     io.write_all(&file, data) catch (code) {
         file.close() catch (close_code) {
-            return FsError.io_error;
+            throw FsError.io_error;
         };
-        return FsError.io_error;
+        throw FsError.io_error;
     };
     try file.close();
     return;
@@ -72,12 +72,12 @@ fn run(): i32 ! FsError {
     }
 
     const dir = $"{path}.dir";
-    try fs.mkdir($"{dir}/nested", recursive = true);
+    try fs.mkdir($"{dir}/nested", true);
     const entries = try fs.ls(dir);
     if entries.len() != 1 {
         return 6;
     }
-    try fs.rmdir(dir, recursive = true);
+    try fs.rmdir(dir, true);
     if try fs.exists(dir) {
         return 7;
     }

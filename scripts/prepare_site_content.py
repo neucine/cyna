@@ -32,13 +32,15 @@ DOC_PAGES = {
 
 API_PAGES = {
     "PRELUDE": "std-prelude",
+    "PARSE": "std-parse",
     "ALLOC": "std-alloc",
     "FMT": "std-fmt",
     "EMBEDDED": "std-embedded",
     "TESTING": "std-testing",
-    "MEM": "std-mem",
+    "SLICE": "std-slice",
+    "BINARY": "std-binary",
     "IO": "std-io",
-    "UTF8": "std-utf8",
+    "ENCODING": "std-encoding",
     "JSON": "std-json",
     "FS": "std-fs",
     "PATH": "std-path",

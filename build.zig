@@ -712,6 +712,11 @@ fn buildSupported(b: *std.Build) void {
             .description = "Run native string/equality/io/slice execution tests",
             .root_source = "test/test_native_strings.zig",
         },
+        .{
+            .name = "test-native-time",
+            .description = "Run native std.time execution tests",
+            .root_source = "test/test_native_time.zig",
+        },
     };
     const architecture_check = b.addSystemCommand(&.{ "python3", "scripts/check_compiler_architecture.py" });
     const architecture_tests = b.addSystemCommand(&.{ "python3", "scripts/test_compiler_architecture.py" });

@@ -1,6 +1,7 @@
 #include "../../../src/runtime/cyna.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,9 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #else
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -35,6 +39,9 @@ typedef enum {
     CYNA_PROCESS_IO_ERROR = 4,
     CYNA_PROCESS_SPAWN_FAILED = 5,
     CYNA_PROCESS_WAIT_FAILED = 6,
+    CYNA_PROCESS_PIPE_NOT_CONFIGURED = 7,
+    CYNA_PROCESS_PIPE_ALREADY_TAKEN = 8,
+    CYNA_PROCESS_OUTPUT_LIMIT_EXCEEDED = 9,
 } CynaProcessError;
 
 typedef enum {
@@ -81,8 +88,8 @@ typedef struct {
 
 typedef struct {
     CynaExitStatus status;
-    CynaString stdout_text;
-    CynaString stderr_text;
+    CynaOwnedDense stdout_bytes;
+    CynaOwnedDense stderr_bytes;
 } CynaOutput;
 
 typedef struct {
@@ -94,7 +101,35 @@ typedef struct {
     int32_t stdin_mode;
     int32_t stdout_mode;
     int32_t stderr_mode;
+    uint8_t stdin_configured;
+    uint8_t stdout_configured;
+    uint8_t stderr_configured;
 } CynaCommandBuilder;
+
+typedef struct {
+    uint8_t is_some;
+    CynaExitStatus value;
+} CynaOptionalExitStatus;
+
+typedef struct {
+    int fd;
+} CynaProcessPipe;
+
+typedef struct {
+#ifdef _WIN32
+    HANDLE process;
+#else
+    pid_t pid;
+#endif
+    CynaProcessPipe *stdin_pipe;
+    CynaProcessPipe *stdout_pipe;
+    CynaProcessPipe *stderr_pipe;
+    uint8_t stdin_pipe_configured;
+    uint8_t stdout_pipe_configured;
+    uint8_t stderr_pipe_configured;
+    uint8_t status_ready;
+    CynaExitStatus status;
+} CynaProcessContext;
 
 typedef struct {
     uint8_t is_ok;
@@ -143,6 +178,24 @@ typedef struct {
     CynaOutput ok;
     int32_t err;
 } CynaResultOutputProcessError;
+
+typedef struct {
+    uint8_t is_ok;
+    size_t ok;
+    int32_t err;
+} CynaResultHandleProcessError;
+
+typedef struct {
+    uint8_t is_ok;
+    CynaOptionalExitStatus ok;
+    int32_t err;
+} CynaResultOptionalExitStatusProcessError;
+
+typedef struct {
+    uint8_t is_ok;
+    size_t ok;
+    int32_t err;
+} CynaResultSizeIoError;
 
 static void cyna_copy_env_pair(void *dst, const void *src, const CynaTypeDesc *desc) {
     (void)desc;
@@ -450,11 +503,63 @@ static CynaResultOutputProcessError cyna_result_output_err(CynaProcessError err)
     out.is_ok = 1;
     out.ok.status.code = cyna_optional_i32_none();
     out.ok.status.success = 0;
-    out.ok.stdout_text.ptr = NULL;
-    out.ok.stdout_text.len = 0;
-    out.ok.stderr_text.ptr = NULL;
-    out.ok.stderr_text.len = 0;
+    out.ok.stdout_bytes.data = NULL;
+    out.ok.stdout_bytes.len = 0;
+    out.ok.stdout_bytes.cap = 0;
+    out.ok.stderr_bytes.data = NULL;
+    out.ok.stderr_bytes.len = 0;
+    out.ok.stderr_bytes.cap = 0;
     out.err = (int32_t)err;
+    return out;
+}
+
+static CynaResultHandleProcessError cyna_result_handle_ok(size_t value) {
+    CynaResultHandleProcessError out;
+    out.is_ok = 0;
+    out.ok = value;
+    out.err = CYNA_PROCESS_IO_ERROR;
+    return out;
+}
+
+static CynaResultHandleProcessError cyna_result_handle_err(CynaProcessError err) {
+    CynaResultHandleProcessError out;
+    out.is_ok = 1;
+    out.ok = 0;
+    out.err = (int32_t)err;
+    return out;
+}
+
+static CynaResultOptionalExitStatusProcessError cyna_result_optional_exit_status_ok(CynaOptionalExitStatus value) {
+    CynaResultOptionalExitStatusProcessError out;
+    out.is_ok = 0;
+    out.ok = value;
+    out.err = CYNA_PROCESS_IO_ERROR;
+    return out;
+}
+
+static CynaResultOptionalExitStatusProcessError cyna_result_optional_exit_status_err(CynaProcessError err) {
+    CynaResultOptionalExitStatusProcessError out;
+    out.is_ok = 1;
+    out.ok.is_some = 0;
+    out.ok.value.code = cyna_optional_i32_none();
+    out.ok.value.success = 0;
+    out.err = (int32_t)err;
+    return out;
+}
+
+static CynaResultSizeIoError cyna_result_size_io_ok(size_t value) {
+    CynaResultSizeIoError out;
+    out.is_ok = 0;
+    out.ok = value;
+    out.err = 0;
+    return out;
+}
+
+static CynaResultSizeIoError cyna_result_size_io_err(int32_t err) {
+    CynaResultSizeIoError out;
+    out.is_ok = 1;
+    out.ok = 0;
+    out.err = err;
     return out;
 }
 
@@ -823,14 +928,11 @@ static CynaProcessError cyna_win_wait(HANDLE process, CynaExitStatus *status_out
     if (process == NULL) return CYNA_PROCESS_WAIT_FAILED;
     DWORD exit_code = 0;
     if (WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0) {
-        CloseHandle(process);
         return CYNA_PROCESS_WAIT_FAILED;
     }
     if (!GetExitCodeProcess(process, &exit_code)) {
-        CloseHandle(process);
         return CYNA_PROCESS_WAIT_FAILED;
     }
-    CloseHandle(process);
     status_out->code = cyna_optional_i32_some((int32_t)exit_code);
     status_out->success = exit_code == 0 ? 1 : 0;
     return CYNA_PROCESS_IO_ERROR;
@@ -958,6 +1060,476 @@ static CynaResultStringProcessError cyna_read_tmpfile_string(FILE *file) {
     CynaString out = cyna_copy_bytes_as_string((const char *)(buf == NULL ? "" : (const char *)buf), (int64_t)size);
     free(buf);
     return cyna_result_string_ok(out);
+}
+
+typedef struct {
+    uint8_t is_ok;
+    CynaOwnedDense bytes;
+} CynaBytesReadResult;
+
+static CynaBytesReadResult cyna_read_tmpfile_bytes(FILE *file) {
+    CynaBytesReadResult result = {
+        .is_ok = 0,
+        .bytes = { .data = NULL, .len = 0, .cap = 0 },
+    };
+    if (fflush(file) != 0) {
+        return result;
+    }
+    if (fseek(file, 0, SEEK_END) != 0) {
+        return result;
+    }
+    const long size_long = ftell(file);
+    if (size_long < 0 || fseek(file, 0, SEEK_SET) != 0) {
+        return result;
+    }
+
+    const int64_t size = (int64_t)size_long;
+    CynaOwnedDense owned = cyna_alloc_dense(1, size);
+    if (size != 0 && owned.data == NULL) {
+        return result;
+    }
+    if (size != 0 && fread(owned.data, 1, (size_t)size, file) != (size_t)size) {
+        cyna_runtime_tracked_free(owned.data);
+        return result;
+    }
+    result.is_ok = 1;
+    result.bytes = owned;
+    return result;
+}
+
+static CynaProcessPipe *cyna_process_pipe_new(int fd) {
+    CynaProcessPipe *pipe = (CynaProcessPipe *)calloc(1u, sizeof(CynaProcessPipe));
+    if (pipe == NULL) {
+        if (fd >= 0) {
+#ifdef _WIN32
+            _close(fd);
+#else
+            close(fd);
+#endif
+        }
+        return NULL;
+    }
+    pipe->fd = fd;
+    return pipe;
+}
+
+static void cyna_process_pipe_close(CynaProcessPipe *pipe) {
+    if (pipe == NULL) return;
+    if (pipe->fd >= 0) {
+#ifdef _WIN32
+        _close(pipe->fd);
+#else
+        close(pipe->fd);
+#endif
+        pipe->fd = -1;
+    }
+    free(pipe);
+}
+
+static void cyna_process_context_release_pipes(CynaProcessContext *process) {
+    cyna_process_pipe_close(process->stdin_pipe);
+    cyna_process_pipe_close(process->stdout_pipe);
+    cyna_process_pipe_close(process->stderr_pipe);
+    process->stdin_pipe = NULL;
+    process->stdout_pipe = NULL;
+    process->stderr_pipe = NULL;
+}
+
+static int cyna_process_create_pipe(int fds[2]) {
+#ifdef _WIN32
+    return _pipe(fds, 65536, _O_BINARY);
+#else
+    if (pipe(fds) != 0) return -1;
+    (void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#endif
+}
+
+CynaResultHandleProcessError cyna_std_process_spawn_raw(CynaCommandBuilder command) {
+    int stdin_fds[2] = { -1, -1 };
+    int stdout_fds[2] = { -1, -1 };
+    int stderr_fds[2] = { -1, -1 };
+    if (command.stdin_mode == CYNA_STDIO_PIPED && cyna_process_create_pipe(stdin_fds) != 0) {
+        return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    }
+    if (command.stdout_mode == CYNA_STDIO_PIPED && cyna_process_create_pipe(stdout_fds) != 0) {
+        if (stdin_fds[0] >= 0) {
+#ifdef _WIN32
+            _close(stdin_fds[0]); _close(stdin_fds[1]);
+#else
+            close(stdin_fds[0]); close(stdin_fds[1]);
+#endif
+        }
+        return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    }
+    if (command.stderr_mode == CYNA_STDIO_PIPED && cyna_process_create_pipe(stderr_fds) != 0) {
+        if (stdin_fds[0] >= 0) {
+#ifdef _WIN32
+            _close(stdin_fds[0]); _close(stdin_fds[1]);
+#else
+            close(stdin_fds[0]); close(stdin_fds[1]);
+#endif
+        }
+        if (stdout_fds[0] >= 0) {
+#ifdef _WIN32
+            _close(stdout_fds[0]); _close(stdout_fds[1]);
+#else
+            close(stdout_fds[0]); close(stdout_fds[1]);
+#endif
+        }
+        return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    }
+
+    CynaProcessContext *process = (CynaProcessContext *)calloc(1u, sizeof(CynaProcessContext));
+    if (process == NULL) {
+        if (stdin_fds[0] >= 0) {
+#ifdef _WIN32
+            _close(stdin_fds[0]); _close(stdin_fds[1]);
+#else
+            close(stdin_fds[0]); close(stdin_fds[1]);
+#endif
+        }
+        if (stdout_fds[0] >= 0) {
+#ifdef _WIN32
+            _close(stdout_fds[0]); _close(stdout_fds[1]);
+#else
+            close(stdout_fds[0]); close(stdout_fds[1]);
+#endif
+        }
+        if (stderr_fds[0] >= 0) {
+#ifdef _WIN32
+            _close(stderr_fds[0]); _close(stderr_fds[1]);
+#else
+            close(stderr_fds[0]); close(stderr_fds[1]);
+#endif
+        }
+        return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    }
+    process->status.code = cyna_optional_i32_none();
+
+#ifdef _WIN32
+    HANDLE child = NULL;
+    const CynaProcessError spawn_err = cyna_win_spawn(
+        command,
+        stdin_fds[0],
+        stdout_fds[1],
+        stderr_fds[1],
+        &child);
+    if (stdin_fds[0] >= 0) {
+        _close(stdin_fds[0]);
+    }
+    if (stdout_fds[0] >= 0) {
+        _close(stdout_fds[1]);
+    }
+    if (stderr_fds[0] >= 0) {
+        _close(stderr_fds[1]);
+    }
+    if (spawn_err != CYNA_PROCESS_IO_ERROR) {
+        if (stdin_fds[0] >= 0) _close(stdin_fds[1]);
+        if (stdout_fds[0] >= 0) _close(stdout_fds[0]);
+        if (stderr_fds[0] >= 0) _close(stderr_fds[0]);
+        free(process);
+        return cyna_result_handle_err(spawn_err);
+    }
+    process->process = child;
+#else
+    int exec_error_pipe[2];
+    if (pipe(exec_error_pipe) != 0) {
+        if (stdin_fds[0] >= 0) { close(stdin_fds[0]); close(stdin_fds[1]); }
+        if (stdout_fds[0] >= 0) { close(stdout_fds[0]); close(stdout_fds[1]); }
+        if (stderr_fds[0] >= 0) { close(stderr_fds[0]); close(stderr_fds[1]); }
+        free(process);
+        return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    }
+    (void)fcntl(exec_error_pipe[1], F_SETFD, FD_CLOEXEC);
+    const pid_t pid = fork();
+    if (pid < 0) {
+        close(exec_error_pipe[0]);
+        close(exec_error_pipe[1]);
+        if (stdin_fds[0] >= 0) { close(stdin_fds[0]); close(stdin_fds[1]); }
+        if (stdout_fds[0] >= 0) { close(stdout_fds[0]); close(stdout_fds[1]); }
+        if (stderr_fds[0] >= 0) { close(stderr_fds[0]); close(stderr_fds[1]); }
+        free(process);
+        return cyna_result_handle_err(CYNA_PROCESS_SPAWN_FAILED);
+    }
+    if (pid == 0) {
+        close(exec_error_pipe[0]);
+        if (stdin_fds[0] >= 0) close(stdin_fds[1]);
+        if (stdout_fds[0] >= 0) close(stdout_fds[0]);
+        if (stderr_fds[0] >= 0) close(stderr_fds[0]);
+        const int child_err = cyna_apply_child_process(
+            command,
+            stdin_fds[0],
+            stdout_fds[1],
+            stderr_fds[1],
+            exec_error_pipe[1]);
+        (void)write(exec_error_pipe[1], &child_err, sizeof(child_err));
+        _exit(127);
+    }
+    close(exec_error_pipe[1]);
+    if (stdin_fds[0] >= 0) close(stdin_fds[0]);
+    if (stdout_fds[0] >= 0) close(stdout_fds[1]);
+    if (stderr_fds[0] >= 0) close(stderr_fds[1]);
+    int child_err = 0;
+    const ssize_t got = read(exec_error_pipe[0], &child_err, sizeof(child_err));
+    close(exec_error_pipe[0]);
+    if (got > 0) {
+        int wait_status = 0;
+        (void)waitpid(pid, &wait_status, 0);
+        if (stdin_fds[0] >= 0) close(stdin_fds[1]);
+        if (stdout_fds[0] >= 0) close(stdout_fds[0]);
+        if (stderr_fds[0] >= 0) close(stderr_fds[0]);
+        free(process);
+        return cyna_result_handle_err(cyna_map_process_errno(child_err));
+    }
+    process->pid = pid;
+#endif
+
+    process->stdin_pipe = stdin_fds[0] >= 0 ? cyna_process_pipe_new(stdin_fds[1]) : NULL;
+    process->stdout_pipe = stdout_fds[0] >= 0 ? cyna_process_pipe_new(stdout_fds[0]) : NULL;
+    process->stderr_pipe = stderr_fds[0] >= 0 ? cyna_process_pipe_new(stderr_fds[0]) : NULL;
+    process->stdin_pipe_configured = stdin_fds[0] >= 0 ? 1 : 0;
+    process->stdout_pipe_configured = stdout_fds[0] >= 0 ? 1 : 0;
+    process->stderr_pipe_configured = stderr_fds[0] >= 0 ? 1 : 0;
+    if ((stdin_fds[0] >= 0 && process->stdin_pipe == NULL) ||
+        (stdout_fds[0] >= 0 && process->stdout_pipe == NULL) ||
+        (stderr_fds[0] >= 0 && process->stderr_pipe == NULL)) {
+        cyna_process_context_release_pipes(process);
+#ifdef _WIN32
+        TerminateProcess(process->process, 1);
+        WaitForSingleObject(process->process, INFINITE);
+        CloseHandle(process->process);
+#else
+        (void)kill(process->pid, SIGKILL);
+        int wait_status = 0;
+        (void)waitpid(process->pid, &wait_status, 0);
+#endif
+        free(process);
+        return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    }
+    return cyna_result_handle_ok((size_t)(uintptr_t)process);
+}
+
+static CynaResultHandleProcessError cyna_process_take_pipe(CynaProcessPipe **slot) {
+    CynaProcessPipe *pipe = *slot;
+    if (pipe == NULL) return cyna_result_handle_err(CYNA_PROCESS_PIPE_ALREADY_TAKEN);
+    *slot = NULL;
+    return cyna_result_handle_ok((size_t)(uintptr_t)pipe);
+}
+
+CynaResultHandleProcessError cyna_std_process_take_stdin_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    if (!process->stdin_pipe) return cyna_result_handle_err(process->stdin_pipe_configured
+        ? CYNA_PROCESS_PIPE_ALREADY_TAKEN
+        : CYNA_PROCESS_PIPE_NOT_CONFIGURED);
+    return cyna_process_take_pipe(&process->stdin_pipe);
+}
+
+CynaResultHandleProcessError cyna_std_process_take_stdout_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    if (!process->stdout_pipe) return cyna_result_handle_err(process->stdout_pipe_configured
+        ? CYNA_PROCESS_PIPE_ALREADY_TAKEN
+        : CYNA_PROCESS_PIPE_NOT_CONFIGURED);
+    return cyna_process_take_pipe(&process->stdout_pipe);
+}
+
+CynaResultHandleProcessError cyna_std_process_take_stderr_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return cyna_result_handle_err(CYNA_PROCESS_IO_ERROR);
+    if (!process->stderr_pipe) return cyna_result_handle_err(process->stderr_pipe_configured
+        ? CYNA_PROCESS_PIPE_ALREADY_TAKEN
+        : CYNA_PROCESS_PIPE_NOT_CONFIGURED);
+    return cyna_process_take_pipe(&process->stderr_pipe);
+}
+
+CynaResultSizeIoError cyna_std_process_pipe_read_raw(size_t handle, CynaBytes dest) {
+    CynaProcessPipe *pipe = (CynaProcessPipe *)(uintptr_t)handle;
+    if (pipe == NULL || pipe->fd < 0 || dest.len < 0 || (dest.len != 0 && dest.ptr == NULL)) {
+        return cyna_result_size_io_err(3);
+    }
+    if (dest.len == 0) return cyna_result_size_io_ok(0);
+#ifdef _WIN32
+    const int count = _read(pipe->fd, dest.ptr, (unsigned int)dest.len);
+#else
+    const ssize_t count = read(pipe->fd, dest.ptr, (size_t)dest.len);
+#endif
+    if (count < 0) return cyna_result_size_io_err(0);
+    return cyna_result_size_io_ok((size_t)count);
+}
+
+CynaResultSizeIoError cyna_std_process_pipe_write_raw(size_t handle, CynaBytes data) {
+    CynaProcessPipe *pipe = (CynaProcessPipe *)(uintptr_t)handle;
+    if (pipe == NULL || pipe->fd < 0 || data.len < 0 || (data.len != 0 && data.ptr == NULL)) {
+        return cyna_result_size_io_err(3);
+    }
+    if (data.len == 0) return cyna_result_size_io_ok(0);
+#ifdef _WIN32
+    const int count = _write(pipe->fd, data.ptr, (unsigned int)data.len);
+#else
+    const ssize_t count = write(pipe->fd, data.ptr, (size_t)data.len);
+#endif
+    if (count < 0) return cyna_result_size_io_err(1);
+    return cyna_result_size_io_ok((size_t)count);
+}
+
+CynaResultVoidProcessError cyna_std_process_pipe_close_raw(size_t handle) {
+    CynaProcessPipe *pipe = (CynaProcessPipe *)(uintptr_t)handle;
+    if (pipe == NULL) return cyna_result_void_err(CYNA_PROCESS_IO_ERROR);
+    if (pipe->fd >= 0) {
+#ifdef _WIN32
+        _close(pipe->fd);
+#else
+        close(pipe->fd);
+#endif
+        pipe->fd = -1;
+    }
+    return cyna_result_void_ok();
+}
+
+void cyna_std_process_pipe_drop_raw(size_t handle) {
+    cyna_process_pipe_close((CynaProcessPipe *)(uintptr_t)handle);
+}
+
+static void cyna_process_context_close_pipes(CynaProcessContext *process) {
+    cyna_process_context_release_pipes(process);
+}
+
+CynaResultExitStatusProcessError cyna_std_process_wait_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return cyna_result_exit_status_err(CYNA_PROCESS_WAIT_FAILED);
+    if (process->stdin_pipe != NULL) cyna_process_pipe_close(process->stdin_pipe);
+    process->stdin_pipe = NULL;
+
+    CynaExitStatus status = process->status;
+    CynaProcessError err = CYNA_PROCESS_IO_ERROR;
+    if (!process->status_ready) {
+#ifdef _WIN32
+        err = cyna_win_wait(process->process, &status);
+#else
+        int wait_status = 0;
+        if (waitpid(process->pid, &wait_status, 0) < 0) {
+            err = CYNA_PROCESS_WAIT_FAILED;
+        } else {
+            status = cyna_make_exit_status_from_wait(wait_status);
+        }
+#endif
+    } else {
+        status = process->status;
+    }
+    cyna_process_context_close_pipes(process);
+    if (err != CYNA_PROCESS_IO_ERROR) return cyna_result_exit_status_err(err);
+    process->status = status;
+    process->status_ready = 1;
+    return cyna_result_exit_status_ok(status);
+}
+
+CynaResultOptionalExitStatusProcessError cyna_std_process_try_wait_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return cyna_result_optional_exit_status_err(CYNA_PROCESS_WAIT_FAILED);
+    if (process->status_ready) {
+        return cyna_result_optional_exit_status_ok((CynaOptionalExitStatus){
+            .is_some = 1,
+            .value = process->status,
+        });
+    }
+    CynaExitStatus status;
+#ifdef _WIN32
+    const DWORD waited = WaitForSingleObject(process->process, 0);
+    if (waited == WAIT_TIMEOUT) {
+        return cyna_result_optional_exit_status_ok((CynaOptionalExitStatus){
+            .is_some = 0,
+            .value = { .code = cyna_optional_i32_none(), .success = 0 },
+        });
+    }
+    if (waited != WAIT_OBJECT_0) {
+        return cyna_result_optional_exit_status_err(CYNA_PROCESS_WAIT_FAILED);
+    }
+    DWORD exit_code = 0;
+    if (!GetExitCodeProcess(process->process, &exit_code)) {
+        return cyna_result_optional_exit_status_err(CYNA_PROCESS_WAIT_FAILED);
+    }
+    status.code = cyna_optional_i32_some((int32_t)exit_code);
+    status.success = exit_code == 0 ? 1 : 0;
+#else
+    int wait_status = 0;
+    const pid_t waited = waitpid(process->pid, &wait_status, WNOHANG);
+    if (waited == 0) {
+        return cyna_result_optional_exit_status_ok((CynaOptionalExitStatus){
+            .is_some = 0,
+            .value = { .code = cyna_optional_i32_none(), .success = 0 },
+        });
+    }
+    if (waited < 0) return cyna_result_optional_exit_status_err(CYNA_PROCESS_WAIT_FAILED);
+    status = cyna_make_exit_status_from_wait(wait_status);
+#endif
+    process->status = status;
+    process->status_ready = 1;
+    return cyna_result_optional_exit_status_ok((CynaOptionalExitStatus){
+        .is_some = 1,
+        .value = status,
+    });
+}
+
+CynaResultVoidProcessError cyna_std_process_kill_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return cyna_result_void_err(CYNA_PROCESS_IO_ERROR);
+    if (process->status_ready) return cyna_result_void_ok();
+#ifdef _WIN32
+    if (WaitForSingleObject(process->process, 0) != WAIT_OBJECT_0) {
+        if (!TerminateProcess(process->process, 1)) {
+            return cyna_result_void_err(CYNA_PROCESS_IO_ERROR);
+        }
+    }
+#else
+    if (kill(process->pid, SIGKILL) != 0 && errno != ESRCH) {
+        return cyna_result_void_err(CYNA_PROCESS_IO_ERROR);
+    }
+#endif
+    return cyna_result_void_ok();
+}
+
+#ifndef _WIN32
+typedef struct {
+    pid_t pid;
+} CynaProcessReaper;
+
+static void *cyna_process_reap(void *raw) {
+    CynaProcessReaper *reaper = (CynaProcessReaper *)raw;
+    int status = 0;
+    while (waitpid(reaper->pid, &status, 0) < 0 && errno == EINTR) {}
+    free(reaper);
+    return NULL;
+}
+#endif
+
+void cyna_std_process_process_drop_raw(size_t handle) {
+    CynaProcessContext *process = (CynaProcessContext *)(uintptr_t)handle;
+    if (process == NULL) return;
+    cyna_process_context_close_pipes(process);
+#ifdef _WIN32
+    if (process->process != NULL) CloseHandle(process->process);
+#else
+    if (!process->status_ready) {
+        int wait_status = 0;
+        const pid_t reaped = waitpid(process->pid, &wait_status, WNOHANG);
+        if (reaped == 0) {
+            CynaProcessReaper *reaper = (CynaProcessReaper *)malloc(sizeof(CynaProcessReaper));
+            if (reaper != NULL) {
+                reaper->pid = process->pid;
+                pthread_t thread;
+                if (pthread_create(&thread, NULL, cyna_process_reap, reaper) == 0) {
+                    (void)pthread_detach(thread);
+                } else {
+                    free(reaper);
+                }
+            }
+        }
+    }
+#endif
+    free(process);
 }
 
 CynaDense *cyna_std_process_args_dense(void) {
@@ -1160,9 +1732,31 @@ void cyna_std_process_exit(int32_t code) {
     exit(code);
 }
 
+static FILE *cyna_process_prepare_input(CynaBytes input, CynaProcessError *err_out) {
+    FILE *file = tmpfile();
+    if (file == NULL) {
+        *err_out = CYNA_PROCESS_IO_ERROR;
+        return NULL;
+    }
+    if (input.len != 0 && fwrite(input.ptr, 1, (size_t)input.len, file) != (size_t)input.len) {
+        fclose(file);
+        *err_out = CYNA_PROCESS_IO_ERROR;
+        return NULL;
+    }
+    if (fflush(file) != 0 || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        *err_out = CYNA_PROCESS_IO_ERROR;
+        return NULL;
+    }
+    *err_out = CYNA_PROCESS_IO_ERROR;
+    return file;
+}
+
 #ifdef _WIN32
-CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder command) {
-    if (command.stdin_mode == CYNA_STDIO_PIPED) return cyna_result_exit_status_err(CYNA_PROCESS_INVALID_ARGUMENT);
+static CynaResultExitStatusProcessError cyna_run_impl(CynaCommandBuilder command, FILE *input) {
+    if (command.stdin_mode == CYNA_STDIO_PIPED && input == NULL) {
+        return cyna_result_exit_status_err(CYNA_PROCESS_INVALID_ARGUMENT);
+    }
 
     FILE *stdout_capture = NULL;
     FILE *stderr_capture = NULL;
@@ -1183,7 +1777,12 @@ CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder com
     }
 
     HANDLE process = NULL;
-    CynaProcessError spawn_err = cyna_win_spawn(command, -1, stdout_fd, stderr_fd, &process);
+    CynaProcessError spawn_err = cyna_win_spawn(
+        command,
+        input != NULL ? fileno(input) : -1,
+        stdout_fd,
+        stderr_fd,
+        &process);
     if (spawn_err != CYNA_PROCESS_IO_ERROR) {
         if (stdout_capture != NULL) fclose(stdout_capture);
         if (stderr_capture != NULL) fclose(stderr_capture);
@@ -1191,14 +1790,21 @@ CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder com
     }
     CynaExitStatus status;
     CynaProcessError wait_err = cyna_win_wait(process, &status);
+    CloseHandle(process);
     if (stdout_capture != NULL) fclose(stdout_capture);
     if (stderr_capture != NULL) fclose(stderr_capture);
     if (wait_err != CYNA_PROCESS_IO_ERROR) return cyna_result_exit_status_err(wait_err);
     return cyna_result_exit_status_ok(status);
 }
 
-CynaResultOutputProcessError cyna_std_process_output_raw(CynaCommandBuilder command) {
-    if (command.stdin_mode == CYNA_STDIO_PIPED) return cyna_result_output_err(CYNA_PROCESS_INVALID_ARGUMENT);
+static CynaResultOutputProcessError cyna_output_impl(
+    CynaCommandBuilder command,
+    FILE *input,
+    size_t max_output_bytes,
+    uint8_t has_output_limit) {
+    if (command.stdin_mode == CYNA_STDIO_PIPED && input == NULL) {
+        return cyna_result_output_err(CYNA_PROCESS_INVALID_ARGUMENT);
+    }
 
     FILE *stdout_capture = tmpfile();
     FILE *stderr_capture = tmpfile();
@@ -1209,38 +1815,90 @@ CynaResultOutputProcessError cyna_std_process_output_raw(CynaCommandBuilder comm
     }
 
     HANDLE process = NULL;
-    CynaProcessError spawn_err = cyna_win_spawn(command, -1, fileno(stdout_capture), fileno(stderr_capture), &process);
+    CynaProcessError spawn_err = cyna_win_spawn(
+        command,
+        input != NULL ? fileno(input) : -1,
+        fileno(stdout_capture),
+        fileno(stderr_capture),
+        &process);
     if (spawn_err != CYNA_PROCESS_IO_ERROR) {
         fclose(stdout_capture);
         fclose(stderr_capture);
         return cyna_result_output_err(spawn_err);
     }
     CynaExitStatus status;
+    if (has_output_limit != 0) {
+        for (;;) {
+            const DWORD waited = WaitForSingleObject(process, 10);
+            if (waited == WAIT_OBJECT_0) break;
+            if (waited != WAIT_TIMEOUT) {
+                CloseHandle(process);
+                fclose(stdout_capture);
+                fclose(stderr_capture);
+                return cyna_result_output_err(CYNA_PROCESS_WAIT_FAILED);
+            }
+            const int64_t stdout_size = _filelengthi64(_fileno(stdout_capture));
+            const int64_t stderr_size = _filelengthi64(_fileno(stderr_capture));
+            if (stdout_size < 0 || stderr_size < 0) {
+                TerminateProcess(process, 1);
+                WaitForSingleObject(process, INFINITE);
+                CloseHandle(process);
+                fclose(stdout_capture);
+                fclose(stderr_capture);
+                return cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+            }
+            const uint64_t total = (uint64_t)stdout_size + (uint64_t)stderr_size;
+            if (total > (uint64_t)max_output_bytes) {
+                TerminateProcess(process, 1);
+                WaitForSingleObject(process, INFINITE);
+                CloseHandle(process);
+                fclose(stdout_capture);
+                fclose(stderr_capture);
+                return cyna_result_output_err(CYNA_PROCESS_OUTPUT_LIMIT_EXCEEDED);
+            }
+        }
+    }
     CynaProcessError wait_err = cyna_win_wait(process, &status);
+    CloseHandle(process);
     if (wait_err != CYNA_PROCESS_IO_ERROR) {
         fclose(stdout_capture);
         fclose(stderr_capture);
         return cyna_result_output_err(wait_err);
     }
 
-    CynaResultStringProcessError stdout_text = cyna_read_tmpfile_string(stdout_capture);
-    CynaResultStringProcessError stderr_text = cyna_read_tmpfile_string(stderr_capture);
+    if (has_output_limit != 0) {
+        const int64_t stdout_size = _filelengthi64(_fileno(stdout_capture));
+        const int64_t stderr_size = _filelengthi64(_fileno(stderr_capture));
+        if (stdout_size < 0 || stderr_size < 0 ||
+            (size_t)stdout_size > max_output_bytes ||
+            (size_t)stderr_size > max_output_bytes - (size_t)stdout_size) {
+            fclose(stdout_capture);
+            fclose(stderr_capture);
+            return cyna_result_output_err(CYNA_PROCESS_OUTPUT_LIMIT_EXCEEDED);
+        }
+    }
+    CynaBytesReadResult stdout_bytes = cyna_read_tmpfile_bytes(stdout_capture);
+    CynaBytesReadResult stderr_bytes = stdout_bytes.is_ok
+        ? cyna_read_tmpfile_bytes(stderr_capture)
+        : (CynaBytesReadResult){ .is_ok = 0, .bytes = { .data = NULL, .len = 0, .cap = 0 } };
     fclose(stdout_capture);
     fclose(stderr_capture);
-    if (stdout_text.is_ok != 0) return cyna_result_output_err((CynaProcessError)stdout_text.err);
-    if (stderr_text.is_ok != 0) {
-        cyna_string_release(stdout_text.ok);
-        return cyna_result_output_err((CynaProcessError)stderr_text.err);
+    if (!stdout_bytes.is_ok || !stderr_bytes.is_ok) {
+        cyna_runtime_tracked_free(stdout_bytes.bytes.data);
+        cyna_runtime_tracked_free(stderr_bytes.bytes.data);
+        return cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
     }
     return cyna_result_output_ok((CynaOutput){
         .status = status,
-        .stdout_text = stdout_text.ok,
-        .stderr_text = stderr_text.ok,
+        .stdout_bytes = stdout_bytes.bytes,
+        .stderr_bytes = stderr_bytes.bytes,
     });
 }
 #else
-CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder command) {
-    if (command.stdin_mode == CYNA_STDIO_PIPED) return cyna_result_exit_status_err(CYNA_PROCESS_INVALID_ARGUMENT);
+static CynaResultExitStatusProcessError cyna_run_impl(CynaCommandBuilder command, FILE *input) {
+    if (command.stdin_mode == CYNA_STDIO_PIPED && input == NULL) {
+        return cyna_result_exit_status_err(CYNA_PROCESS_INVALID_ARGUMENT);
+    }
 
     FILE *stdout_capture = NULL;
     FILE *stderr_capture = NULL;
@@ -1280,7 +1938,12 @@ CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder com
 
     if (pid == 0) {
         close(exec_error_pipe[0]);
-        int child_err = cyna_apply_child_process(command, -1, stdout_fd, stderr_fd, exec_error_pipe[1]);
+        int child_err = cyna_apply_child_process(
+            command,
+            input != NULL ? fileno(input) : -1,
+            stdout_fd,
+            stderr_fd,
+            exec_error_pipe[1]);
         (void)write(exec_error_pipe[1], &child_err, sizeof(child_err));
         _exit(127);
     }
@@ -1295,65 +1958,236 @@ CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder com
     return cyna_result_exit_status_ok(status);
 }
 
-CynaResultOutputProcessError cyna_std_process_output_raw(CynaCommandBuilder command) {
-    if (command.stdin_mode == CYNA_STDIO_PIPED) return cyna_result_output_err(CYNA_PROCESS_INVALID_ARGUMENT);
+static int cyna_process_append_output(CynaOwnedDense *output, const unsigned char *data, size_t count) {
+    if (count > (size_t)(INT64_MAX - output->len)) return 0;
+    const int64_t next_len = output->len + (int64_t)count;
+    if (next_len > output->cap) {
+        int64_t next_cap = output->cap == 0 ? 4096 : output->cap;
+        while (next_cap < next_len) {
+            if (next_cap > INT64_MAX / 2) {
+                next_cap = next_len;
+                break;
+            }
+            next_cap *= 2;
+        }
+        unsigned char *grown = (unsigned char *)cyna_runtime_tracked_realloc_site(
+            output->data,
+            (size_t)next_cap,
+            __FILE__,
+            __LINE__,
+            "std.process.output.grow");
+        if (grown == NULL) return 0;
+        output->data = grown;
+        output->cap = next_cap;
+    }
+    if (count != 0) memcpy(output->data + output->len, data, count);
+    output->len = next_len;
+    return 1;
+}
 
-    FILE *stdout_capture = tmpfile();
-    FILE *stderr_capture = tmpfile();
-    if (stdout_capture == NULL || stderr_capture == NULL) {
-        if (stdout_capture != NULL) fclose(stdout_capture);
-        if (stderr_capture != NULL) fclose(stderr_capture);
-        return cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+static void cyna_process_collect_failure(pid_t pid) {
+    if (kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+        /* Waiting below still makes a best effort to collect the child. */
+    }
+    int wait_status = 0;
+    while (waitpid(pid, &wait_status, 0) < 0 && errno == EINTR) {}
+}
+
+static CynaResultOutputProcessError cyna_output_impl(
+    CynaCommandBuilder command,
+    FILE *input,
+    size_t max_output_bytes,
+    uint8_t has_output_limit) {
+    if (command.stdin_mode == CYNA_STDIO_PIPED && input == NULL) {
+        return cyna_result_output_err(CYNA_PROCESS_INVALID_ARGUMENT);
     }
 
-    int exec_error_pipe[2];
-    if (pipe(exec_error_pipe) != 0) {
-        fclose(stdout_capture);
-        fclose(stderr_capture);
-        return cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+    int stdout_pipe[2] = { -1, -1 };
+    int stderr_pipe[2] = { -1, -1 };
+    int exec_error_pipe[2] = { -1, -1 };
+    CynaOwnedDense stdout_bytes = { .data = NULL, .len = 0, .cap = 0 };
+    CynaOwnedDense stderr_bytes = { .data = NULL, .len = 0, .cap = 0 };
+    CynaResultOutputProcessError failure = cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+
+    if (cyna_process_create_pipe(stdout_pipe) != 0 ||
+        cyna_process_create_pipe(stderr_pipe) != 0 ||
+        pipe(exec_error_pipe) != 0) {
+        goto cleanup;
     }
     (void)fcntl(exec_error_pipe[1], F_SETFD, FD_CLOEXEC);
 
-    pid_t pid = fork();
+    const pid_t pid = fork();
     if (pid < 0) {
-        close(exec_error_pipe[0]);
-        close(exec_error_pipe[1]);
-        fclose(stdout_capture);
-        fclose(stderr_capture);
-        return cyna_result_output_err(CYNA_PROCESS_SPAWN_FAILED);
+        failure = cyna_result_output_err(CYNA_PROCESS_SPAWN_FAILED);
+        goto cleanup;
     }
-
     if (pid == 0) {
         close(exec_error_pipe[0]);
-        int child_err = cyna_apply_child_process(command, -1, fileno(stdout_capture), fileno(stderr_capture), exec_error_pipe[1]);
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+        const int child_err = cyna_apply_child_process(
+            command,
+            input != NULL ? fileno(input) : -1,
+            stdout_pipe[1],
+            stderr_pipe[1],
+            exec_error_pipe[1]);
         (void)write(exec_error_pipe[1], &child_err, sizeof(child_err));
         _exit(127);
     }
 
+    close(stdout_pipe[1]);
+    stdout_pipe[1] = -1;
+    close(stderr_pipe[1]);
+    stderr_pipe[1] = -1;
     close(exec_error_pipe[1]);
-    CynaExitStatus status;
-    CynaProcessError err = cyna_wait_for_child(pid, exec_error_pipe[0], &status);
+    exec_error_pipe[1] = -1;
+
+    int child_err = 0;
+    ssize_t exec_error_count = 0;
+    do {
+        exec_error_count = read(exec_error_pipe[0], &child_err, sizeof(child_err));
+    } while (exec_error_count < 0 && errno == EINTR);
     close(exec_error_pipe[0]);
-    if (err != CYNA_PROCESS_IO_ERROR) {
-        fclose(stdout_capture);
-        fclose(stderr_capture);
-        return cyna_result_output_err(err);
+    exec_error_pipe[0] = -1;
+    if (exec_error_count > 0) {
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+        stdout_pipe[0] = -1;
+        stderr_pipe[0] = -1;
+        cyna_process_collect_failure(pid);
+        failure = cyna_result_output_err(cyna_map_process_errno(child_err));
+        goto cleanup;
     }
 
-    CynaResultStringProcessError stdout_text = cyna_read_tmpfile_string(stdout_capture);
-    CynaResultStringProcessError stderr_text = cyna_read_tmpfile_string(stderr_capture);
-    fclose(stdout_capture);
-    fclose(stderr_capture);
-    if (stdout_text.is_ok != 0) return cyna_result_output_err((CynaProcessError)stdout_text.err);
-    if (stderr_text.is_ok != 0) {
-        cyna_string_release(stdout_text.ok);
-        return cyna_result_output_err((CynaProcessError)stderr_text.err);
+    struct pollfd polls[2] = {
+        { .fd = stdout_pipe[0], .events = POLLIN, .revents = 0 },
+        { .fd = stderr_pipe[0], .events = POLLIN, .revents = 0 },
+    };
+    uint8_t exceeded = 0;
+    for (;;) {
+        if (polls[0].fd < 0 && polls[1].fd < 0) break;
+        int poll_result = poll(polls, 2, -1);
+        if (poll_result < 0) {
+            if (errno == EINTR) continue;
+            cyna_process_collect_failure(pid);
+            failure = cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+            goto cleanup;
+        }
+        for (size_t index = 0; index < 2; index += 1) {
+            if (polls[index].fd < 0 || polls[index].revents == 0) continue;
+            unsigned char scratch[8192];
+            ssize_t count;
+            do {
+                count = read(polls[index].fd, scratch, sizeof(scratch));
+            } while (count < 0 && errno == EINTR);
+            if (count < 0) {
+                cyna_process_collect_failure(pid);
+                failure = cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+                goto cleanup;
+            }
+            if (count == 0) {
+                close(polls[index].fd);
+                polls[index].fd = -1;
+                continue;
+            }
+            const size_t byte_count = (size_t)count;
+            const size_t collected = (size_t)(stdout_bytes.len + stderr_bytes.len);
+            if (has_output_limit != 0 &&
+                (collected > max_output_bytes || byte_count > max_output_bytes - collected)) {
+                exceeded = 1;
+                break;
+            }
+            CynaOwnedDense *destination = index == 0 ? &stdout_bytes : &stderr_bytes;
+            if (!cyna_process_append_output(destination, scratch, byte_count)) {
+                cyna_process_collect_failure(pid);
+                failure = cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
+                goto cleanup;
+            }
+        }
+        if (exceeded != 0) {
+            cyna_process_collect_failure(pid);
+            failure = cyna_result_output_err(CYNA_PROCESS_OUTPUT_LIMIT_EXCEEDED);
+            goto cleanup;
+        }
+    }
+
+    close(stdout_pipe[0]);
+    close(stderr_pipe[0]);
+    stdout_pipe[0] = -1;
+    stderr_pipe[0] = -1;
+
+    int wait_status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &wait_status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0) {
+        failure = cyna_result_output_err(CYNA_PROCESS_WAIT_FAILED);
+        goto cleanup;
     }
 
     return cyna_result_output_ok((CynaOutput){
-        .status = status,
-        .stdout_text = stdout_text.ok,
-        .stderr_text = stderr_text.ok,
+        .status = cyna_make_exit_status_from_wait(wait_status),
+        .stdout_bytes = stdout_bytes,
+        .stderr_bytes = stderr_bytes,
     });
+
+cleanup:
+    if (stdout_pipe[0] >= 0) close(stdout_pipe[0]);
+    if (stdout_pipe[1] >= 0) close(stdout_pipe[1]);
+    if (stderr_pipe[0] >= 0) close(stderr_pipe[0]);
+    if (stderr_pipe[1] >= 0) close(stderr_pipe[1]);
+    if (exec_error_pipe[0] >= 0) close(exec_error_pipe[0]);
+    if (exec_error_pipe[1] >= 0) close(exec_error_pipe[1]);
+    cyna_runtime_tracked_free(stdout_bytes.data);
+    cyna_runtime_tracked_free(stderr_bytes.data);
+    return failure;
 }
 #endif
+
+CynaResultExitStatusProcessError cyna_std_process_run_raw(CynaCommandBuilder command) {
+    return cyna_run_impl(command, NULL);
+}
+
+CynaResultExitStatusProcessError cyna_std_process_run_with_input_raw(
+    CynaCommandBuilder command,
+    CynaBytes input) {
+    if (command.stdin_configured) return cyna_result_exit_status_err(CYNA_PROCESS_INVALID_ARGUMENT);
+    CynaProcessError input_err = CYNA_PROCESS_IO_ERROR;
+    FILE *input_file = cyna_process_prepare_input(input, &input_err);
+    if (input_file == NULL) return cyna_result_exit_status_err(input_err);
+    CynaResultExitStatusProcessError result = cyna_run_impl(command, input_file);
+    fclose(input_file);
+    return result;
+}
+
+CynaResultOutputProcessError cyna_std_process_run_with_output_raw(
+    CynaCommandBuilder command,
+    CynaBytes input,
+    uint8_t has_input,
+    size_t max_output_bytes,
+    uint8_t has_output_limit) {
+    if ((command.stdout_configured && command.stdout_mode != CYNA_STDIO_PIPED) ||
+        (command.stderr_configured && command.stderr_mode != CYNA_STDIO_PIPED)) {
+        return cyna_result_output_err(CYNA_PROCESS_INVALID_ARGUMENT);
+    }
+    CynaCommandBuilder capture = command;
+    capture.stdout_mode = CYNA_STDIO_PIPED;
+    capture.stderr_mode = CYNA_STDIO_PIPED;
+    FILE *input_file = NULL;
+    if (has_input) {
+        if (capture.stdin_configured) {
+            return cyna_result_output_err(CYNA_PROCESS_INVALID_ARGUMENT);
+        }
+        CynaProcessError input_err = CYNA_PROCESS_IO_ERROR;
+        input_file = cyna_process_prepare_input(input, &input_err);
+        if (input_file == NULL) return cyna_result_output_err(input_err);
+    }
+    CynaResultOutputProcessError result = cyna_output_impl(
+        capture,
+        input_file,
+        max_output_bytes,
+        has_output_limit ? 1 : 0);
+    if (input_file != NULL) fclose(input_file);
+    return result;
+}

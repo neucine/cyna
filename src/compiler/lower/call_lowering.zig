@@ -1,6 +1,7 @@
 const sir = @import("../sema/sir.zig");
 const lir = @import("lir.zig");
 const errors = @import("errors.zig");
+const runtime_symbols = @import("../../runtime/symbols.zig");
 const LowerError = errors.Error;
 
 /// Resolve the callee of a call from its checked use record. Every lowered call
@@ -31,13 +32,36 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
             .value => |expr| blk: {
                 const arg_value = try @TypeOf(self.*).lowerExprForTarget(self, expr, param.ty);
                 if (self.mb.types.items[param.ty] == .@"struct" and
-                    self.mb.types.items[param.ty].@"struct".drop_runtime == .task_discard and expr.* == .local)
+                    self.mb.types.items[param.ty].@"struct".drop_runtime != .none and expr.* == .local)
                 {
                     self.markCleanupInactive(try self.getLocal(expr.local));
                 }
                 break :blk try @TypeOf(self.*).prepareCapturedExprValue(self, expr, arg_value, param.ty);
             },
         };
+    }
+
+    if (call.intrinsic_id == .std_slice_swap) {
+        if (args.len != 3) return LowerError.InvalidIdentity;
+        const slice_ty = params[0].ty;
+        const item_ty = switch (self.mb.types.items[slice_ty]) {
+            .slice => |item| item,
+            else => return LowerError.InvalidIdentity,
+        };
+        const ptr_ty = try self.mb.appendType(.{ .pointer = item_ty });
+        const data = try self.emit(.{ .extract_slice_ptr = args[0] }, ptr_ty);
+        const length = try self.emit(.{ .extract_slice_len = args[0] }, self.mb.i64_type);
+        const left = try @TypeOf(self.*).lowerValueForTargetType(self, args[1], self.mb.i64_type);
+        const right = try @TypeOf(self.*).lowerValueForTargetType(self, args[2], self.mb.i64_type);
+        const descriptor = try @TypeOf(self.*).emitTypeDesc(self, item_ty);
+        const runtime_args = try self.mb.allocator.dupe(lir.ValueId, &.{ data, length, left, right, descriptor });
+        self.mb.allocator.free(args);
+        const result = try self.emit(.{ .call = .{
+            .name = runtime_symbols.name(.slice_swap),
+            .args = runtime_args,
+        } }, self.mb.void_type);
+        try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "slice_swap");
+        return result;
     }
 
     const result = try self.emit(.{ .call = .{

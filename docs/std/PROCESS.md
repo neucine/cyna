@@ -30,13 +30,30 @@ import { CommandBuilder, ProcessError, Stdio, command } from std.process;
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `status` | `ExitStatus` | Child exit status. |
-| `stdout` | `string` | Captured standard output. |
-| `stderr` | `string` | Captured standard error. |
+| `stdout` | `[:]u8` | Owned standard output bytes. |
+| `stderr` | `[:]u8` | Owned standard error bytes. |
+
+Captured output is kept as bytes because a program does not have to produce
+UTF-8. Empty output is stored as an empty buffer. The `stdout_text()` and
+`stderr_text()` methods validate one stream on demand and return a `string`.
+An invalid stream reports `ProcessError.invalid_utf8`.
 
 ### `CommandBuilder`
 
 An immutable child-process configuration. Each configuration method returns a
 new builder.
+
+### `Process`
+
+An owned handle to a running program returned by `CommandBuilder.spawn()`.
+Dropping an unwaited handle closes pipes still owned by it and leaves the
+program running. The hosted runtime collects its eventual exit without
+blocking the caller. Use `wait()` when the caller needs the status.
+
+`ProcessStdin` implements `io.Writer`. `ProcessStdout` and `ProcessStderr`
+implement `io.Reader`. Each transferred pipe is owned by the value returned
+from `Process`. Call `close()` when closing early matters; otherwise the pipe
+closes when its owner is dropped.
 
 ### `Stdio`
 
@@ -87,8 +104,46 @@ passed back to the OS. Lossless native-string support is planned separately.
 | `stdin` | `fn stdin(self: CommandBuilder, mode: Stdio): CommandBuilder` | Configures standard input. |
 | `stdout` | `fn stdout(self: CommandBuilder, mode: Stdio): CommandBuilder` | Configures standard output. |
 | `stderr` | `fn stderr(self: CommandBuilder, mode: Stdio): CommandBuilder` | Configures standard error. |
-| `run` | `fn run(self: CommandBuilder): ExitStatus ! ProcessError` | Waits for completion. |
-| `output` | `fn output(self: CommandBuilder): Output ! ProcessError` | Captures standard output and error. |
+| `run` | `fn run(self: CommandBuilder, input: ?[]const u8 = none): ExitStatus ! ProcessError` | Waits for completion, optionally sending bytes to standard input. |
+| `run_with_output` | `fn run_with_output(self: CommandBuilder, input: ?[]const u8 = none, max_output_bytes: ?usize = none): Output ! ProcessError` | Sends optional input, captures output and error together, and waits for completion. |
+| `spawn` | `fn spawn(self: CommandBuilder): Process ! ProcessError` | Starts the program and returns an owned process handle. |
+
+### `Process`
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `stdin` | `fn stdin(self: &Process): ProcessStdin ! ProcessError` | Transfers ownership of the configured input pipe. |
+| `stdout` | `fn stdout(self: &Process): ProcessStdout ! ProcessError` | Transfers ownership of the configured output pipe. |
+| `stderr` | `fn stderr(self: &Process): ProcessStderr ! ProcessError` | Transfers ownership of the configured error pipe. |
+| `wait` | `fn wait(self: Process): ExitStatus ! ProcessError` | Consumes the handle, closes an untransferred input pipe, and waits for exit. |
+| `kill` | `fn kill(self: &Process): void ! ProcessError` | Requests immediate termination. Call `wait()` afterward to collect the status. |
+| `try_wait` | `fn try_wait(self: &Process): ?ExitStatus ! ProcessError` | Returns `none` while running, or the status once it is available. |
+
+### Process pipes
+
+| Type | Method | Description |
+| --- | --- | --- |
+| `ProcessStdin` | `close(self: ProcessStdin): void ! ProcessError` | Closes the input pipe to signal end of input. |
+| `ProcessStdout` | `close(self: ProcessStdout): void ! ProcessError` | Closes the output reader. |
+| `ProcessStderr` | `close(self: ProcessStderr): void ! ProcessError` | Closes the error reader. |
+
+Each configured pipe may be transferred once. `wait()` does not drain output
+pipes. Read live output as the program runs or use `run_with_output()` when a
+blocking capture is appropriate.
+
+### `run_with_output`
+
+The method captures stdout and stderr unless the builder explicitly configured
+either stream as `Stdio.inherit` or `Stdio.null`. That conflict reports
+`ProcessError.invalid_argument`.
+
+`max_output_bytes` limits stdout and stderr together. When the combined output
+exceeds the limit, the child is terminated and collected before
+`ProcessError.output_limit_exceeded` is returned. With no limit, the library
+imposes no output size ceiling.
+
+Passing `input` requires that the builder did not call `.stdin(...)`.
+Otherwise the method reports `ProcessError.invalid_argument`.
 
 ## Errors
 
@@ -101,6 +156,9 @@ passed back to the OS. Lossless native-string support is planned separately.
 | `ProcessError.io_error` | An I/O operation failed. |
 | `ProcessError.spawn_failed` | The child could not be started. |
 | `ProcessError.wait_failed` | Waiting for the child failed. |
+| `ProcessError.pipe_not_configured` | The requested stream was not configured as `Stdio.piped`. |
+| `ProcessError.pipe_already_taken` | The requested pipe was already transferred from the process. |
+| `ProcessError.output_limit_exceeded` | Combined captured output exceeded `max_output_bytes`. |
 
 ## Example
 
@@ -110,5 +168,50 @@ import { ProcessError, command } from std.process;
 fn has_cyna(): bool ! ProcessError {
     const result = try command("cyna").arg("version").run();
     return result.success;
+}
+```
+
+Capture bytes and decode only when text is needed:
+
+```cyna
+import { ProcessError, command } from std.process;
+
+fn read_version(): string ! ProcessError {
+    const result = command("cyna").arg("version").run_with_output() catch (problem) {
+        throw problem;
+    };
+    if not result.status.success {
+        throw ProcessError.io_error;
+    }
+    return result.stdout_text();
+}
+```
+
+Read live output through a process handle:
+
+```cyna
+import std.io;
+import { ProcessError, Stdio, command } from std.process;
+
+fn read_line_output(): List<u8> ! ProcessError {
+    var process = command("tool").stdout(Stdio.piped).spawn() catch (problem) {
+        throw problem;
+    };
+    var output = process.stdout() catch (problem) {
+        throw problem;
+    };
+    const bytes = io.read_to_end(&output, 4096) catch (problem) {
+        throw ProcessError.io_error;
+    };
+    output.close() catch (problem) {
+        throw problem;
+    };
+    const status = process.wait() catch (problem) {
+        throw problem;
+    };
+    if not status.success {
+        throw ProcessError.io_error;
+    }
+    return bytes;
 }
 ```

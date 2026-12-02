@@ -9,7 +9,7 @@ static void cyna_std_prelude_abort(void) {
     cyna_runtime_abort();
 }
 
-static void cyna_std_prelude_writer_write_unsigned(uint64_t value) {
+static void cyna_std_prelude_writer_write_unsigned(uint64_t value, int to_stderr) {
     char buf[32];
     int index = (int)sizeof(buf);
     do {
@@ -17,18 +17,20 @@ static void cyna_std_prelude_writer_write_unsigned(uint64_t value) {
         value /= 10u;
         index -= 1;
     } while (value != 0);
-    cyna_runtime_writer_write(buf + index, (int64_t)(sizeof(buf) - (size_t)index));
+    if (to_stderr) cyna_runtime_stderr_write(buf + index, (int64_t)(sizeof(buf) - (size_t)index));
+    else cyna_runtime_writer_write(buf + index, (int64_t)(sizeof(buf) - (size_t)index));
 }
 
-static void cyna_std_prelude_writer_write_signed(int64_t value) {
+static void cyna_std_prelude_writer_write_signed(int64_t value, int to_stderr) {
     uint64_t magnitude;
     if (value < 0) {
-        cyna_runtime_writer_write("-", 1);
+        if (to_stderr) cyna_runtime_stderr_write("-", 1);
+        else cyna_runtime_writer_write("-", 1);
         magnitude = (uint64_t)(-(value + 1)) + 1u;
     } else {
         magnitude = (uint64_t)value;
     }
-    cyna_std_prelude_writer_write_unsigned(magnitude);
+    cyna_std_prelude_writer_write_unsigned(magnitude, to_stderr);
 }
 
 #else
@@ -43,7 +45,7 @@ static void cyna_std_prelude_abort(void) {
     abort();
 }
 
-static void cyna_std_prelude_writer_printf(const char *format, ...) {
+static void cyna_std_prelude_writer_printf(int to_stderr, const char *format, ...) {
     va_list args;
     va_start(args, format);
 
@@ -58,7 +60,8 @@ static void cyna_std_prelude_writer_printf(const char *format, ...) {
     }
 
     if ((size_t)count < sizeof(stack_buf)) {
-        cyna_runtime_writer_write(stack_buf, (int64_t)count);
+        if (to_stderr) cyna_runtime_stderr_write(stack_buf, (int64_t)count);
+        else cyna_runtime_writer_write(stack_buf, (int64_t)count);
         va_end(args);
         return;
     }
@@ -66,7 +69,8 @@ static void cyna_std_prelude_writer_printf(const char *format, ...) {
     size_t heap_len = (size_t)count + 1;
     char *heap_buf = (char *)cyna_runtime_tracked_alloc_site(heap_len, __FILE__, __LINE__, "std.prelude.print.heap");
     if (heap_buf == NULL) {
-        cyna_runtime_writer_write(stack_buf, (int64_t)(sizeof(stack_buf) - 1));
+        if (to_stderr) cyna_runtime_stderr_write(stack_buf, (int64_t)(sizeof(stack_buf) - 1));
+        else cyna_runtime_writer_write(stack_buf, (int64_t)(sizeof(stack_buf) - 1));
         va_end(args);
         return;
     }
@@ -76,11 +80,41 @@ static void cyna_std_prelude_writer_printf(const char *format, ...) {
         cyna_runtime_tracked_free(heap_buf);
         cyna_std_prelude_abort();
     }
-    cyna_runtime_writer_write(heap_buf, (int64_t)heap_count);
+    if (to_stderr) cyna_runtime_stderr_write(heap_buf, (int64_t)heap_count);
+    else cyna_runtime_writer_write(heap_buf, (int64_t)heap_count);
     cyna_runtime_tracked_free(heap_buf);
 }
 
 #endif
+
+CynaString cyna_std_prelude_int_to_string(int64_t value, _Bool is_signed) {
+    char buf[32];
+    int index = (int)sizeof(buf);
+    uint64_t magnitude;
+    if (is_signed && value < 0) {
+        magnitude = (uint64_t)(-(value + 1)) + 1u;
+    } else {
+        magnitude = (uint64_t)value;
+    }
+    do {
+        buf[index - 1] = (char)('0' + (magnitude % 10u));
+        magnitude /= 10u;
+        index -= 1;
+    } while (magnitude != 0);
+    if (is_signed && value < 0) {
+        index -= 1;
+        buf[index] = '-';
+    }
+    const int64_t len = (int64_t)(sizeof(buf) - (size_t)index);
+    CynaString out = cyna_runtime_string_new_uninit(len);
+    for (int64_t i = 0; i < len; i += 1) ((char *)out.ptr)[i] = buf[index + i];
+    return out;
+}
+
+CynaString cyna_std_prelude_bool_to_string(_Bool value) {
+    if (value) return cyna_string_make_static("true", 4);
+    return cyna_string_make_static("false", 5);
+}
 
 void cyna_std_prelude_print_string(CynaString value) {
     cyna_runtime_writer_write(value.ptr, cyna_string_logical_len(value));
@@ -89,16 +123,16 @@ void cyna_std_prelude_print_string(CynaString value) {
 void cyna_std_prelude_print_int(int64_t value, _Bool is_signed) {
 #ifdef CYNA_FREESTANDING
     if (is_signed) {
-        cyna_std_prelude_writer_write_signed(value);
+        cyna_std_prelude_writer_write_signed(value, 0);
         return;
     }
-    cyna_std_prelude_writer_write_unsigned((uint64_t)value);
+    cyna_std_prelude_writer_write_unsigned((uint64_t)value, 0);
 #else
     if (is_signed) {
-        cyna_std_prelude_writer_printf("%lld", (long long)value);
+        cyna_std_prelude_writer_printf(0, "%lld", (long long)value);
         return;
     }
-    cyna_std_prelude_writer_printf("%llu", (unsigned long long)(uint64_t)value);
+    cyna_std_prelude_writer_printf(0, "%llu", (unsigned long long)(uint64_t)value);
 #endif
 }
 
@@ -108,6 +142,28 @@ void cyna_std_prelude_print_bool(_Bool value) {
 
 void cyna_std_prelude_print_newline(void) {
     cyna_runtime_writer_write("\n", 1);
+}
+
+void cyna_std_prelude_eprint_string(CynaString value) {
+    cyna_runtime_stderr_write(value.ptr, cyna_string_logical_len(value));
+}
+
+void cyna_std_prelude_eprint_int(int64_t value, _Bool is_signed) {
+#ifdef CYNA_FREESTANDING
+    if (is_signed) cyna_std_prelude_writer_write_signed(value, 1);
+    else cyna_std_prelude_writer_write_unsigned((uint64_t)value, 1);
+#else
+    if (is_signed) cyna_std_prelude_writer_printf(1, "%lld", (long long)value);
+    else cyna_std_prelude_writer_printf(1, "%llu", (unsigned long long)(uint64_t)value);
+#endif
+}
+
+void cyna_std_prelude_eprint_bool(_Bool value) {
+    cyna_runtime_stderr_write(value ? "true" : "false", value ? 4 : 5);
+}
+
+void cyna_std_prelude_eprint_newline(void) {
+    cyna_runtime_stderr_write("\n", 1);
 }
 
 void cyna_std_prelude_panic(CynaString message) {

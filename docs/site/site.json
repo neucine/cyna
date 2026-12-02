@@ -109,6 +109,10 @@
           "link": "/std-fmt.html"
         },
         {
+          "text": "std.parse",
+          "link": "/std-parse.html"
+        },
+        {
           "text": "std.embedded",
           "link": "/std-embedded.html"
         },
@@ -117,8 +121,16 @@
           "link": "/std-testing.html"
         },
         {
-          "text": "std.mem",
-          "link": "/std-mem.html"
+          "text": "std.slice",
+          "link": "/std-slice.html"
+        },
+        {
+          "text": "std.binary",
+          "link": "/std-binary.html"
+        },
+        {
+          "text": "std.encoding",
+          "link": "/std-encoding.html"
         },
         {
           "text": "std.io",

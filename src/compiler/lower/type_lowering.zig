@@ -239,6 +239,9 @@ pub fn lowerStructDeclType(context: *Context, decl: sir.StructDecl) errors.Error
         .drop_runtime = switch (decl.drop_runtime) {
             .none => .none,
             .task_discard => .task_discard,
+            .walker_close => .walker_close,
+            .process_drop => .process_drop,
+            .process_pipe_drop => .process_pipe_drop,
         },
         .packed_bits = 0,
         .fields = &.{},

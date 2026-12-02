@@ -1,4 +1,6 @@
 const std = @import("std");
+const compiler = @import("cyna").compiler;
+const compat = @import("cyna").compat;
 
 const helpers = @import("../../helpers.zig");
 
@@ -173,6 +175,34 @@ test "namespace functions accept defaults and named arguments" {
     try expectNamedNative("named_namespace_defaults", source, 42);
 }
 
+test "imported module functions accept named arguments" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirMakePath(tmp.dir, "lib");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "lib/math.cy", .data =
+        \\pub fn combine(first: i32, second: i32 = 2): i32 {
+        \\    return first + second;
+        \\}
+    });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
+        \\import lib.math;
+        \\
+        \\fn main(): i32 {
+        \\    return math.combine(second = 2, first = 40);
+        \\}
+    });
+
+    const root_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(root_path);
+
+    var loaded = try compiler.loader.loadProgram(std.testing.allocator, root_path);
+    defer loaded.deinit(std.testing.allocator);
+    const module = try compiler.sema.buildSir(std.testing.allocator, root_path, loaded.program);
+    defer module.deinit(std.testing.allocator);
+    try module.verifyCompilerIdentities();
+}
+
 test "reordered owned handoff marks the source unavailable" {
     const source =
         \\fn total(first: [:]i32, second: [:]i32): i32 {
@@ -237,7 +267,23 @@ test "defaults must be trailing and literal-shaped" {
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "default_unsupported", unsupported, "literal values");
 }
 
-test "methods reject named arguments and default parameters" {
+test "methods accept trailing defaults" {
+    const source =
+        \\struct Point {
+        \\    x: i32;
+        \\
+        \\    fn add(self: &const Point, value: i32 = 2): i32 { return self.x + value; }
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const point = Point { x: 40 };
+        \\    return point.add();
+        \\}
+    ;
+    try expectNamedNative("method_trailing_default", source, 42);
+}
+
+test "methods reject named arguments" {
     const named =
         \\struct Point {
         \\    x: i32;
@@ -251,20 +297,6 @@ test "methods reject named arguments and default parameters" {
         \\}
     ;
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "method_named_rejected", named, "method calls");
-
-    const defaults =
-        \\struct Point {
-        \\    x: i32;
-        \\
-        \\    fn add(self: &const Point, value: i32 = 2): i32 { return self.x + value; }
-        \\}
-        \\
-        \\fn main(): i32 {
-        \\    const point = Point { x: 40 };
-        \\    return point.add(2);
-        \\}
-    ;
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "method_defaults_rejected", defaults, "method parameters cannot declare defaults");
 }
 
 test "C ABI declarations reject defaults and named calls" {

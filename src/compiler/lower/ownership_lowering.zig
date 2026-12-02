@@ -119,7 +119,7 @@ pub fn typeNeedsDrop(self: anytype, ty: lir.TypeId) LowerError!bool {
             break :blk (try @TypeOf(self.*).typeNeedsDrop(self, result_ty.ok)) or (try @TypeOf(self.*).typeNeedsDrop(self, result_ty.err));
         },
         .@"struct" => |struct_ty| blk: {
-            if (struct_ty.drop_runtime == .task_discard) break :blk true;
+            if (struct_ty.drop_runtime != .none) break :blk true;
             if (isArcSharedValueStruct(struct_ty)) break :blk true;
             for (struct_ty.fields) |field| {
                 if (try @TypeOf(self.*).typeNeedsDrop(self, field.ty)) break :blk true;
@@ -150,18 +150,57 @@ pub fn emitDropValue(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerErr
             } }, self.mb.void_type);
         },
         .@"struct" => |struct_ty| {
-            if (struct_ty.drop_runtime == .task_discard) {
-                if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
-                const handle = try self.emit(.{ .extract_field = .{
-                    .value = value,
-                    .field_index = 0,
-                } }, struct_ty.fields[0].ty);
-                const status_ty = try self.mb.appendType(.{ .int = .{ .bits = 32, .signed = true } });
-                _ = try self.emit(.{ .call = .{
-                    .name = "cyna_std_thread_task_discard_raw",
-                    .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
-                } }, status_ty);
-                return;
+            switch (struct_ty.drop_runtime) {
+                .none => {},
+                .task_discard => {
+                    if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
+                    const handle = try self.emit(.{ .extract_field = .{
+                        .value = value,
+                        .field_index = 0,
+                    } }, struct_ty.fields[0].ty);
+                    const status_ty = try self.mb.appendType(.{ .int = .{ .bits = 32, .signed = true } });
+                    _ = try self.emit(.{ .call = .{
+                        .name = "cyna_std_thread_task_discard_raw",
+                        .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
+                    } }, status_ty);
+                    return;
+                },
+                .walker_close => {
+                    if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
+                    const handle = try self.emit(.{ .extract_field = .{
+                        .value = value,
+                        .field_index = 0,
+                    } }, struct_ty.fields[0].ty);
+                    _ = try self.emit(.{ .call = .{
+                        .name = "cyna_std_fs_walk_close_raw",
+                        .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
+                    } }, self.mb.void_type);
+                    return;
+                },
+                .process_drop => {
+                    if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
+                    const handle = try self.emit(.{ .extract_field = .{
+                        .value = value,
+                        .field_index = 0,
+                    } }, struct_ty.fields[0].ty);
+                    _ = try self.emit(.{ .call = .{
+                        .name = "cyna_std_process_process_drop_raw",
+                        .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
+                    } }, self.mb.void_type);
+                    return;
+                },
+                .process_pipe_drop => {
+                    if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
+                    const handle = try self.emit(.{ .extract_field = .{
+                        .value = value,
+                        .field_index = 0,
+                    } }, struct_ty.fields[0].ty);
+                    _ = try self.emit(.{ .call = .{
+                        .name = "cyna_std_process_pipe_drop_raw",
+                        .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
+                    } }, self.mb.void_type);
+                    return;
+                },
             }
             if (isArcSharedValueStruct(struct_ty)) {
                 const handle = try self.emit(.{ .extract_field = .{
@@ -496,7 +535,7 @@ pub fn lowerStmtListWithCapturedLocalAndDrop(
 }
 
 pub fn typeHasSharedValueSemantics(self: anytype, ty: lir.TypeId) LowerError!bool {
-    if (try typeContainsTaskHandle(self.mb.allocator, self.mb.types.items, ty)) return false;
+    if (try typeContainsOwnedRuntimeHandle(self.mb.allocator, self.mb.types.items, ty)) return false;
     return switch (self.mb.types.items[ty]) {
         .string => true,
         .dense_array => true,
@@ -525,31 +564,31 @@ pub fn typeHasSharedValueSemantics(self: anytype, ty: lir.TypeId) LowerError!boo
     };
 }
 
-pub fn typeContainsTaskHandle(allocator: std.mem.Allocator, types: []const lir.TypeDecl, ty: lir.TypeId) LowerError!bool {
+pub fn typeContainsOwnedRuntimeHandle(allocator: std.mem.Allocator, types: []const lir.TypeDecl, ty: lir.TypeId) LowerError!bool {
     const visited = try allocator.alloc(bool, types.len);
     defer allocator.free(visited);
     @memset(visited, false);
-    return typeContainsTaskHandleVisited(types, ty, visited);
+    return typeContainsOwnedRuntimeHandleVisited(types, ty, visited);
 }
 
-fn typeContainsTaskHandleVisited(types: []const lir.TypeDecl, ty: lir.TypeId, visited: []bool) bool {
+fn typeContainsOwnedRuntimeHandleVisited(types: []const lir.TypeDecl, ty: lir.TypeId, visited: []bool) bool {
     if (visited[ty]) return false;
     visited[ty] = true;
     return switch (types[ty]) {
-        .dense_array, .sparse_array, .optional => |item| typeContainsTaskHandleVisited(types, item, visited),
-        .array => |array| typeContainsTaskHandleVisited(types, array.elem, visited),
-        .result => |result| typeContainsTaskHandleVisited(types, result.ok, visited) or typeContainsTaskHandleVisited(types, result.err, visited),
+        .dense_array, .sparse_array, .optional => |item| typeContainsOwnedRuntimeHandleVisited(types, item, visited),
+        .array => |array| typeContainsOwnedRuntimeHandleVisited(types, array.elem, visited),
+        .result => |result| typeContainsOwnedRuntimeHandleVisited(types, result.ok, visited) or typeContainsOwnedRuntimeHandleVisited(types, result.err, visited),
         .@"struct" => |structure| blk: {
-            if (structure.drop_runtime == .task_discard) break :blk true;
+            if (structure.drop_runtime != .none) break :blk true;
             for (structure.fields) |field| {
-                if (typeContainsTaskHandleVisited(types, field.ty, visited)) break :blk true;
+                if (typeContainsOwnedRuntimeHandleVisited(types, field.ty, visited)) break :blk true;
             }
             break :blk false;
         },
         .@"union" => |union_ty| blk: {
             for (union_ty.payloads) |payload| {
                 if (payload) |item| {
-                    if (typeContainsTaskHandleVisited(types, item, visited)) break :blk true;
+                    if (typeContainsOwnedRuntimeHandleVisited(types, item, visited)) break :blk true;
                 }
             }
             break :blk false;

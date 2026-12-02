@@ -180,7 +180,6 @@ pub fn lowerSparseKeyedLiteralExpr(self: anytype, literal: sir.SparseKeyedLitera
 }
 
 pub fn lowerValueForTargetType(self: anytype, value: lir.ValueId, target_ty: lir.TypeId) LowerError!lir.ValueId {
-    if (target_ty == self.mb.i64_type) return value;
     return try self.emit(.{ .int_to_int = value }, target_ty);
 }
 
@@ -255,7 +254,7 @@ pub fn lowerSparseInsertExpr(self: anytype, insert: sir.SparseInsert) LowerError
     const item_value = try self.lowerExpr(insert.value);
     const tmp_ptr = try self.emit(.{ .stack_alloc = item_ty }, item_ty);
     try self.emitVoid(.{ .store = .{ .ptr = tmp_ptr, .value = item_value } });
-    const move_item = try ownership_lowering.typeContainsTaskHandle(self.mb.allocator, self.mb.types.items, item_ty);
+    const move_item = try ownership_lowering.typeContainsOwnedRuntimeHandle(self.mb.allocator, self.mb.types.items, item_ty);
     const elem_desc = try @TypeOf(self.*).emitTypeDesc(self, item_ty);
     const operation: lir.InstData = if (move_item) .{ .sparse_insert_move = .{
         .a = sparse.ptr,

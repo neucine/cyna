@@ -2250,9 +2250,16 @@ pub fn emitInstruction(
         },
         .dense_copy => |value| try emitStructuralCopyViaDescriptor(allocator, writer, module, info, next_temp_id, inst.id.?, value),
         .dense_len => |value| {
-            try writer.print("  %v{} = extractvalue {s} ", .{ inst.id.?, dense_carrier_llvm_type });
+            try writer.print("  %v{}_raw = extractvalue {s} ", .{ inst.id.?, dense_carrier_llvm_type });
             try common.writeValueRef(writer, module, info, value);
             try writer.writeAll(", 1\n");
+            const result_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(result_ty);
+            if (std.mem.eql(u8, result_ty, "i64")) {
+                try writer.print("  %v{} = or i64 %v{}_raw, 0\n", .{ inst.id.?, inst.id.? });
+            } else {
+                try writer.print("  %v{} = trunc i64 %v{}_raw to {s}\n", .{ inst.id.?, inst.id.?, result_ty });
+            }
         },
         .dense_clear => |value| try emitDenseClearMutation(writer, allocator, module, info, next_temp_id, value),
         .dense_reserve => |value| try emitDenseReserveMutation(writer, allocator, module, info, next_temp_id, value, null),
@@ -2395,7 +2402,14 @@ pub fn emitInstruction(
             try writer.print("  %v{}_raw = extractvalue {{ ptr, i64 }} ", .{inst.id.?});
             try common.writeValueRef(writer, module, info, value);
             try writer.writeAll(", 1\n");
-            try writer.print("  %v{} = and i64 %v{}_raw, 9223372036854775807\n", .{ inst.id.?, inst.id.? });
+            try writer.print("  %v{}_masked = and i64 %v{}_raw, 9223372036854775807\n", .{ inst.id.?, inst.id.? });
+            const result_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(result_ty);
+            if (std.mem.eql(u8, result_ty, "i64")) {
+                try writer.print("  %v{} = or i64 %v{}_masked, 0\n", .{ inst.id.?, inst.id.? });
+            } else {
+                try writer.print("  %v{} = trunc i64 %v{}_masked to {s}\n", .{ inst.id.?, inst.id.?, result_ty });
+            }
         },
         .call => |call| {
             const ArgCleanup = struct {
@@ -2900,9 +2914,16 @@ pub fn emitInstruction(
         .extract_slice_len => |value| {
             const slice_ty = try types.llvmValueType(allocator, module, info, value);
             defer allocator.free(slice_ty);
-            try writer.print("  %v{} = extractvalue {s} ", .{ inst.id.?, slice_ty });
+            try writer.print("  %v{}_raw = extractvalue {s} ", .{ inst.id.?, slice_ty });
             try common.writeValueRef(writer, module, info, value);
             try writer.writeAll(", 1\n");
+            const result_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(result_ty);
+            if (std.mem.eql(u8, result_ty, "i64")) {
+                try writer.print("  %v{} = or i64 %v{}_raw, 0\n", .{ inst.id.?, inst.id.? });
+            } else {
+                try writer.print("  %v{} = trunc i64 %v{}_raw to {s}\n", .{ inst.id.?, inst.id.?, result_ty });
+            }
         },
         .make_some => |value| {
             const optional_ty = try types.llvmScalarType(allocator, module, inst.ty.?);

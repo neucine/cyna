@@ -2,6 +2,12 @@ pub extern c fn print_string(value: string): void;
 pub extern c fn print_int(value: i64, signed: bool): void;
 pub extern c fn print_bool(value: bool): void;
 pub extern c fn print_newline(): void;
+pub extern c fn eprint_string(value: string): void;
+pub extern c fn eprint_int(value: i64, signed: bool): void;
+pub extern c fn eprint_bool(value: bool): void;
+pub extern c fn eprint_newline(): void;
+pub extern c fn int_to_string(value: i64, signed: bool): string;
+pub extern c fn bool_to_string(value: bool): string;
 @concurrency.trusted_extern
 pub extern c fn panic(message: string): void;
 
@@ -23,8 +29,18 @@ pub enum SliceError: i32 {
     invalid_boundary = 0,
 }
 
-pub protocol Eq {
-    fn eq(self: &const Self, other: &const Self): bool;
+pub protocol Equal {
+    fn equal(self: &const Self, other: &const Self): bool;
+}
+
+pub enum Ordering {
+    less;
+    equal;
+    greater;
+}
+
+pub protocol Order {
+    fn compare(self: &const Self, other: &const Self): Ordering;
 }
 
 pub protocol Hash {
@@ -35,8 +51,28 @@ pub protocol Clone {
     fn clone(self: &const Self): Self;
 }
 
+pub protocol ToString {
+    fn to_string(self: &const Self): string;
+}
+
+pub enum ParseError: i32 {
+    invalid = 0,
+    overflow,
+}
+
+pub protocol FromString {
+    type Error;
+    fn from_string(text: string): Self ! Self.Error;
+}
+
 impl string: Clone {
     fn clone(self: &const string): string {
+        return self.clone();
+    }
+}
+
+impl string: ToString {
+    fn to_string(self: &const string): string {
         return self.clone();
     }
 }
@@ -218,79 +254,236 @@ impl char: Clone {
 @intrinsic("value.eq")
 fn value_eq<T>(left: &const T, right: &const T): bool;
 
-impl i8: Eq {
-    fn eq(self: &const i8, other: &const i8): bool {
+impl i8: Equal {
+    fn equal(self: &const i8, other: &const i8): bool {
         return value_eq(self, other);
     }
 }
-impl i16: Eq {
-    fn eq(self: &const i16, other: &const i16): bool {
+impl i16: Equal {
+    fn equal(self: &const i16, other: &const i16): bool {
         return value_eq(self, other);
     }
 }
-impl i32: Eq {
-    fn eq(self: &const i32, other: &const i32): bool {
+impl i32: Equal {
+    fn equal(self: &const i32, other: &const i32): bool {
         return value_eq(self, other);
     }
 }
-impl i64: Eq {
-    fn eq(self: &const i64, other: &const i64): bool {
+impl i64: Equal {
+    fn equal(self: &const i64, other: &const i64): bool {
         return value_eq(self, other);
     }
 }
-impl u8: Eq {
-    fn eq(self: &const u8, other: &const u8): bool {
+impl u8: Equal {
+    fn equal(self: &const u8, other: &const u8): bool {
         return value_eq(self, other);
     }
 }
-impl u16: Eq {
-    fn eq(self: &const u16, other: &const u16): bool {
+impl u16: Equal {
+    fn equal(self: &const u16, other: &const u16): bool {
         return value_eq(self, other);
     }
 }
-impl u32: Eq {
-    fn eq(self: &const u32, other: &const u32): bool {
+impl u32: Equal {
+    fn equal(self: &const u32, other: &const u32): bool {
         return value_eq(self, other);
     }
 }
-impl u64: Eq {
-    fn eq(self: &const u64, other: &const u64): bool {
+impl u64: Equal {
+    fn equal(self: &const u64, other: &const u64): bool {
         return value_eq(self, other);
     }
 }
-impl isize: Eq {
-    fn eq(self: &const isize, other: &const isize): bool {
+impl isize: Equal {
+    fn equal(self: &const isize, other: &const isize): bool {
         return value_eq(self, other);
     }
 }
-impl usize: Eq {
-    fn eq(self: &const usize, other: &const usize): bool {
+impl usize: Equal {
+    fn equal(self: &const usize, other: &const usize): bool {
         return value_eq(self, other);
     }
 }
-impl f32: Eq {
-    fn eq(self: &const f32, other: &const f32): bool {
+impl f32: Equal {
+    fn equal(self: &const f32, other: &const f32): bool {
         return value_eq(self, other);
     }
 }
-impl f64: Eq {
-    fn eq(self: &const f64, other: &const f64): bool {
+impl f64: Equal {
+    fn equal(self: &const f64, other: &const f64): bool {
         return value_eq(self, other);
     }
 }
-impl bool: Eq {
-    fn eq(self: &const bool, other: &const bool): bool {
+impl bool: Equal {
+    fn equal(self: &const bool, other: &const bool): bool {
         return value_eq(self, other);
     }
 }
-impl string: Eq {
-    fn eq(self: &const string, other: &const string): bool {
+impl string: Equal {
+    fn equal(self: &const string, other: &const string): bool {
         return value_eq(self, other);
     }
 }
-impl char: Eq {
-    fn eq(self: &const char, other: &const char): bool {
+impl char: Equal {
+    fn equal(self: &const char, other: &const char): bool {
         return value_eq(self, other);
+    }
+}
+
+impl i8: Order {
+    fn compare(self: &const i8, other: &const i8): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl i16: Order {
+    fn compare(self: &const i16, other: &const i16): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl i32: Order {
+    fn compare(self: &const i32, other: &const i32): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl i64: Order {
+    fn compare(self: &const i64, other: &const i64): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl u8: Order {
+    fn compare(self: &const u8, other: &const u8): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl u16: Order {
+    fn compare(self: &const u16, other: &const u16): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl u32: Order {
+    fn compare(self: &const u32, other: &const u32): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl u64: Order {
+    fn compare(self: &const u64, other: &const u64): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl isize: Order {
+    fn compare(self: &const isize, other: &const isize): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl usize: Order {
+    fn compare(self: &const usize, other: &const usize): Ordering {
+        if self < other {
+            return Ordering.less;
+        }
+        if self > other {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
+    }
+}
+
+impl bool: Order {
+    fn compare(self: &const bool, other: &const bool): Ordering {
+        if self.equal(other) {
+            return Ordering.equal;
+        }
+        const yes = true;
+        if self.equal(&yes) {
+            return Ordering.greater;
+        }
+        return Ordering.less;
+    }
+}
+
+impl string: Order {
+    fn compare(self: &const string, other: &const string): Ordering {
+        const left = self.bytes();
+        const right = other.bytes();
+        var index: usize = 0;
+        while index < left.len() and index < right.len() {
+            if left[index] < right[index] {
+                return Ordering.less;
+            }
+            if left[index] > right[index] {
+                return Ordering.greater;
+            }
+            index = index + 1;
+        }
+        if left.len() < right.len() {
+            return Ordering.less;
+        }
+        if left.len() > right.len() {
+            return Ordering.greater;
+        }
+        return Ordering.equal;
     }
 }
 
@@ -488,7 +681,7 @@ pub struct ListIter<T> {
     pub index: usize;
 }
 
-pub struct Set<T: Eq> {
+pub struct Set<T: Equal> {
     pub slots: [;]T;
     pub count: usize;
     pub capacity: usize;
@@ -523,7 +716,7 @@ pub struct Set<T: Eq> {
     fn contains_ref(self: &const Set<T>, value: &const T): bool {
         for idx in self.slots.indices() {
             if &self.slots[idx] is current {
-                if current.eq(value) {
+                if current.equal(value) {
                     return true;
                 }
             }
@@ -595,7 +788,7 @@ pub struct Set<T: Eq> {
 
 }
 
-impl<T: Eq & Clone> Set<T>: Clone {
+impl<T: Equal & Clone> Set<T>: Clone {
     fn clone(self: &const Set<T>): Set<T> {
         var out = Set<T> {
             slots: [; self.capacity]T,
@@ -611,7 +804,7 @@ impl<T: Eq & Clone> Set<T>: Clone {
     }
 }
 
-pub fn set<T: Eq>(): Set<T> {
+pub fn set<T: Equal>(): Set<T> {
     return Set<T> {
         slots: [; 0]T,
         count: 0,
@@ -865,7 +1058,7 @@ pub struct MapValuesIter<K, V> {
     pub index: usize;
 }
 
-pub struct Map<K: Eq, V> {
+pub struct Map<K: Equal, V> {
     pub slots: [;]MapEntry<K, V>;
     pub count: usize;
     pub capacity: usize;
@@ -898,7 +1091,7 @@ pub struct Map<K: Eq, V> {
     fn find_index(self: &const Map<K, V>, key: &const K): ?usize {
         for idx in self.slots.indices() {
             if &self.slots[idx] is entry {
-                if entry.key.eq(key) {
+                if entry.key.equal(key) {
                     return idx;
                 }
             }
@@ -994,7 +1187,7 @@ pub struct Map<K: Eq, V> {
 
 }
 
-impl<K: Eq & Clone, V: Clone> Map<K, V>: Clone {
+impl<K: Equal & Clone, V: Clone> Map<K, V>: Clone {
     fn clone(self: &const Map<K, V>): Map<K, V> {
         var out = Map<K, V> {
             slots: [; self.capacity]MapEntry<K, V>,
@@ -1010,10 +1203,238 @@ impl<K: Eq & Clone, V: Clone> Map<K, V>: Clone {
     }
 }
 
-pub fn map<K: Eq, V>(): Map<K, V> {
+pub fn map<K: Equal, V>(): Map<K, V> {
     return Map<K, V> {
         slots: [; 0]MapEntry<K, V>,
         count: 0,
         capacity: 0
     };
+}
+
+fn parse_unsigned_decimal(text: string, maximum: u64): u64 ! ParseError {
+    if text.len() == 0 {
+        throw ParseError.invalid;
+    }
+    var index: usize = 0;
+    if text.bytes()[0] == 43 {
+        index = 1;
+    }
+    if index == text.len() {
+        throw ParseError.invalid;
+    }
+    var value: u64 = 0;
+    while index < text.len() {
+        const byte = text.bytes()[index];
+        if byte < 48 or byte > 57 {
+            throw ParseError.invalid;
+        }
+        const digit = (byte - 48) as u64;
+        if value > (maximum - digit) / 10 {
+            throw ParseError.overflow;
+        }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    return value;
+}
+
+fn parse_signed_decimal(text: string, maximum_negative_magnitude: u64, maximum_positive: u64): i64 ! ParseError {
+    if text.len() == 0 {
+        throw ParseError.invalid;
+    }
+    var index: usize = 0;
+    var negative = false;
+    if text.bytes()[0] == 45 {
+        negative = true;
+        index = 1;
+    } else if text.bytes()[0] == 43 {
+        index = 1;
+    }
+    if index == text.len() {
+        throw ParseError.invalid;
+    }
+    var maximum = maximum_positive;
+    if negative {
+        maximum = maximum_negative_magnitude;
+    }
+    var magnitude: u64 = 0;
+    while index < text.len() {
+        const byte = text.bytes()[index];
+        if byte < 48 or byte > 57 {
+            throw ParseError.invalid;
+        }
+        const digit = (byte - 48) as u64;
+        if magnitude > (maximum - digit) / 10 {
+            throw ParseError.overflow;
+        }
+        magnitude = magnitude * 10 + digit;
+        index = index + 1;
+    }
+    if not negative {
+        return magnitude as i64;
+    }
+    if magnitude == 9223372036854775808 {
+        return (-9223372036854775807 as i64) - 1;
+    }
+    return (0 as i64) - (magnitude as i64);
+}
+
+impl i8: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): i8 ! ParseError {
+        return (try parse_signed_decimal(text, 128, 127)) as i8;
+    }
+}
+
+impl i16: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): i16 ! ParseError {
+        return (try parse_signed_decimal(text, 32768, 32767)) as i16;
+    }
+}
+
+impl i32: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): i32 ! ParseError {
+        return (try parse_signed_decimal(text, 2147483648, 2147483647)) as i32;
+    }
+}
+
+impl i64: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): i64 ! ParseError {
+        return try parse_signed_decimal(text, 9223372036854775808, 9223372036854775807);
+    }
+}
+
+impl isize: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): isize ! ParseError {
+        return (try parse_signed_decimal(text, 9223372036854775808, 9223372036854775807)) as isize;
+    }
+}
+
+impl u8: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): u8 ! ParseError {
+        return (try parse_unsigned_decimal(text, 255)) as u8;
+    }
+}
+
+impl u16: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): u16 ! ParseError {
+        return (try parse_unsigned_decimal(text, 65535)) as u16;
+    }
+}
+
+impl u32: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): u32 ! ParseError {
+        return (try parse_unsigned_decimal(text, 4294967295)) as u32;
+    }
+}
+
+impl u64: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): u64 ! ParseError {
+        return try parse_unsigned_decimal(text, 18446744073709551615);
+    }
+}
+
+impl usize: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): usize ! ParseError {
+        return (try parse_unsigned_decimal(text, 18446744073709551615)) as usize;
+    }
+}
+
+impl bool: ToString {
+    fn to_string(self: &const bool): string {
+        return bool_to_string(self);
+    }
+}
+
+impl i8: ToString {
+    fn to_string(self: &const i8): string {
+        return int_to_string(self as i64, true);
+    }
+}
+
+impl i16: ToString {
+    fn to_string(self: &const i16): string {
+        return int_to_string(self as i64, true);
+    }
+}
+
+impl i32: ToString {
+    fn to_string(self: &const i32): string {
+        return int_to_string(self as i64, true);
+    }
+}
+
+impl i64: ToString {
+    fn to_string(self: &const i64): string {
+        return int_to_string(self, true);
+    }
+}
+
+impl isize: ToString {
+    fn to_string(self: &const isize): string {
+        return int_to_string(self as i64, true);
+    }
+}
+
+impl u8: ToString {
+    fn to_string(self: &const u8): string {
+        return int_to_string(self as i64, false);
+    }
+}
+
+impl u16: ToString {
+    fn to_string(self: &const u16): string {
+        return int_to_string(self as i64, false);
+    }
+}
+
+impl u32: ToString {
+    fn to_string(self: &const u32): string {
+        return int_to_string(self as i64, false);
+    }
+}
+
+impl u64: ToString {
+    fn to_string(self: &const u64): string {
+        return int_to_string(self as i64, false);
+    }
+}
+
+impl usize: ToString {
+    fn to_string(self: &const usize): string {
+        return int_to_string(self as i64, false);
+    }
+}
+
+impl f32: ToString {
+    fn to_string(self: &const f32): string {
+        const value = self;
+        return $"{value:f}";
+    }
+}
+
+impl f64: ToString {
+    fn to_string(self: &const f64): string {
+        const value = self;
+        return $"{value:f}";
+    }
 }

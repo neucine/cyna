@@ -3,6 +3,8 @@ const io = @import("exec/io.zig");
 const literals = @import("exec/literals.zig");
 const slices = @import("exec/slices.zig");
 const strings = @import("exec/strings.zig");
+const slice = @import("exec/slice.zig");
+const binary = @import("exec/binary.zig");
 
 test {
     _ = equality;
@@ -10,4 +12,6 @@ test {
     _ = literals;
     _ = slices;
     _ = strings;
+    _ = slice;
+    _ = binary;
 }

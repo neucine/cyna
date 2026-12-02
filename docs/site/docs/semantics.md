@@ -825,7 +825,7 @@ ownership magic.
 
 ## Library Containers
 
-`List<T>`, `Map<K: Eq, V>`, and `Set<T: Eq>` are ordinary library containers.
+`List<T>`, `Map<K: Equal, V>`, and `Set<T: Equal>` are ordinary library containers.
 
 They are not separate storage primitives in the language model. Construction
 uses ordinary prelude functions (`list`, `list_from`, `set`, `map`, and
@@ -839,7 +839,7 @@ The intended semantic explanation is:
 - `Set<T>` is a library container layered on sparse storage semantics
 - `Map<K, V>` is a library container layered on sparse entry storage semantics
 
-Set membership and Map key lookup use the declared `Eq` capability through
+Set membership and Map key lookup use the declared `Equal` capability through
 borrowed keys. This is ordinary static generic dispatch and does not make `==`
 protocol-backed.
 

@@ -73,3 +73,27 @@ test "parity target groups name supported freestanding targets" {
     try std.testing.expectEqualStrings("riscv64-none-elf", freestanding_64[2].triple);
     try std.testing.expectEqualStrings("riscv32-none-elf", pointer_width[0].triple);
 }
+
+test "32-bit targets convert length results and runtime indexes explicitly" {
+    const source =
+        \\import std.slice;
+        \\
+        \\export c("cyna_entry") fn cyna_entry(): void {
+        \\    var items: List<i32> = list_from<i32>([:]i32 [1, 2]);
+        \\    var values: [2]i32 = [3, 4];
+        \\    var sink: usize = items.len() + values[..].len() + "ok".len();
+        \\    slice.swap<i32>(values[..], 0, 1);
+        \\    items.push(sink as i32);
+        \\}
+    ;
+
+    const text = try emitLlvm(std.testing.allocator, "pointer_width_lengths", source, pointer_width[0]);
+    defer std.testing.allocator.free(text);
+
+    try expectLlvmContains(text, "extractvalue { ptr, i64, i64 }");
+    try expectLlvmContains(text, "extractvalue { ptr, i64 }");
+    try expectLlvmContains(text, "and i64");
+    try expectLlvmContains(text, "trunc i64");
+    try expectLlvmContains(text, "zext i32");
+    try expectLlvmContains(text, "call void @cyna_runtime_slice_swap(ptr");
+}

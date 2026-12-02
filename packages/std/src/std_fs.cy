@@ -8,12 +8,62 @@ pub enum FsError: i32 {
     io_error,
     invalid_mode,
     invalid_utf8,
+    cross_device,
+    unsupported,
+    is_directory,
+    not_regular_file,
+    not_directory,
+    too_many_symlinks,
 }
 
-pub enum DirEntryKind: i32 {
+pub enum FileKind: i32 {
     file = 0,
     dir,
+    symlink,
     other,
+}
+
+flags UnixMode: u32 {
+    owner_read = 256,
+    owner_write = 128,
+    owner_execute = 64,
+    group_read = 32,
+    group_write = 16,
+    group_execute = 8,
+    other_read = 4,
+    other_write = 2,
+    other_execute = 1,
+    setuid = 2048,
+    setgid = 1024,
+    sticky = 512,
+}
+
+pub fn unix_mode_from_bits(bits: u32): UnixMode ! FsError {
+    if (bits & 4095) != bits {
+        throw FsError.invalid_mode;
+    }
+    return bits as UnixMode;
+}
+
+pub fn unix_mode_bits(mode: UnixMode): u32 {
+    return mode as u32;
+}
+
+pub union Permissions {
+    unix: UnixMode;
+    windows: bool;
+}
+
+pub enum CopyIfExists {
+    error;
+    replace;
+}
+
+pub struct Metadata {
+    pub kind: FileKind;
+    pub size: ?u64;
+    pub modified_ns: ?i64;
+    pub permissions: Permissions;
 }
 
 flags OpenMode: u8 {
@@ -27,7 +77,13 @@ flags OpenMode: u8 {
 
 pub struct DirEntry {
     pub name: string;
-    pub kind: DirEntryKind;
+    pub kind: FileKind;
+}
+
+pub struct WalkEntry {
+    pub path: string;
+    pub kind: FileKind;
+    pub depth: usize;
 }
 
 @ownership.owned
@@ -38,6 +94,10 @@ pub c struct File {
     pub fn close(self: File): void ! FsError {
         try file_close_raw(self.raw);
         return;
+    }
+
+    pub fn metadata(self: &File): Metadata ! FsError {
+        return metadata_from_raw(try file_metadata_raw(self.raw));
     }
 }
 
@@ -53,54 +113,103 @@ impl File: io.Writer {
     }
 }
 
-// Process-owned streams. These are borrowed handles and have no close method.
-pub struct Stdin {
-    raw: c_size_t;
-}
-
-pub struct Stdout {
-    raw: c_size_t;
-
-    pub fn flush(self: &Stdout): void ! io.IoError {
-        try file_flush_raw(self.raw);
+impl File: io.Flushable {
+    fn flush(self: &File): void ! io.IoError {
         return;
-    }
-}
-
-pub struct Stderr {
-    raw: c_size_t;
-
-    pub fn flush(self: &Stderr): void ! io.IoError {
-        try file_flush_raw(self.raw);
-        return;
-    }
-}
-
-impl Stdin: io.Reader {
-    fn read(self: &Stdin, dest: []u8): usize ! io.IoError {
-        return try file_read_raw(self.raw, dest);
-    }
-}
-
-impl Stdout: io.Writer {
-    fn write(self: &Stdout, data: []const u8): usize ! io.IoError {
-        return try file_write_raw(self.raw, data);
-    }
-}
-
-impl Stderr: io.Writer {
-    fn write(self: &Stderr, data: []const u8): usize ! io.IoError {
-        return try file_write_raw(self.raw, data);
     }
 }
 
 struct RawDirEntry {
     name: string;
-    kind: DirEntryKind;
+    kind: FileKind;
+}
+
+struct RawWalkEntry {
+    path: string;
+    kind: FileKind;
+    depth: usize;
+}
+
+@ownership.owned
+pub struct Walker {
+    raw: c_size_t;
+
+    pub fn next(self: &Walker): ?WalkEntry ! FsError {
+        const raw = try walk_next_raw(self.raw);
+        if raw is entry {
+            return WalkEntry {
+                path: entry.path,
+                kind: entry.kind,
+                depth: entry.depth
+            };
+        }
+        return none;
+    }
+}
+
+c struct RawMetadata {
+    kind: i32;
+    has_size: bool;
+    size: u64;
+    has_modified: bool;
+    modified_ns: i64;
+    permissions_kind: i32;
+    unix_mode: u32;
+    windows_readonly: bool;
 }
 
 pub extern c fn read_file(path: string): string ! FsError;
 pub extern c fn read_bytes(path: string): [:]u8 ! FsError;
+pub extern c fn canonicalize(path: string): string ! FsError;
+
+fn metadata_from_raw(raw: RawMetadata): Metadata ! FsError {
+    var kind = FileKind.other;
+    if raw.kind == 0 {
+        kind = FileKind.file;
+    } else if raw.kind == 1 {
+        kind = FileKind.dir;
+    } else if raw.kind == 2 {
+        kind = FileKind.symlink;
+    }
+
+    var permissions: Permissions = .windows(false);
+    if raw.permissions_kind == 0 {
+        permissions = .unix(try unix_mode_from_bits(raw.unix_mode));
+    } else {
+        permissions = .windows(raw.windows_readonly);
+    }
+
+    var size: ?u64 = none;
+    if raw.has_size {
+        size = raw.size;
+    }
+    var modified_ns: ?i64 = none;
+    if raw.has_modified {
+        modified_ns = raw.modified_ns;
+    }
+    return Metadata {
+        kind: kind,
+        size: size,
+        modified_ns: modified_ns,
+        permissions: permissions
+    };
+}
+
+pub fn metadata(path: string, follow_symlinks: bool = true): Metadata ! FsError {
+    return metadata_from_raw(try metadata_raw(path, follow_symlinks));
+}
+
+pub fn set_permissions(path: string, permissions: Permissions): void ! FsError {
+    switch permissions {
+        .unix(mode) => {
+            try set_permissions_raw(path, 0, unix_mode_bits(mode), false);
+        }
+        .windows(readonly) => {
+            try set_permissions_raw(path, 1, 0, readonly);
+        }
+    }
+    return;
+}
 
 pub fn exists(path: string): bool ! FsError {
     const status = exists_status(path);
@@ -148,21 +257,23 @@ pub fn rmdir(path: string, recursive: bool = false): void ! FsError {
     return;
 }
 
-pub fn stdin(): Stdin {
-    return Stdin {
-        raw: file_stdin_raw()
-    };
+pub fn remove(path: string): void ! FsError {
+    try remove_file_raw(path);
+    return;
 }
 
-pub fn stdout(): Stdout {
-    return Stdout {
-        raw: file_stdout_raw()
-    };
+pub fn copy(from: string, to: string, if_exists: CopyIfExists = CopyIfExists.error): u64 ! FsError {
+    return try copy_file_raw(from, to, if_exists == CopyIfExists.replace);
 }
 
-pub fn stderr(): Stderr {
-    return Stderr {
-        raw: file_stderr_raw()
+pub fn rename(from: string, to: string): void ! FsError {
+    try rename_raw(from, to);
+    return;
+}
+
+pub fn walk(root: string): Walker ! FsError {
+    return Walker {
+        raw: try walk_open_raw(root)
     };
 }
 
@@ -173,15 +284,21 @@ extern {
     c fn file_write_raw(handle: c_size_t, data: []const u8): usize ! io.IoError;
     c fn file_close_raw(handle: c_size_t): void ! FsError;
     c fn file_flush_raw(handle: c_size_t): void ! io.IoError;
-    c fn file_stdin_raw(): c_size_t;
-    c fn file_stdout_raw(): c_size_t;
-    c fn file_stderr_raw(): c_size_t;
+    c fn file_metadata_raw(handle: c_size_t): RawMetadata ! FsError;
+    c fn metadata_raw(path: string, follow_symlinks: bool): RawMetadata ! FsError;
+    c fn set_permissions_raw(path: string, permissions_kind: i32, unix_mode: u32, readonly: bool): void ! FsError;
+    c fn copy_file_raw(from: string, to: string, replace: bool): u64 ! FsError;
     c fn write_bytes_raw(path: string, data: []const u8): void ! FsError;
     c fn open_dir(path: string): c_size_t ! FsError;
     c fn read_dir_next(handle: c_size_t): ?RawDirEntry ! FsError;
     c fn close_dir(handle: c_size_t): void;
+    c fn walk_open_raw(root: string): c_size_t ! FsError;
+    c fn walk_next_raw(handle: c_size_t): ?RawWalkEntry ! FsError;
+    c fn walk_close_raw(handle: c_size_t): void;
     c fn make_dir_raw(path: string, recursive: bool): void ! FsError;
     c fn remove_dir_raw(path: string, recursive: bool): void ! FsError;
+    c fn remove_file_raw(path: string): void ! FsError;
+    c fn rename_raw(from: string, to: string): void ! FsError;
 }
 
 pub fn write_file(path: string, data: string): void ! FsError {
