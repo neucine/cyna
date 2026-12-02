@@ -130,7 +130,7 @@ test "LIR lowers borrowed projected resource index copy through index pointer pa
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "index_ptr") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_string_copy_into(") != null);
 }
 
 test "LIR shares borrowed projected string index materialization" {

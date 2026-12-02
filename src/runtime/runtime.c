@@ -1260,6 +1260,10 @@ CynaString cyna_string_copy(CynaString value) {
     return out;
 }
 
+void cyna_string_copy_into(CynaString *dst, const CynaString *value) {
+    *dst = cyna_string_copy(*value);
+}
+
 CynaString cyna_string_share(CynaString value) {
     return cyna_copy_string_value(value);
 }
@@ -1357,6 +1361,7 @@ CynaString cyna_runtime_fmt_append_int(CynaString acc, int64_t value, int32_t is
     return cyna_fmt_append_padded_bytes(acc, buf, len, width, alignment);
 }
 
+#ifndef CYNA_FREESTANDING_NO_FLOAT
 static int64_t cyna_fmt_write_float_freestanding(char *buf, double value, int64_t precision) {
     if (value != value) {
         cyna_fmt_copy(buf, "nan", 3);
@@ -1426,6 +1431,7 @@ CynaString cyna_runtime_fmt_append_float(CynaString acc, double value, int64_t p
     const int64_t len = cyna_fmt_write_float(buf, value, precision);
     return cyna_fmt_append_padded_bytes(acc, buf, len, width, alignment);
 }
+#endif
 
 void cyna_runtime_fmt_empty_into(CynaString *dst) {
     *dst = cyna_runtime_fmt_empty();
@@ -1439,9 +1445,11 @@ void cyna_runtime_fmt_append_int_into(CynaString *dst, const CynaString *acc, in
     *dst = cyna_runtime_fmt_append_int(*acc, value, is_signed, format, width, alignment);
 }
 
+#ifndef CYNA_FREESTANDING_NO_FLOAT
 void cyna_runtime_fmt_append_float_into(CynaString *dst, const CynaString *acc, double value, int64_t precision, int64_t width, int32_t alignment) {
     *dst = cyna_runtime_fmt_append_float(*acc, value, precision, width, alignment);
 }
+#endif
 
 uint8_t cyna_string_eq(const char *lhs_ptr, int64_t lhs_len, const char *rhs_ptr, int64_t rhs_len) {
     lhs_len = (int64_t)(((uint64_t)lhs_len) & ~cyna_string_owned_bit_u64());

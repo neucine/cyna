@@ -122,7 +122,7 @@ test "LIR lowers explicit string clone to distinct backing copy" {
     const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
     const main_body = text[main_at..end];
 
-    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_string_copy_into(") != null);
 }
 
 test "LIR stores strings in list through descriptor copy without deep string copy" {

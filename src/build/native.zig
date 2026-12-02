@@ -784,7 +784,15 @@ const bundled_runtime_freestanding_flags = [_][]const u8{
     "-DCYNA_FREESTANDING=1",
 };
 
+const bundled_runtime_aarch64_freestanding_flags = [_][]const u8{
+    "-DCYNA_FREESTANDING=1",
+    "-DCYNA_FREESTANDING_NO_FLOAT=1",
+};
+
 fn bundledRuntimeCompileFlags(target: build_model.BuildTarget) []const []const u8 {
+    if (target.target) |name| {
+        if (std.mem.eql(u8, name, "aarch64-none-elf")) return &bundled_runtime_aarch64_freestanding_flags;
+    }
     if (build_model.isFreestandingTarget(target.target)) return &bundled_runtime_freestanding_flags;
     return &.{};
 }
@@ -3089,6 +3097,21 @@ test "append target flags disables AArch64 freestanding SIMD register allocation
     try std.testing.expectEqualStrings("--target=aarch64-none-elf", argv.items[0]);
     try std.testing.expectEqualStrings("-ffreestanding", argv.items[1]);
     try std.testing.expectEqualStrings("-mgeneral-regs-only", argv.items[2]);
+}
+
+test "AArch64 freestanding runtime excludes floating point ABI entry points" {
+    const target = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = "app.cy",
+        .root_dir = ".",
+        .source_path = "app.cy",
+        .name = "app",
+        .target = "aarch64-none-elf",
+    };
+    const flags = bundledRuntimeCompileFlags(target);
+    try std.testing.expectEqual(@as(usize, 2), flags.len);
+    try std.testing.expectEqualStrings("-DCYNA_FREESTANDING=1", flags[0]);
+    try std.testing.expectEqualStrings("-DCYNA_FREESTANDING_NO_FLOAT=1", flags[1]);
 }
 
 test "append target flags selects hosted GNU ABI for compile and link" {
