@@ -24,34 +24,34 @@ pub struct FormatSpec {
     pub style: Style = .decimal;
 }
 
-pub fn into<T>(dest: []u8, value: T): usize ! FormatError {
-    return into_formatted<T>(dest, value, FormatSpec {});
-}
-
-pub fn into_formatted<T>(dest: []u8, value: T, spec: FormatSpec): usize ! FormatError {
+pub fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError {
+    var options = FormatSpec {};
+    if spec is configured {
+        options = configured;
+    }
     if (T == bool) {
         var text: []const u8 = "false".bytes();
         if value {
             text = "true".bytes();
         }
         var alignment = Alignment.left;
-        if spec.alignment is configured {
+        if options.alignment is configured {
             alignment = configured;
         }
-        return padded_bytes_into(dest, text, spec.width, alignment);
+        return write_padded(dest, text, options.width, alignment);
     } else if (T == u64) {
-        return integer_into(dest, value as u64, false, spec);
+        return write_integer(dest, value as u64, false, options);
     } else if (T == i64) {
-        if spec.style == Style.decimal {
-            return signed_into(dest, value);
+        if options.style == Style.decimal {
+            return write_signed(dest, value);
         }
-        return integer_into(dest, value as! u64, false, spec);
+        return write_integer(dest, value as! u64, false, options);
     } else if T == (ByteSlice) {
         var alignment = Alignment.left;
-        if spec.alignment is configured {
+        if options.alignment is configured {
             alignment = configured;
         }
-        return padded_bytes_into(dest, value, spec.width, alignment);
+        return write_padded(dest, value, options.width, alignment);
     } else {
         compile_error("unsupported std.fmt type");
     }
@@ -73,7 +73,7 @@ fn scalar_count(value: []const u8): usize {
     return count;
 }
 
-fn padded_bytes_into(
+fn write_padded(
     dest: []u8,
     value: []const u8,
     width: usize,
@@ -153,7 +153,7 @@ fn write_unsigned(buf: []u8, value: u64, base: u64, upper: bool, negative: bool)
     return position;
 }
 
-fn integer_into(dest: []u8, value: u64, negative: bool, spec: FormatSpec): usize ! FormatError {
+fn write_integer(dest: []u8, value: u64, negative: bool, spec: FormatSpec): usize ! FormatError {
     const base: u64 = switch (spec.style) {
         .decimal => 10;
         .lower_hex => 16;
@@ -168,10 +168,10 @@ fn integer_into(dest: []u8, value: u64, negative: bool, spec: FormatSpec): usize
     if spec.alignment is configured {
         alignment = configured;
     }
-    return padded_bytes_into(dest, text, spec.width, alignment);
+    return write_padded(dest, text, spec.width, alignment);
 }
 
-fn signed_into(dest: []u8, value: i64): usize ! FormatError {
+fn write_signed(dest: []u8, value: i64): usize ! FormatError {
     var magnitude: u64 = 0;
     var negative = false;
     if value < 0 {
@@ -183,17 +183,5 @@ fn signed_into(dest: []u8, value: i64): usize ! FormatError {
     } else {
         magnitude = value as u64;
     }
-    return integer_into(dest, magnitude, negative, FormatSpec {});
-}
-
-fn bytes_into(dest: []u8, value: []const u8): usize ! FormatError {
-    return padded_bytes_into(dest, value, 0, Alignment.left);
-}
-
-fn u64_into(dest: []u8, value: u64): usize ! FormatError {
-    return integer_into(dest, value, false, FormatSpec {});
-}
-
-fn i64_into(dest: []u8, value: i64): usize ! FormatError {
-    return signed_into(dest, value);
+    return write_integer(dest, magnitude, negative, FormatSpec {});
 }

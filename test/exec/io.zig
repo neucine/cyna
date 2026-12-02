@@ -9,17 +9,17 @@ test "generic bounded formatting writes into caller storage" {
         \\fn main(): i32 {
         \\    var buffer: [24]u8 = [];
         \\    const max: u64 = 18446744073709551615;
-        \\    const count = fmt.into(buffer[..], max) catch (code) { return 1; };
+        \\    const count = fmt.format(buffer[..], max) catch (code) { return 1; };
         \\    if count != 20 or buffer[0] != 49 or buffer[19] != 53 { return 2; }
         \\    const min: i64 = -9223372036854775807 - 1;
-        \\    const signed_count = fmt.into(buffer[..], min) catch (code) { return 3; };
+        \\    const signed_count = fmt.format(buffer[..], min) catch (code) { return 3; };
         \\    if signed_count != 20 or buffer[0] != 45 or buffer[19] != 56 { return 4; }
         \\    var tiny: [1]u8 = [99];
-        \\    const failure = fmt.into(tiny[..], 42 as u64) catch (code) => 0;
+        \\    const failure = fmt.format(tiny[..], 42 as u64) catch (code) => 0;
         \\    if failure != 0 or tiny[0] != 99 { return 5; }
-        \\    const truth = fmt.into(buffer[..], true) catch (code) { return 6; };
+        \\    const truth = fmt.format(buffer[..], true) catch (code) { return 6; };
         \\    if truth != 4 or buffer[0] != 116 { return 7; }
-        \\    const bytes = fmt.into(buffer[..], "abc".bytes()) catch (code) { return 8; };
+        \\    const bytes = fmt.format(buffer[..], "abc".bytes()) catch (code) { return 8; };
         \\    if bytes != 3 or buffer[0] != 97 or buffer[2] != 99 { return 9; }
         \\    return 42;
         \\}
@@ -39,7 +39,7 @@ test "fixed-buffer formatting shares width alignment and integer bases" {
         \\        alignment: Alignment.right,
         \\        style: Style.lower_hex
         \\    };
-        \\    const count = fmt.into_formatted(buffer[..], 42 as u64, integer_spec) catch (problem) {
+        \\    const count = fmt.format(buffer[..], 42 as u64, integer_spec) catch (problem) {
         \\        return 1;
         \\    };
         \\    if count != 5 or buffer[0] != 32 or buffer[3] != 50 or buffer[4] != 97 { return 2; }
@@ -48,7 +48,7 @@ test "fixed-buffer formatting shares width alignment and integer bases" {
         \\        width: 6,
         \\        alignment: Alignment.center
         \\    };
-        \\    const truth_count = fmt.into_formatted(buffer[..], true, centered) catch (problem) {
+        \\    const truth_count = fmt.format(buffer[..], true, centered) catch (problem) {
         \\        return 3;
         \\    };
         \\    if truth_count != 6 or buffer[0] != 32 or buffer[1] != 116 or buffer[5] != 32 { return 4; }
@@ -66,7 +66,7 @@ test "generic formatter rejects unsupported types at specialization" {
         \\fn main(): i32 {
         \\    var buffer: [8]u8 = [];
         \\    const value: u32 = 42;
-        \\    const count = fmt.into(buffer[..], value) catch (code) => 0;
+        \\    const count = fmt.format(buffer[..], value) catch (code) => 0;
         \\    return count as i32;
         \\}
     ;
