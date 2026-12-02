@@ -1026,8 +1026,8 @@ test "check presents collection ownership instantiation at user and definition s
         \\    id: i32;
         \\    values: List<i32>;
         \\}
-        \\impl Key: Eq {
-        \\    fn eq(self: &const Key, other: &const Key): bool {
+        \\impl Key: Equal {
+        \\    fn equal(self: &const Key, other: &const Key): bool {
         \\        return self.id == other.id;
         \\    }
         \\}

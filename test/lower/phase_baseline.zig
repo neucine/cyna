@@ -1806,14 +1806,14 @@ test "instantiated generic method call retains its checked source authority" {
 test "method-use records keep two protocol uses in one body distinct" {
     const allocator = std.testing.allocator;
     const source =
-        \\protocol Eq { fn eq(self: &const Self, other: &const Self): bool; }
+        \\protocol Equal { fn equal(self: &const Self, other: &const Self): bool; }
         \\struct Item { key: i32; }
-        \\impl Item: Eq { fn eq(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
+        \\impl Item: Equal { fn equal(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
         \\struct Box<T> { value: T; }
-        \\impl<T: Eq> Box<T>: Eq { fn eq(self: &const Box<T>, other: &const Box<T>): bool { return self.value.eq(&other.value); } }
-        \\fn bothWays<T: Eq>(value: T, other: T): bool {
-        \\    if value.eq(&other) {
-        \\        return other.eq(&value);
+        \\impl<T: Equal> Box<T>: Equal { fn equal(self: &const Box<T>, other: &const Box<T>): bool { return self.value.equal(&other.value); } }
+        \\fn bothWays<T: Equal>(value: T, other: T): bool {
+        \\    if value.equal(&other) {
+        \\        return other.equal(&value);
         \\    }
         \\    return false;
         \\}
@@ -1883,12 +1883,12 @@ test "method-use records keep two protocol uses in one body distinct" {
 test "method-use records reject a forged callee, result, or substitution" {
     const allocator = std.testing.allocator;
     const source =
-        \\protocol Eq { fn eq(self: &const Self, other: &const Self): bool; }
+        \\protocol Equal { fn equal(self: &const Self, other: &const Self): bool; }
         \\struct Item { key: i32; }
-        \\impl Item: Eq { fn eq(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
+        \\impl Item: Equal { fn equal(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
         \\struct Box<T> { value: T; }
-        \\impl<T: Eq> Box<T>: Eq { fn eq(self: &const Box<T>, other: &const Box<T>): bool { return self.value.eq(&other.value); } }
-        \\fn compare<T: Eq>(left: T, right: T): bool { return left.eq(&right); }
+        \\impl<T: Equal> Box<T>: Equal { fn equal(self: &const Box<T>, other: &const Box<T>): bool { return self.value.equal(&other.value); } }
+        \\fn compare<T: Equal>(left: T, right: T): bool { return left.equal(&right); }
         \\fn unrelated(): string { return "z"; }
         \\fn main(): i32 {
         \\    var a = Box<Item> { value: Item { key: 1 } };
@@ -2423,6 +2423,27 @@ test "SIR place metadata verifies fixed index projection" {
         found = true;
     }
     try std.testing.expect(found);
+}
+
+test "SIR place metadata accepts a reference to an owned array element" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source =
+        \\struct Box { value: i32; }
+        \\fn borrow(values: &const List<^Box>): &const ^Box {
+        \\    return &values[0];
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try sema.buildSir(allocator, root_path, loaded.program);
+    defer module.deinit(allocator);
+    try module.verifyCompilerIdentities();
 }
 
 test "SIR place metadata retains dynamic index expression identity" {
@@ -6967,8 +6988,11 @@ test "checked origin flow settles the slot layers sparse storage mutations leave
 }
 
 fn instantiatedGeneric(module: sir.Module, prefix: []const u8) ?*const sir.Function {
+    const includes_open_angle = prefix.len > 0 and prefix[prefix.len - 1] == '<';
     for (module.functions) |*candidate| {
-        if (std.mem.startsWith(u8, candidate.name, prefix)) return candidate;
+        if (!std.mem.startsWith(u8, candidate.name, prefix)) continue;
+        if (!includes_open_angle and (candidate.name.len == prefix.len or candidate.name[prefix.len] != '<')) continue;
+        return candidate;
     }
     return null;
 }
@@ -6986,13 +7010,13 @@ fn checkedBodyReport(
 test "checked origin flow settles the method use a sparse slot capability reaches" {
     const allocator = std.testing.allocator;
     const source =
-        \\protocol Eq { fn eq(self: &const Self, other: &const Self): bool; }
+        \\protocol Equal { fn equal(self: &const Self, other: &const Self): bool; }
         \\struct Item { key: i32; }
-        \\impl Item: Eq { fn eq(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
-        \\fn lookup_index<T: Eq>(slots: &[;]T, key: &const T): ?usize {
+        \\impl Item: Equal { fn equal(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
+        \\fn lookup_index<T: Equal>(slots: &[;]T, key: &const T): ?usize {
         \\    for idx in slots.indices() {
         \\        if &slots[idx] is current {
-        \\            if current.eq(key) {
+        \\            if current.equal(key) {
         \\                return idx;
         \\            }
         \\        }
@@ -7031,10 +7055,10 @@ test "checked origin flow settles the method use a sparse slot capability reache
 test "checked origin flow admits a mutable view at a const view formal" {
     const allocator = std.testing.allocator;
     const source =
-        \\protocol Eq { fn eq(self: &const Self, other: &const Self): bool; }
+        \\protocol Equal { fn equal(self: &const Self, other: &const Self): bool; }
         \\struct Item { key: i32; }
-        \\impl Item: Eq { fn eq(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
-        \\fn twice<T: Eq>(value: T, expected: T): bool { return value.eq(&expected); }
+        \\impl Item: Equal { fn equal(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
+        \\fn twice<T: Equal>(value: T, expected: T): bool { return value.equal(&expected); }
         \\fn main(): i32 {
         \\    var first = Item { key: 1 };
         \\    if twice(first, Item { key: 2 }) {
@@ -7057,10 +7081,10 @@ test "checked origin flow admits a mutable view at a const view formal" {
 test "checked origin flow rejects a method use whose receiver is proven empty" {
     const allocator = std.testing.allocator;
     const source =
-        \\protocol Eq { fn eq(self: &const Self, other: &const Self): bool; }
+        \\protocol Same { fn same(self: &const Self, other: &const Self): bool; }
         \\struct Item { key: i32; }
-        \\impl Item: Eq { fn eq(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
-        \\fn compare<T: Eq>(left: T, right: T): bool { return left.eq(&right); }
+        \\impl Item: Same { fn same(self: &const Item, other: &const Item): bool { return true; } }
+        \\fn compare<T: Same>(left: T, right: T): bool { return left.same(&right); }
         \\fn main(): i32 {
         \\    var a = Item { key: 1 };
         \\    var b = Item { key: 2 };
@@ -7099,12 +7123,12 @@ test "checked origin flow rejects a method use whose receiver is proven empty" {
 test "checked origin consumer rejects a method use the body cannot reach" {
     const allocator = std.testing.allocator;
     const source =
-        \\protocol Eq { fn eq(self: &const Self, other: &const Self): bool; }
+        \\protocol Equal { fn equal(self: &const Self, other: &const Self): bool; }
         \\struct Item { key: i32; }
-        \\impl Item: Eq { fn eq(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
-        \\fn dead<T: Eq>(value: T, other: T): bool {
+        \\impl Item: Equal { fn equal(self: &const Item, other: &const Item): bool { return self.key == other.key; } }
+        \\fn dead<T: Equal>(value: T, other: T): bool {
         \\    if false {
-        \\        return value.eq(&other);
+        \\        return value.equal(&other);
         \\    }
         \\    return false;
         \\}

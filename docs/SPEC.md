@@ -590,11 +590,12 @@ occupies the first parameter slot. Owned handoff and borrow checking happen when
 each expression is evaluated, so a local handed off by an earlier expression is
 already unavailable to a later one.
 
-Named arguments and defaults apply to direct Cyna function calls. Method calls,
-function-pointer calls, compiler intrinsics, qualified protocol calls, and C ABI
-(`extern c` or `export c`) declarations stay positional and exact-arity;
-declaring a default on a method or C ABI function is an error. A Cyna wrapper
-can expose a friendlier surface around an ABI function.
+Named arguments apply to direct Cyna function calls. Methods may declare
+trailing defaults and callers may omit them, but method calls remain positional.
+Function-pointer calls, compiler intrinsics, and qualified protocol calls also
+stay positional and exact-arity. Declaring a default on a C ABI function
+(`extern c` or `export c`) is an error. A Cyna wrapper can expose a friendlier
+surface around an ABI function.
 
 Parameter names and defaults are part of a public function's source API. Rename
 or change a default with the same care as changing its type.
@@ -2568,20 +2569,68 @@ fn greet(name: string): string {
 }
 ```
 
-Interpolated strings use `$"..."`. Holes support projection paths:
+Interpolated strings use `$"..."`. Holes support identifiers, projection paths,
+and a fixed format suffix:
 
 ```cyna
 $"name={user.name}"
 $"id={user.id:x}"
+$"name={user.name:<12}"
+$"ratio={ratio:.2f}"
 ```
 
-The first supported format suffixes are integer-only:
+The accepted format grammar is:
 
-1. `d` decimal
-2. `x` lowercase hexadecimal
-3. `X` uppercase hexadecimal
-4. `b` binary
-5. `o` octal
+```text
+[alignment][width][.precision][type]
+```
+
+Every part is optional except that an explicit nonempty format must contain at
+least one valid part. The supported layout and type options are:
+
+| Option | Meaning | Supported value types |
+| --- | --- | --- |
+| `width` | Minimum number of Unicode scalar values. Pad with ASCII spaces and never truncate. | All interpolatable values |
+| `<` | Left-align within the width. This is the default for `string`, `bool`, and custom `ToString` values. | All interpolatable values |
+| `>` | Right-align within the width. This is the default for integers and floats. | All interpolatable values |
+| `^` | Center within the width. When one space is left over, put it on the right. | All interpolatable values |
+| `.N` | Decimal digits after the point. Defaults to six when omitted. | Floats in fixed-point `f` form only |
+| `d` | Decimal integer | Integers |
+| `x` | Lowercase hexadecimal integer | Integers |
+| `X` | Uppercase hexadecimal integer | Integers |
+| `b` | Binary integer | Integers |
+| `o` | Octal integer | Integers |
+| `f` | Fixed-point decimal | Floats |
+
+Width is a layout request, so it applies to strings, booleans, integers,
+floats, and custom values that implement `ToString`. Numeric type letters and
+precision apply only to their listed numeric types. A numeric type letter or
+precision on any other value is a compile-time error. Float precision above
+nine digits is rejected. Dynamic widths and precisions, custom fill characters,
+sign control, zero padding, prefixes, grouping, and scientific notation are not
+part of this format vocabulary.
+
+Plain interpolation is type directed:
+
+1. `string` and `bool` use their builtin text representation.
+2. integers use decimal text by default and the selected integer base when a
+   type letter is present.
+3. floats use fixed-point text and six digits after the point by default.
+4. another type must implement the prelude `ToString` protocol. Interpolation
+   calls `to_string(self: &const Self): string`; applying a numeric type letter
+   or precision to that text is an error.
+
+The protocol has this shape:
+
+```cyna
+protocol ToString {
+    fn to_string(self: &const Self): string;
+}
+```
+
+Interpolation is infallible at the type level. A `ToString` implementation
+therefore returns `string` directly and must choose a total text
+representation for its type.
 
 Literal braces inside interpolation are escaped with backslash: `\{` and
 `\}`.
@@ -2611,6 +2660,8 @@ Required rules:
    formatting/builder APIs
 5. interpolation validates or preserves the string invariant; it does not
    create malformed text
+6. interpolation formats the runtime string value, but never interprets or
+   escapes it as JSON, HTML, shell source, or another enclosing text format
 
 Converting a byte slice to text is explicit:
 
@@ -3144,24 +3195,24 @@ and `&users[i]` forms a read-only alias to that element. Writable element
 access is explicit through `users.get_mut(i)`, while mutable slice access is
 explicit through `users.view_mut()`. `users.view()` returns `[]const T`.
 
-### 15.7 Map<K: Eq, V> and Set<T: Eq>
+### 15.7 Map<K: Equal, V> and Set<T: Equal>
 
 Common containers are core standard library types:
 
 ```cyna
-Map<K: Eq, V>
-Set<T: Eq>
+Map<K: Equal, V>
+Set<T: Equal>
 ```
 
 Their standard-library home is the prelude surface.
 
 No explicit module import is required for these types in the v1 surface.
 
-Set elements and Map keys must explicitly implement `Eq`. Collection lookup,
-membership, duplicate detection, and replacement call `Eq.eq` through borrowed
+Set elements and Map keys must explicitly implement `Equal`. Collection lookup,
+membership, duplicate detection, and replacement call `Equal.equal` through borrowed
 references. They do not make `==` protocol-backed, and a type supported by
 concrete `==` is not a valid collection key unless it also has an explicit
-core or user-declared `Eq` conformance.
+core or user-declared `Equal` conformance.
 
 They are ordinary library types, not syntax primitives like `i32`, `*T`,
 `[N]T`, `[:]T`, or `[;]T`. Like `List<T>`, they are owned values in the
@@ -4969,9 +5020,9 @@ is an explicit protocol bound: a generic function that calls `value.clone()`
 on `T` declares `T: Clone`, and each concrete instantiation must conform.
 
 Operator requirements are likewise checked from the generic body after
-instantiation; they are not inferred as protocol constraints. `Set<T: Eq>` and
-`Map<K: Eq, V>` declare their equality requirement explicitly and call
-`.eq(...)`; this does not change the separate rule that `==` is compiler-known
+instantiation; they are not inferred as protocol constraints. `Set<T: Equal>` and
+`Map<K: Equal, V>` declare their equality requirement explicitly and call
+`.equal(...)`; this does not change the separate rule that `==` is compiler-known
 and not protocol-backed in v1.
 
 The compiler retains inferred operations and declared protocol method uses as
@@ -5116,22 +5167,22 @@ A generic implementation defines a family of concrete conformances for an
 owned nominal generic type:
 
 ```cyna
-impl<T: Eq> Box<T>: Eq {
-    fn eq(self: &const Box<T>, other: &const Box<T>): bool {
-        return self.value.eq(&other.value);
+impl<T: Equal> Box<T>: Equal {
+    fn equal(self: &const Box<T>, other: &const Box<T>): bool {
+        return self.value.equal(&other.value);
     }
 }
 ```
 
-This is a generic implementation of the ordinary, non-generic `Eq` protocol.
-For each concrete `Box<X>` where `X: Eq`, the compiler materializes one
-canonical `(Box<X>, Eq)` conformance and specializes its witness bodies with
+This is a generic implementation of the ordinary, non-generic `Equal` protocol.
+For each concrete `Box<X>` where `X: Equal`, the compiler materializes one
+canonical `(Box<X>, Equal)` conformance and specializes its witness bodies with
 `T = X`.
 
 Generic impl parameters correspond directly to every parameter of the subject
 type constructor. Type and `const N: usize` parameters are supported. Subject
 arguments must be those parameters directly and in declaration order; partial
-specialization such as `impl<T> Box<List<T>>: Eq` is invalid. Two family impls
+specialization such as `impl<T> Box<List<T>>: Equal` is invalid. Two family impls
 for the same nominal subject and protocol are invalid even when their bounds
 differ. There is no overlap ranking or specialization.
 
@@ -5217,6 +5268,22 @@ accessible protocol method named `from_string` accepts the call. The qualified
 form `u64::FromString.from_string("42")` selects a specific protocol when more
 than one applies.
 
+`std.parse` provides the generic entry point:
+
+```cyna
+import std.parse;
+
+const value = parse.parse<u64>("42") catch (problem) {
+    return problem;
+};
+```
+
+The builtin integer implementations parse the whole input as base 10. A leading
+`+` is accepted. A leading `-` is accepted only for signed types. Whitespace,
+prefixes, digit separators, and trailing characters are rejected.
+`ParseError.invalid` reports invalid syntax and `ParseError.overflow` reports a
+value outside the target type's range.
+
 Generic constraints use protocol names. Multiple protocol constraints use `&`:
 
 ```cyna
@@ -5261,9 +5328,17 @@ discover user methods by reserved spelling.
 Standard protocol implementations for primitive and built-in types are
 ordinary, source-visible implementations in compiler-owned modules:
 
+`Equal.equal` tests semantic value equality. `Order.compare` returns
+`Ordering.less`, `.equal`, or `.greater` and must define a total order.
+The standard library implements `Order` for integers, `bool` (false before
+true), and `string` (lexicographic UTF-8 byte order). Floating-point values
+have no default `Order` because NaN does not obey a total order consistent
+with ordinary equality. Neither protocol changes the compiler-known `==`,
+`<`, or `>` operators.
+
 ```cyna
-impl i32: Eq {
-    fn eq(self: &const i32, other: &const i32): bool {
+impl i32: Equal {
+    fn equal(self: &const i32, other: &const i32): bool {
         return value_eq(self, other);
     }
 }
@@ -5462,9 +5537,9 @@ Example std-facing use:
 ```cyna
 import std.io;
 
-type WriterWriteFn = c fn(*c_char, c_llong, ?*c_void): void;
+type WriterWriteFn = c fn(*c_char, c_llong, ?*c_void): c_llong;
 
-std.io.install_writer(sink_write, none);
+std.io.install_stdout_writer(sink_write, none);
 ```
 
 `std.io` currently exposes the callback and context as separate arguments.
@@ -5546,7 +5621,7 @@ lowering carries declaration and syntax-role identities, not reserved names.
 To migrate, move conformance methods into the owning struct, annotate each,
 expose methods needed by importing modules, and remove the conformance and its
 associated-type declarations. Explicit method calls remain ordinary calls.
-`Eq` and `Hash` remain ordinary capability protocols.
+`Equal` and `Hash` remain ordinary capability protocols.
 
 `in` is not a language hook. It is a closed operation on `flags`: `bit in set`
 tests whether every bit in `bit` is present in `set`. Collections use their
@@ -6287,7 +6362,7 @@ std.time
 std.process
 std.thread
 std.sync
-std.mem
+std.slice
 std.json
 std.alloc
 std.string
@@ -6323,15 +6398,17 @@ Standard-library availability in the current repository:
 | --- | --- | --- |
 | `std.prelude` | Implemented | core targets |
 | `std.alloc` | Implemented, constrained | core targets |
-| `std.fmt` | Implemented, constrained | core targets; bounded formatting into caller-provided buffers |
+| `std.fmt` | Implemented, constrained | core targets; generic bounded formatting of supported primitive values into caller-provided buffers |
+| `std.parse` | Implemented, constrained | core targets; generic `FromString` entry point with strict builtin integer parsing |
 | `std.testing` | Implemented, constrained | core targets; used by `cyna test` |
 | `std.io` | Implemented, constrained | core targets; runtime writer callback plus byte reader/writer protocols and bounded helpers |
-| `std.mem` | Implemented, constrained | core targets; byte-slice utilities |
+| `std.slice` | Implemented, constrained | core targets; generic search, sorting, and swapping plus byte-slice mutation |
 | `std.json` | Implemented, constrained | core targets; strict RFC 8259 parse/stringify and ordered value tree |
+| `std.encoding` | Implemented, initial surface | hosted macOS arm64, Linux x86-64, and Windows x86-64; UTF-8 diagnostics and strict hex conversion |
 | `std.crypto` | Implemented, initial surface | hosted macOS arm64, Linux x86-64, and Windows x86-64 in the package manifest; native behavior verified on macOS arm64 |
 | `std.fs` | Implemented, constrained | hosted; manifest lists macOS arm64, Linux x86-64, and Windows x86-64; file stream behavior verified on macOS arm64 |
 | `std.path` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
-| `std.time` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
+| `std.time` | Implemented, constrained | hosted; manifest lists macOS arm64, Linux x86-64, and Windows x86-64; native behavior verified on macOS arm64 |
 | `std.process` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
 | `std.thread` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
 | `std.sync` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
@@ -6375,41 +6452,70 @@ this rule does not infer divergence through user-defined wrapper functions.
 The prelude also provides the language-adjacent `List<T>`, `Map<K,V>`, and
 `Set<T>` container types plus `print(...)` / `println(...)` debug output.
 
-### 25.2 `std.mem`
+### 25.2 `std.slice`
 
-`std.mem` contains byte-slice utilities. It is a core module: it does not assume
+`std.slice` contains slice utilities. It is a core module: it does not assume
 files, processes, clocks, environment variables, or other hosted services.
 
-The `std.mem` surface is intentionally conservative and byte-oriented:
+Search operations use `Equal`; natural sorting uses `Order`; alternative
+sorting uses a comparator. Byte mutation remains separate:
 
 ```cyna
-pub enum MemError: i32 {
+pub enum CopyError: i32 {
     destination_too_small = 0,
 }
 
-pub fn index_of(haystack: []const u8, needle: []const u8): ?usize
-pub fn contains(haystack: []const u8, needle: []const u8): bool
-pub fn starts_with(haystack: []const u8, prefix: []const u8): bool
-pub fn ends_with(haystack: []const u8, suffix: []const u8): bool
+pub enum Stability {
+    stable;
+    unstable;
+}
+
+pub fn index_of<T: Equal>(haystack: []const T, needle: []const T): ?usize
+pub fn contains<T: Equal>(haystack: []const T, needle: []const T): bool
+pub fn starts_with<T: Equal>(haystack: []const T, prefix: []const T): bool
+pub fn ends_with<T: Equal>(haystack: []const T, suffix: []const T): bool
+
+pub fn swap<T>(items: []T, left: usize, right: usize): void
+pub fn sort<T: Order>(
+    items: []T,
+    stability: Stability = Stability.stable,
+): void
+pub fn sort_by<T>(
+    items: []T,
+    compare: fn (&const T, &const T): Ordering,
+    stability: Stability = Stability.stable,
+): void
 
 pub fn fill(dest: []u8, value: u8): void
 pub fn zero(dest: []u8): void
-pub fn copy_into(dest: []u8, source: []const u8): void!MemError
+pub fn copy_into(dest: []u8, source: []const u8): void!CopyError
 ```
 
-Search functions operate on `[]const u8` and never allocate. `index_of` returns
+Search functions borrow elements and never allocate. `index_of` returns
 `0` for an empty needle and `none` when the needle is not present.
 
+`swap` exchanges two dense slice elements without cloning or dropping them.
+The function traps when either index is outside the slice. Equal indexes are
+valid and do nothing.
+
+`sort` and `sort_by` mutate the slice in place. Stable sorting is the default
+and preserves the original relative order of equal values. Unstable sorting
+may reorder equal values. Both forms perform `O(n log n)` comparisons and
+exchanges. Stable sorting uses two `n`-element `usize` index lists; unstable
+sorting uses constant auxiliary storage. Neither path clones or drops the
+elements while sorting. Empty and one-element slices require no comparisons
+or exchanges.
+
 Mutation functions operate on `[]u8`. `copy_into` copies `source.len()` bytes
-into the beginning of `dest` and returns `MemError.destination_too_small` when
+into the beginning of `dest` and returns `CopyError.destination_too_small` when
 `dest.len() < source.len()`.
 
-`std.mem` does not expose raw pointer copy/move/fill, uninitialized memory,
+`std.slice` does not expose raw pointer copy/move/fill, uninitialized memory,
 alignment helpers, or an overlapping-copy contract in v1. Those operations need
 sharper safety rules before they belong in the safe standard-library surface.
 
 `string` keeps its text-facing methods such as `contains`, `starts_with`,
-`ends_with`, and `find`. Use `std.mem` when the value is byte data or a
+`ends_with`, and `find`. Use `std.slice` for slices, including a
 `string.bytes()` view.
 
 ### 25.3 `std.json`

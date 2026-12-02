@@ -23,9 +23,9 @@ string slice endpoint outside the string or inside a UTF-8 character.
 
 A growable sequence with indexed access.
 
-### `Set<T: Eq>` and `Map<K: Eq, V>`
+### `Set<T: Equal>` and `Map<K: Equal, V>`
 
-Hash-based collections. Set elements and map keys must implement `Eq`.
+Hash-based collections. Set elements and map keys must implement `Equal`.
 
 ### `SlotMap<T>` and `SlotMapKey`
 
@@ -35,6 +35,18 @@ is removed.
 ### `Chars`
 
 Unicode scalar-value iteration over a string.
+
+### Builtin protocol coverage
+
+The prelude implements `Equal`, `Hash`, `Clone`, `FromString`, and `ToString`
+for the common integer widths and `isize`/`usize`. `FromString` accepts strict
+base-10 text; `ToString` produces decimal text. Unusual fixed widths such as
+`u3` remain valid integer types, but they do not automatically implement these
+protocols.
+
+`bool`, `string`, `f32`, and `f64` implement `ToString`. `string` and `bool`
+also implement `Clone` or the applicable prelude protocols. Builtin
+`FromString` is intentionally limited to the common integer types.
 
 ### Iterator types
 
@@ -50,17 +62,18 @@ constructors and associated functions.
 | --- | --- | --- |
 | `print` | `print(value): void` | Writes a value without a trailing newline. |
 | `println` | `println(value): void` | Writes a value followed by a newline. |
+| `eprint` | `eprint(value): void` | Writes a value to standard error. |
+| `eprintln` | `eprintln(value): void` | Writes a value and newline to standard error. |
 | `assert` | `assert(condition: bool): void` | Stops the program when the condition is false. |
 | `panic` | `panic(message: string): void` | Writes a panic message and aborts. |
 | `string.from` | `fn from(bytes: []const u8): string ! Utf8Error` | Validates bytes and creates owned string backing. |
 | `list` | `fn list<T>(): List<T>` | Creates an empty list. |
 | `list_from` | `fn list_from<T>(items: [:]T): List<T>` | Creates a list from dense storage. |
-| `set` | `fn set<T: Eq>(): Set<T>` | Creates an empty set. |
-| `map` | `fn map<K: Eq, V>(): Map<K, V>` | Creates an empty map. |
+| `set` | `fn set<T: Equal>(): Set<T>` | Creates an empty set. |
+| `map` | `fn map<K: Equal, V>(): Map<K, V>` | Creates an empty map. |
 | `slot_map` | `fn slot_map<T>(): SlotMap<T>` | Creates an empty slot map. |
 
-`print` and `println` are debug output helpers. [std.io](std-io.md) can redirect
-their output.
+`print` and `println` use the `std.io` stdout channel. `eprint` and `eprintln` use stderr. [std.io](std-io.md) can redirect each channel.
 
 ## Instance methods
 
@@ -137,13 +150,23 @@ formatted text, and byte slices for arbitrary binary data.
 
 | Protocol | Meaning |
 | --- | --- |
-| `Eq` | Defines value equality for collection keys. |
+| `Equal` | Defines value equality for collection keys. |
+| `Order` | Defines a total order with `compare(other): Ordering`. Implemented for integers, `bool` (`false` before `true`), and `string` (lexicographic UTF-8 bytes). |
+| `Ordering` | Result of `Order.compare`: `less`, `equal`, or `greater`. |
 | `Hash` | Defines a hash for types used by hash-based APIs. |
 | `Clone` | Defines how a type produces another value with the same contents. |
+| `FromString` | `fn from_string(text: string): Self ! Self.Error` converts text to the subject type. Use the generic entry point in `std.parse`. |
+| `ToString` | `fn to_string(self: &const Self): string` produces the ordinary text used by interpolation. |
 
 `Clone` is what makes `.clone()` available. For `string`, cloning creates
 independent backing. For standard collections, cloning follows the element
 type's clone behavior.
+
+`ParseError.invalid` means the text does not follow the type's accepted syntax.
+`ParseError.overflow` means the value cannot fit in the target type. Both are
+defined by the prelude because they cover the builtin integer implementations.
+A user type may define another error enum for its own `FromString`
+implementation.
 
 ## Example
 

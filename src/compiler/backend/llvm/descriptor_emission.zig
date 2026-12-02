@@ -515,19 +515,25 @@ fn emitDescriptorHelperBody(
                 }
                 return;
             }
-            if (struct_ty.drop_runtime == .task_discard and is_copy) {
-                // Affine task interest has no retain operation. Reaching a
+            if (struct_ty.drop_runtime != .none and is_copy) {
+                // Affine runtime handles have no retain operation. Reaching a
                 // descriptor copy is a compiler/runtime contract violation.
                 try writer.writeAll("  call void @cyna_assert_fail()\n");
                 return;
             }
-            if (struct_ty.drop_runtime == .task_discard and !is_copy) {
+            if (struct_ty.drop_runtime != .none and !is_copy) {
                 if (struct_ty.fields.len != 1) return error.BackendInvariantViolation;
                 const handle_llvm = try types.llvmScalarType(allocator, module, struct_ty.fields[0].ty);
                 defer allocator.free(handle_llvm);
-                try writer.print("  %task_handle_ptr = getelementptr inbounds {s}, ptr %value, i32 0, i32 0\n", .{struct_llvm});
-                try writer.print("  %task_handle = load {s}, ptr %task_handle_ptr\n", .{handle_llvm});
-                try writer.print("  %task_discard_status = call i32 @cyna_std_thread_task_discard_raw({s} %task_handle)\n", .{handle_llvm});
+                try writer.print("  %drop_handle_ptr = getelementptr inbounds {s}, ptr %value, i32 0, i32 0\n", .{struct_llvm});
+                try writer.print("  %drop_handle = load {s}, ptr %drop_handle_ptr\n", .{handle_llvm});
+                switch (struct_ty.drop_runtime) {
+                    .none => unreachable,
+                    .task_discard => try writer.print("  %task_discard_status = call i32 @cyna_std_thread_task_discard_raw({s} %drop_handle)\n", .{handle_llvm}),
+                    .walker_close => try writer.print("  call void @cyna_std_fs_walk_close_raw({s} %drop_handle)\n", .{handle_llvm}),
+                    .process_drop => try writer.print("  call void @cyna_std_process_process_drop_raw({s} %drop_handle)\n", .{handle_llvm}),
+                    .process_pipe_drop => try writer.print("  call void @cyna_std_process_pipe_drop_raw({s} %drop_handle)\n", .{handle_llvm}),
+                }
                 return;
             }
             if (struct_ty.is_packed) {

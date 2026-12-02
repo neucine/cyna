@@ -56,8 +56,13 @@ path = "std_testing.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu"]
 
 [[module]]
-name = "std.mem"
-path = "std_mem.cy"
+name = "std.slice"
+path = "std_slice.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
+
+[[module]]
+name = "std.binary"
+path = "std_binary.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
 
 [[module]]
@@ -71,15 +76,20 @@ path = "std_fmt.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
 
 [[module]]
+name = "std.parse"
+path = "std_parse.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
+
+[[module]]
 name = "std.json"
 path = "std_json.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "x86_64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
 
 [[module]]
-name = "std.utf8"
-path = "std_utf8.cy"
+name = "std.encoding"
+path = "std_encoding.cy"
 targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
-c = ["std_utf8.c"]
+c = ["std_encoding.c"]
 
 [[module]]
 name = "std.crypto"

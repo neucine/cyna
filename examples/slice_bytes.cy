@@ -1,6 +1,6 @@
-import { MemError, copy_into, fill, zero } from std.mem;
+import { CopyError, copy_into, fill, zero } from std.slice;
 
-fn run(): i32 ! MemError {
+fn run(): i32 ! CopyError {
     var data: [:]u8 = [0, 0, 0, 0, 0];
     var view: []u8 = data[..];
 
@@ -21,7 +21,7 @@ fn run(): i32 ! MemError {
     }
 
     copy_into(view, "too long".bytes()) catch (code) {
-        if code == MemError.destination_too_small {
+        if code == CopyError.destination_too_small {
             return 42;
         }
         return 5;

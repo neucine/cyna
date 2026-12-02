@@ -1193,16 +1193,16 @@ pub const Module = struct {
                     const kind = types.get(type_id) catch return error.InvalidTypeIdentity;
                     switch (kind.*) {
                         .primitive => |primitive| switch (primitive) {
-                            .string => try checkPrintHelper(self, types, value.helper_declaration_id, "print_string", 1),
-                            .bool => try checkPrintHelper(self, types, value.helper_declaration_id, "print_bool", 1),
+                            .string => try checkPrintHelper(self, types, value.helper_declaration_id, if (print.to_stderr) "eprint_string" else "print_string", 1),
+                            .bool => try checkPrintHelper(self, types, value.helper_declaration_id, if (print.to_stderr) "eprint_bool" else "print_bool", 1),
                             else => return error.InvalidPrintHelperSignature,
                         },
-                        .integer, .inferred_integer => try checkPrintHelper(self, types, value.helper_declaration_id, "print_int", 2),
+                        .integer, .inferred_integer => try checkPrintHelper(self, types, value.helper_declaration_id, if (print.to_stderr) "eprint_int" else "print_int", 2),
                         else => return error.InvalidPrintHelperSignature,
                     }
                 },
             };
-            if (print.append_newline) try checkPrintHelper(self, types, print.newline_helper_declaration_id, "print_newline", 0);
+            if (print.append_newline) try checkPrintHelper(self, types, print.newline_helper_declaration_id, if (print.to_stderr) "eprint_newline" else "print_newline", 0);
         }
     }
 
@@ -1663,7 +1663,9 @@ pub const Module = struct {
         }
         const final_node = types.get(current_type) catch return false;
         const target_type = if (final_node.* == .owned) final_node.owned else current_type;
-        return target_type == result.ref_.target and checked_steps[checked_steps.len - 1].result_type_id == metadata.type_id;
+        const reference_target = result.ref_.target;
+        return (target_type == reference_target or current_type == reference_target) and
+            checked_steps[checked_steps.len - 1].result_type_id == metadata.type_id;
     }
 
     fn verifyCheckedTakeStep(self: Module, types: *const semantic_types.TypeInterner, raw: TakePathStep, checked: CheckedPlaceProjection, current_type: *TypeId) bool {
@@ -3857,7 +3859,10 @@ fn bindingTypeInStatements(statements: []const Stmt, binding_id: identity.Bindin
 pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
     return switch (expr.*) {
         .test_assert => .builtin_assert,
-        .builtin_print => |print| if (print.append_newline) .builtin_println else .builtin_print,
+        .builtin_print => |print| if (print.to_stderr)
+            (if (print.append_newline) .builtin_eprintln else .builtin_eprint)
+        else
+            (if (print.append_newline) .builtin_println else .builtin_print),
         .string_from => .string_from,
         .string_len => .string_len,
         .string_is_empty => .string_is_empty,
@@ -4250,6 +4255,9 @@ pub const SharedRuntime = enum {
 pub const DropRuntime = enum {
     none,
     task_discard,
+    walker_close,
+    process_drop,
+    process_pipe_drop,
 };
 
 pub const FieldDecl = struct {
@@ -5147,13 +5155,27 @@ pub const BuiltinPrintPart = union(enum) {
     }
 };
 
-pub const DebugFormat = enum {
+pub const DebugFormatStyle = enum {
     direct,
     decimal,
     binary,
     octal,
     hex_lower,
     hex_upper,
+    fixed,
+};
+
+pub const DebugFormatAlignment = enum(i32) {
+    left = 0,
+    right = 1,
+    center = 2,
+};
+
+pub const DebugFormat = struct {
+    style: DebugFormatStyle = .direct,
+    alignment: ?DebugFormatAlignment = null,
+    width: usize = 0,
+    precision: ?usize = null,
 };
 
 pub const BuiltinPrintValue = struct {
@@ -5168,6 +5190,7 @@ pub const BuiltinPrintValue = struct {
 pub const BuiltinPrint = struct {
     parts: []const BuiltinPrintPart,
     append_newline: bool,
+    to_stderr: bool = false,
     /// Checked declaration identity of the prelude helper the trailing newline
     /// reaches. Lowering emits from this id and never resolves a helper name.
     newline_helper_declaration_id: ?identity.DeclId = null,
@@ -6074,7 +6097,10 @@ fn dumpExpr(writer: anytype, module: Module, expr: *const Expr) anyerror!void {
             try writer.writeAll(")");
         },
         .builtin_print => |print| {
-            try writer.writeAll(if (print.append_newline) "println(" else "print(");
+            try writer.writeAll(if (print.to_stderr)
+                (if (print.append_newline) "eprintln(" else "eprint(")
+            else
+                (if (print.append_newline) "println(" else "print("));
             for (print.parts, 0..) |part, i| {
                 if (i != 0) try writer.writeAll(", ");
                 switch (part) {
@@ -6091,13 +6117,14 @@ fn dumpExpr(writer: anytype, module: Module, expr: *const Expr) anyerror!void {
                 .value => |value| {
                     try writer.writeAll("{");
                     try dumpExpr(writer, module, value.expr);
-                    switch (value.format) {
+                    switch (value.format.style) {
                         .direct => {},
                         .decimal => try writer.writeAll(":d"),
                         .binary => try writer.writeAll(":b"),
                         .octal => try writer.writeAll(":o"),
                         .hex_lower => try writer.writeAll(":x"),
                         .hex_upper => try writer.writeAll(":X"),
+                        .fixed => try writer.writeAll(":f"),
                     }
                     try writer.writeAll("}");
                 },

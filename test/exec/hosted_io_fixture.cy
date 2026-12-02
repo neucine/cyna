@@ -1,15 +1,18 @@
 import std.io;
-import std.fs;
 import { IoError } from std.io;
 
 fn run(): i32 ! IoError {
-    var output = fs.stdout();
+    var output = io.stdout();
     try io.write_all(&output, "stdout byte stream\n".bytes());
     try output.flush();
 
-    var errors = fs.stderr();
+    var errors = io.stderr();
     try io.write_all(&errors, "stderr byte stream\n".bytes());
     try errors.flush();
+    print("print stdout\n");
+    println(true);
+    eprint("eprint stderr\n");
+    eprintln(42);
     return 42;
 }
 

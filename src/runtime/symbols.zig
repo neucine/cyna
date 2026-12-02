@@ -31,12 +31,15 @@ pub const Id = enum {
     fmt_empty_into,
     fmt_append_string_into,
     fmt_append_int_into,
+    fmt_append_float_into,
     fmt_empty,
     fmt_append_string,
     fmt_append_int,
+    fmt_append_float,
     assert_fail,
     assertion_fail,
     bounds_fail,
+    slice_swap,
     capacity_fail,
     arc_retain,
     arc_release,
@@ -46,8 +49,8 @@ pub const Id = enum {
     install_root_allocator,
     clear_root_allocator,
     has_root_allocator,
-    install_writer,
-    clear_writer,
+    install_stdout_writer,
+    clear_stdout_writer,
     writer_write,
     assert_no_leaks,
 };
@@ -78,12 +81,15 @@ pub fn name(id: Id) []const u8 {
         .fmt_empty_into => "cyna_runtime_fmt_empty_into",
         .fmt_append_string_into => "cyna_runtime_fmt_append_string_into",
         .fmt_append_int_into => "cyna_runtime_fmt_append_int_into",
+        .fmt_append_float_into => "cyna_runtime_fmt_append_float_into",
         .fmt_empty => "cyna_runtime_fmt_empty",
         .fmt_append_string => "cyna_runtime_fmt_append_string",
         .fmt_append_int => "cyna_runtime_fmt_append_int",
+        .fmt_append_float => "cyna_runtime_fmt_append_float",
         .assert_fail => "cyna_assert_fail",
         .assertion_fail => "cyna_runtime_assertion_fail",
         .bounds_fail => "cyna_runtime_bounds_fail",
+        .slice_swap => "cyna_runtime_slice_swap",
         .capacity_fail => "cyna_runtime_capacity_fail",
         .arc_retain => "cyna_std_sync_arc_retain",
         .arc_release => "cyna_std_sync_arc_release",
@@ -93,8 +99,8 @@ pub fn name(id: Id) []const u8 {
         .install_root_allocator => "cyna_runtime_install_root_allocator",
         .clear_root_allocator => "cyna_runtime_clear_root_allocator",
         .has_root_allocator => "cyna_runtime_has_root_allocator",
-        .install_writer => "cyna_std_io_install_writer",
-        .clear_writer => "cyna_std_io_clear_writer",
+        .install_stdout_writer => "cyna_std_io_install_stdout_writer",
+        .clear_stdout_writer => "cyna_std_io_clear_stdout_writer",
         .writer_write => "cyna_runtime_writer_write",
         .assert_no_leaks => "cyna_runtime_assert_no_leaks",
     };
@@ -116,6 +122,7 @@ pub const string_release_symbol = name(.string_release);
 pub const fmt_empty_symbol = name(.fmt_empty);
 pub const fmt_append_string_symbol = name(.fmt_append_string);
 pub const fmt_append_int_symbol = name(.fmt_append_int);
+pub const fmt_append_float_symbol = name(.fmt_append_float);
 pub const assert_fail_symbol = name(.assert_fail);
 pub const assertion_fail_symbol = name(.assertion_fail);
 pub const bounds_fail_symbol = name(.bounds_fail);
@@ -170,6 +177,7 @@ pub const container_runtime_decls = [_]RuntimeDecl{
     .{ .id = .assert_fail, .return_type = "void", .signature = "()", .always_emit = true },
     .{ .id = .assertion_fail, .return_type = "void", .signature = "()", .always_emit = true },
     .{ .id = .bounds_fail, .return_type = "void", .signature = "(i64, i64)", .always_emit = true },
+    .{ .id = .slice_swap, .return_type = "void", .signature = "(ptr, i64, i64, i64, ptr)" },
     .{ .id = .capacity_fail, .return_type = "void", .signature = "(i64, i64)", .always_emit = true },
     .{ .id = .sequence_eq, .return_type = "i1", .signature = "(ptr, i64, ptr, i64, ptr)" },
     .{ .id = .sparse_eq, .return_type = "i1", .signature = "(ptr, ptr, i64, i64, ptr, ptr, i64, i64, ptr)" },
@@ -189,8 +197,9 @@ pub const string_runtime_decls = [_]RuntimeDecl{
     .{ .id = .string_find_into, .return_type = "void", .signature = "(ptr, ptr, i64, ptr, i64)" },
     .{ .id = .string_rfind_into, .return_type = "void", .signature = "(ptr, ptr, i64, ptr, i64)" },
     .{ .id = .fmt_empty_into, .return_type = "void", .signature = "(ptr)" },
-    .{ .id = .fmt_append_string_into, .return_type = "void", .signature = "(ptr, ptr, ptr)" },
-    .{ .id = .fmt_append_int_into, .return_type = "void", .signature = "(ptr, ptr, i64, i32, i32)" },
+    .{ .id = .fmt_append_string_into, .return_type = "void", .signature = "(ptr, ptr, ptr, i64, i32)" },
+    .{ .id = .fmt_append_int_into, .return_type = "void", .signature = "(ptr, ptr, i64, i32, i32, i64, i32)" },
+    .{ .id = .fmt_append_float_into, .return_type = "void", .signature = "(ptr, ptr, double, i64, i64, i32)" },
     .{ .id = .string_starts_with, .return_type = "i1", .signature = "(ptr, i64, ptr, i64)" },
     .{ .id = .string_ends_with, .return_type = "i1", .signature = "(ptr, i64, ptr, i64)" },
     .{ .id = .string_contains, .return_type = "i1", .signature = "(ptr, i64, ptr, i64)" },
@@ -198,8 +207,9 @@ pub const string_runtime_decls = [_]RuntimeDecl{
     .{ .id = .string_rfind, .return_type = "{ i1, i64 }", .signature = "({ ptr, i64 }, { ptr, i64 })" },
     .{ .id = .string_slice, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 }, i64, i64)" },
     .{ .id = .fmt_empty, .return_type = "{ ptr, i64 }", .signature = "()" },
-    .{ .id = .fmt_append_string, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 }, { ptr, i64 })" },
-    .{ .id = .fmt_append_int, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 }, i64, i32, i32)" },
+    .{ .id = .fmt_append_string, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 }, { ptr, i64 }, i64, i32)" },
+    .{ .id = .fmt_append_int, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 }, i64, i32, i32, i64, i32)" },
+    .{ .id = .fmt_append_float, .return_type = "{ ptr, i64 }", .signature = "({ ptr, i64 }, double, i64, i64, i32)" },
 };
 
 pub const infrastructure_runtime_decls = [_]RuntimeDecl{
@@ -214,8 +224,8 @@ pub const runtime_support_symbols = [_][]const u8{
     name(.install_root_allocator),
     name(.clear_root_allocator),
     name(.has_root_allocator),
-    name(.install_writer),
-    name(.clear_writer),
+    name(.install_stdout_writer),
+    name(.clear_stdout_writer),
     name(.writer_write),
     name(.assert_no_leaks),
 };

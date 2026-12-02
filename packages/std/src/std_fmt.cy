@@ -2,64 +2,198 @@ pub enum FormatError: i32 {
     buffer_too_small = 0,
 }
 
-pub fn bytes_into(dest: []u8, value: []const u8): usize ! FormatError {
-    if value.len() > dest.len() {
+type ByteSlice = []const u8;
+
+pub enum Alignment {
+    left = 0,
+    right,
+    center,
+}
+
+pub enum Style {
+    decimal = 0,
+    lower_hex,
+    upper_hex,
+    binary,
+    octal,
+}
+
+pub struct FormatSpec {
+    pub width: usize = 0;
+    pub alignment: ?Alignment = none;
+    pub style: Style = .decimal;
+}
+
+pub fn into<T>(dest: []u8, value: T): usize ! FormatError {
+    return into_formatted<T>(dest, value, FormatSpec {});
+}
+
+pub fn into_formatted<T>(dest: []u8, value: T, spec: FormatSpec): usize ! FormatError {
+    if (T == bool) {
+        var text: []const u8 = "false".bytes();
+        if value {
+            text = "true".bytes();
+        }
+        var alignment = Alignment.left;
+        if spec.alignment is configured {
+            alignment = configured;
+        }
+        return padded_bytes_into(dest, text, spec.width, alignment);
+    } else if (T == u64) {
+        return integer_into(dest, value as u64, false, spec);
+    } else if (T == i64) {
+        if spec.style == Style.decimal {
+            return signed_into(dest, value);
+        }
+        return integer_into(dest, value as! u64, false, spec);
+    } else if T == (ByteSlice) {
+        var alignment = Alignment.left;
+        if spec.alignment is configured {
+            alignment = configured;
+        }
+        return padded_bytes_into(dest, value, spec.width, alignment);
+    } else {
+        compile_error("unsupported std.fmt type");
+    }
+}
+
+fn continuation_byte(value: u8): bool {
+    return (value & 0xc0) == 0x80;
+}
+
+fn scalar_count(value: []const u8): usize {
+    var count: usize = 0;
+    var index: usize = 0;
+    while index < value.len() {
+        if not continuation_byte(value[index]) {
+            count = count + 1;
+        }
+        index = index + 1;
+    }
+    return count;
+}
+
+fn padded_bytes_into(
+    dest: []u8,
+    value: []const u8,
+    width: usize,
+    alignment: Alignment
+): usize ! FormatError {
+    const content_width = scalar_count(value);
+    var padding: usize = 0;
+    if width > content_width {
+        padding = width - content_width;
+    }
+    var left_padding = 0;
+    var right_padding = padding;
+    if alignment == Alignment.right {
+        left_padding = padding;
+        right_padding = 0;
+    } else if alignment == Alignment.center {
+        left_padding = padding / 2;
+        right_padding = padding - left_padding;
+    }
+    if left_padding + value.len() + right_padding > dest.len() {
         throw FormatError.buffer_too_small;
     }
     var index: usize = 0;
-    while index < value.len() {
-        dest[index] = value[index];
+    while index < left_padding {
+        dest[index] = 32;
         index = index + 1;
     }
-    return value.len();
-}
-
-pub fn bool_into(dest: []u8, value: bool): usize ! FormatError {
-    if value {
-        return bytes_into(dest, "true".bytes());
+    var value_index: usize = 0;
+    while value_index < value.len() {
+        dest[index] = value[value_index];
+        index = index + 1;
+        value_index = value_index + 1;
     }
-    return bytes_into(dest, "false".bytes());
+    while right_padding > 0 {
+        dest[index] = 32;
+        index = index + 1;
+        right_padding = right_padding - 1;
+    }
+    return index;
 }
 
-pub fn u64_into(dest: []u8, value: u64): usize ! FormatError {
+fn write_unsigned(buf: []u8, value: u64, base: u64, upper: bool, negative: bool): usize {
     var remaining = value;
-    var digits: usize = 1;
-    while remaining >= 10 {
-        remaining = remaining / 10;
-        digits = digits + 1;
+    var reverse: [64]u8 = [];
+    var count: usize = 0;
+    while remaining >= base {
+        const digit = (remaining % base) as u8;
+        var encoded = digit + 87;
+        if digit < 10 {
+            encoded = digit + 48;
+        } else if upper {
+            encoded = digit + 55;
+        }
+        reverse[count] = encoded;
+        remaining = remaining / base;
+        count = count + 1;
     }
-    if digits > dest.len() {
-        throw FormatError.buffer_too_small;
+    const digit = remaining as u8;
+    var encoded = digit + 87;
+    if digit < 10 {
+        encoded = digit + 48;
+    } else if upper {
+        encoded = digit + 55;
     }
-    remaining = value;
-    var position = digits;
-    while position > 0 {
-        position = position - 1;
-        dest[position] = ((remaining % 10) as u8) + (48 as u8);
-        remaining = remaining / 10;
+    reverse[count] = encoded;
+    count = count + 1;
+    var position: usize = 0;
+    if negative {
+        buf[0] = 45;
+        position = 1;
     }
-    return digits;
+    while count > 0 {
+        count = count - 1;
+        buf[position] = reverse[count];
+        position = position + 1;
+    }
+    return position;
 }
 
-pub fn i64_into(dest: []u8, value: i64): usize ! FormatError {
-    if value >= 0 {
-        return u64_into(dest, value as u64);
+fn integer_into(dest: []u8, value: u64, negative: bool, spec: FormatSpec): usize ! FormatError {
+    const base: u64 = switch (spec.style) {
+        .decimal => 10;
+        .lower_hex => 16;
+        .upper_hex => 16;
+        .binary => 2;
+        .octal => 8;
+    };
+    var scratch: [64]u8 = [];
+    const count = write_unsigned(scratch[..], value, base, spec.style == .upper_hex, negative);
+    const text: []const u8 = scratch[0..count];
+    var alignment = Alignment.right;
+    if spec.alignment is configured {
+        alignment = configured;
     }
-    if dest.len() == 0 {
-        throw FormatError.buffer_too_small;
+    return padded_bytes_into(dest, text, spec.width, alignment);
+}
+
+fn signed_into(dest: []u8, value: i64): usize ! FormatError {
+    var magnitude: u64 = 0;
+    var negative = false;
+    if value < 0 {
+        const plus_one = value + 1;
+        const positive = -(plus_one);
+        const casted = positive as u64;
+        magnitude = casted + 1;
+        negative = true;
+    } else {
+        magnitude = value as u64;
     }
-    const magnitude = ((-(value + 1)) as u64) + 1;
-    // Check capacity before writing the sign so failure leaves dest untouched.
-    var remaining = magnitude;
-    var digits: usize = 1;
-    while remaining >= 10 {
-        remaining = remaining / 10;
-        digits = digits + 1;
-    }
-    if digits + 1 > dest.len() {
-        throw FormatError.buffer_too_small;
-    }
-    const written = try u64_into(dest[1..], magnitude);
-    dest[0] = 45;
-    return written + 1;
+    return integer_into(dest, magnitude, negative, FormatSpec {});
+}
+
+fn bytes_into(dest: []u8, value: []const u8): usize ! FormatError {
+    return padded_bytes_into(dest, value, 0, Alignment.left);
+}
+
+fn u64_into(dest: []u8, value: u64): usize ! FormatError {
+    return integer_into(dest, value, false, FormatSpec {});
+}
+
+fn i64_into(dest: []u8, value: i64): usize ! FormatError {
+    return signed_into(dest, value);
 }

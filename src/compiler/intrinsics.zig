@@ -7,6 +7,8 @@ const ast = @import("parser/ast.zig");
 pub const Id = enum {
     builtin_print,
     builtin_println,
+    builtin_eprint,
+    builtin_eprintln,
     builtin_assert,
     /// Compare the values behind two immutable borrows. Declared explicitly
     /// by compiler-owned core source as `@intrinsic("value.eq")`.
@@ -14,6 +16,7 @@ pub const Id = enum {
     string_from,
     std_sync_share,
     std_own_arc,
+    std_slice_swap,
     std_thread_spawn,
     embedded_task_spawn,
     std_sync_share_boxed,
@@ -93,11 +96,14 @@ pub const Definition = struct {
 pub const definitions = [_]Definition{
     .{ .id = .builtin_print, .category = .language_builtin, .name = "print" },
     .{ .id = .builtin_println, .category = .language_builtin, .name = "println" },
+    .{ .id = .builtin_eprint, .category = .language_builtin, .name = "eprint" },
+    .{ .id = .builtin_eprintln, .category = .language_builtin, .name = "eprintln" },
     .{ .id = .builtin_assert, .category = .language_builtin, .name = "assert" },
     .{ .id = .value_eq, .category = .compiler_primitive, .name = "value.eq" },
     .{ .id = .string_from, .category = .language_builtin, .owner = "string", .name = "from" },
     .{ .id = .std_sync_share, .category = .standard_library, .module_name = "std.sync", .name = "share" },
     .{ .id = .std_own_arc, .category = .standard_library, .module_name = "std.own", .name = "arc" },
+    .{ .id = .std_slice_swap, .category = .standard_library, .module_name = "std.slice", .name = "swap" },
     .{ .id = .std_thread_spawn, .category = .standard_library, .module_name = "std.thread", .name = "spawn" },
     .{ .id = .embedded_task_spawn, .category = .embedded_contract, .module_name = "embedded.task", .name = "spawn" },
     .{ .id = .std_sync_share_boxed, .category = .hosted_primitive, .module_name = "std.sync", .name = "share_boxed" },
@@ -268,7 +274,7 @@ pub fn resolveDeclaration(module_name: []const u8, owner: ?[]const u8, name: []c
 }
 
 pub fn isPrint(id: Id) bool {
-    return id == .builtin_print or id == .builtin_println;
+    return id == .builtin_print or id == .builtin_println or id == .builtin_eprint or id == .builtin_eprintln;
 }
 
 pub fn displayName(id: Id) []const u8 {

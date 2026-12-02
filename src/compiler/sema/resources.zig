@@ -2226,8 +2226,8 @@ pub const settlement = struct {
         var first = sir.Expr{ .call = .{ .decl_id = @fromBackingInt(@intCast(333)), .module_name = "", .owner = null, .callee = "consume", .args = &first_args } };
         var second = sir.Expr{ .call = .{ .decl_id = @fromBackingInt(@intCast(333)), .module_name = "", .owner = null, .callee = "consume", .args = &second_args } };
         const parts = [_]sir.BuiltinPrintPart{
-            .{ .value = .{ .expr = &first, .format = .direct } },
-            .{ .value = .{ .expr = &second, .format = .direct } },
+            .{ .value = .{ .expr = &first, .format = .{} } },
+            .{ .value = .{ .expr = &second, .format = .{} } },
         };
         var print_expr = sir.Expr{ .builtin_print = .{ .parts = &parts, .append_newline = false } };
         const metadata = [_]sir.ExprMetadataEntry{

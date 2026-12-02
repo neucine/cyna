@@ -998,13 +998,28 @@ pub const RuneLiteral = struct {
     token: lexer.Token,
 };
 
-pub const InterpolationFormat = enum {
+pub const InterpolationAlignment = enum {
+    default,
+    left,
+    right,
+    center,
+};
+
+pub const InterpolationFormatStyle = enum {
     direct,
     decimal,
     binary,
     octal,
     hex_lower,
     hex_upper,
+    fixed,
+};
+
+pub const InterpolationFormat = struct {
+    alignment: InterpolationAlignment = .default,
+    width: usize = 0,
+    precision: ?usize = null,
+    style: InterpolationFormatStyle = .direct,
 };
 
 pub const InterpolatedStringPart = union(enum) {

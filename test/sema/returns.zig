@@ -290,7 +290,7 @@ test "return without value reports the return token location" {
 test "unused generic type condition defers body errors" {
     const source =
         \\fn unused<T>(value: T): i32 {
-        \\    if T == u64 { return missing(value); }
+        \\    if (T == u64) { return missing(value); }
         \\    else { return 2; }
         \\}
         \\fn main(): i32 { return 0; }
@@ -301,7 +301,7 @@ test "unused generic type condition defers body errors" {
 test "reached compile error rejects a generic specialization" {
     const source =
         \\fn select<T>(value: T): i32 {
-        \\    if T == u64 { return 7; }
+        \\    if (T == u64) { return 7; }
         \\    else { compile_error("unsupported numeric type"); }
         \\}
         \\fn main(): i32 { return select<usize>(1 as usize); }
@@ -315,7 +315,7 @@ test "generic protocol methods reject type-dependent conditions" {
         \\struct Box<T> { value: T; }
         \\impl<T> Box<T>: Kind {
         \\    fn kind(self: &const Box<T>): i32 {
-        \\        if T == u64 { return 1; }
+        \\        if (T == u64) { return 1; }
         \\        else { return 2; }
         \\    }
         \\}
@@ -327,7 +327,7 @@ test "generic protocol methods reject type-dependent conditions" {
 test "selected generic arm keeps its local scope" {
     const source =
         \\fn bad<T>(): i32 {
-        \\    if T == u64 { const arm_only: i32 = 1; }
+        \\    if (T == u64) { const arm_only: i32 = 1; }
         \\    return arm_only;
         \\}
         \\fn main(): i32 { return bad<u64>(); }

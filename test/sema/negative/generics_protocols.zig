@@ -790,7 +790,7 @@ test "generic impl families cannot overlap" {
         \\impl<T> Box<T>: Named {
         \\    fn name(self: &const Box<T>): i32 { return 1; }
         \\}
-        \\impl<T: Eq> Box<T>: Named {
+        \\impl<T: Equal> Box<T>: Named {
         \\    fn name(self: &const Box<T>): i32 { return 2; }
         \\}
         \\fn main(): i32 { return 0; }
@@ -918,12 +918,12 @@ test "user modules cannot declare compiler intrinsics" {
 
 test "a compiler-looking filename does not grant primitive impl authority" {
     const source =
-        \\protocol Eq {
-        \\    fn eq(self: &Self, other: &Self): bool;
+        \\protocol Equal {
+        \\    fn equal(self: &Self, other: &Self): bool;
         \\}
         \\
-        \\impl c_int: Eq {
-        \\    fn eq(self: &c_int, other: &c_int): bool {
+        \\impl c_int: Equal {
+        \\    fn equal(self: &c_int, other: &c_int): bool {
         \\        return self == other;
         \\    }
         \\}

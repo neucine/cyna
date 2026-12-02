@@ -1893,11 +1893,11 @@ pub fn lowerInterpolatedStringValue(self: anytype, acc: lir.ValueId, value: sir.
     return switch (self.mb.types.items[value_ty]) {
         .string => blk: {
             const lowered = try self.lowerExpr(value.expr);
-            break :blk try @TypeOf(self.*).appendRuntimeString(self, acc, lowered);
+            break :blk try @TypeOf(self.*).appendRuntimeFormattedString(self, acc, lowered, value.format);
         },
         .bool => blk: {
             const lowered = try self.lowerExpr(value.expr);
-            break :blk try @TypeOf(self.*).lowerInterpolatedBoolAppend(self, acc, lowered);
+            break :blk try @TypeOf(self.*).lowerInterpolatedBoolAppend(self, acc, lowered, value.format);
         },
         .int => |int_ty| blk: {
             const lowered = try self.lowerExpr(value.expr);
@@ -1907,21 +1907,41 @@ pub fn lowerInterpolatedStringValue(self: anytype, acc: lir.ValueId, value: sir.
                 try self.emit(.{ .int_to_int = lowered }, self.mb.i64_type);
             const c_i32_ty = try self.mb.lowerExactNamedIntType("i32");
             const signed_flag = try self.emit(.{ .const_int = if (int_ty.signed) 1 else 0 }, c_i32_ty);
-            const kind = try self.emit(.{ .const_int = switch (value.format) {
+            const kind = try self.emit(.{ .const_int = switch (value.format.style) {
                 .direct, .decimal => 0,
                 .binary => 1,
                 .octal => 2,
                 .hex_lower => 3,
                 .hex_upper => 4,
+                .fixed => return error.LowerInvariantViolation,
             } }, c_i32_ty);
+            const width = try self.emit(.{ .const_int = @intCast(value.format.width) }, self.mb.i64_type);
+            const alignment_default = sir.DebugFormatAlignment.right;
+            const alignment_value = value.format.alignment orelse alignment_default;
+            const alignment = try self.emit(.{ .const_int = @backingInt(alignment_value) }, c_i32_ty);
             const acc_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, acc, self.mb.string_type);
-            break :blk try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.fmt_append_int_into), &.{ acc_ptr, widened, signed_flag, kind });
+            break :blk try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.fmt_append_int_into), &.{ acc_ptr, widened, signed_flag, kind, width, alignment });
+        },
+        .float => |float_ty| blk: {
+            const lowered = try self.lowerExpr(value.expr);
+            const widened = if (float_ty.bits == 64)
+                lowered
+            else
+                try self.emit(.{ .float_to_float = lowered }, self.mb.f64_type);
+            const precision_value = value.format.precision orelse 6;
+            const precision = try self.emit(.{ .const_int = @intCast(precision_value) }, self.mb.i64_type);
+            const width = try self.emit(.{ .const_int = @intCast(value.format.width) }, self.mb.i64_type);
+            const c_i32_ty = try self.mb.lowerExactNamedIntType("i32");
+            const alignment_value = value.format.alignment orelse sir.DebugFormatAlignment.right;
+            const alignment = try self.emit(.{ .const_int = @backingInt(alignment_value) }, c_i32_ty);
+            const acc_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, acc, self.mb.string_type);
+            break :blk try @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.fmt_append_float_into), &.{ acc_ptr, widened, precision, width, alignment });
         },
         else => return error.LowerInvariantViolation,
     };
 }
 
-pub fn lowerInterpolatedBoolAppend(self: anytype, acc: lir.ValueId, condition: lir.ValueId) LowerError!lir.ValueId {
+pub fn lowerInterpolatedBoolAppend(self: anytype, acc: lir.ValueId, condition: lir.ValueId, format: sir.DebugFormat) LowerError!lir.ValueId {
     const result_ptr = try self.emit(.{ .stack_alloc = self.mb.string_type }, try self.mb.appendType(.{ .pointer = self.mb.string_type }));
     const true_blk = try self.beginBlock("interp_bool_true");
     const false_blk = try self.beginBlock("interp_bool_false");
@@ -1934,13 +1954,13 @@ pub fn lowerInterpolatedBoolAppend(self: anytype, acc: lir.ValueId, condition: l
 
     self.current_block = true_blk;
     const true_text = try self.emit(.{ .const_string = try self.mb.allocator.dupe(u8, "true") }, self.mb.string_type);
-    const true_value = try @TypeOf(self.*).appendRuntimeString(self, acc, true_text);
+    const true_value = try @TypeOf(self.*).appendRuntimeFormattedString(self, acc, true_text, format);
     _ = try self.emit(.{ .store = .{ .ptr = result_ptr, .value = true_value } }, self.mb.void_type);
     try self.endBlock(.{ .br = cont_blk });
 
     self.current_block = false_blk;
     const false_text = try self.emit(.{ .const_string = try self.mb.allocator.dupe(u8, "false") }, self.mb.string_type);
-    const false_value = try @TypeOf(self.*).appendRuntimeString(self, acc, false_text);
+    const false_value = try @TypeOf(self.*).appendRuntimeFormattedString(self, acc, false_text, format);
     _ = try self.emit(.{ .store = .{ .ptr = result_ptr, .value = false_value } }, self.mb.void_type);
     try self.endBlock(.{ .br = cont_blk });
 
@@ -1992,9 +2012,17 @@ pub fn emitStringResultAt(self: anytype, name: []const u8, args: []const lir.Val
 }
 
 pub fn appendRuntimeString(self: anytype, acc: lir.ValueId, value: lir.ValueId) LowerError!lir.ValueId {
+    return @TypeOf(self.*).appendRuntimeFormattedString(self, acc, value, .{});
+}
+
+pub fn appendRuntimeFormattedString(self: anytype, acc: lir.ValueId, value: lir.ValueId, format: sir.DebugFormat) LowerError!lir.ValueId {
     const acc_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, acc, self.mb.string_type);
     const value_ptr = try @TypeOf(self.*).materializeRuntimeArgument(self, value, self.mb.string_type);
-    return @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.fmt_append_string_into), &.{ acc_ptr, value_ptr });
+    const width = try self.emit(.{ .const_int = @intCast(format.width) }, self.mb.i64_type);
+    const c_i32_ty = try self.mb.lowerExactNamedIntType("i32");
+    const alignment_value = format.alignment orelse sir.DebugFormatAlignment.left;
+    const alignment = try self.emit(.{ .const_int = @backingInt(alignment_value) }, c_i32_ty);
+    return @TypeOf(self.*).emitStringResultAt(self, runtime_symbols.name(.fmt_append_string_into), &.{ acc_ptr, value_ptr, width, alignment });
 }
 
 pub fn stringRuntimeParts(self: anytype, value: lir.ValueId) LowerError!struct { ptr: lir.ValueId, len: lir.ValueId } {

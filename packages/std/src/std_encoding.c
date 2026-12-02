@@ -10,7 +10,7 @@ typedef struct {
     CynaUtf8Issue value;
 } CynaOptionalUtf8Issue;
 
-CynaOptionalUtf8Issue cyna_std_utf8_first_error(CynaBytes bytes) {
+CynaOptionalUtf8Issue cyna_std_encoding_utf8_first_error(CynaBytes bytes) {
     CynaOptionalUtf8Issue out = {0};
     if (bytes.len < 0) return out;
     size_t offset = 0;

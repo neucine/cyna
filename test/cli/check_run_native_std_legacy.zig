@@ -376,7 +376,7 @@ test "native run supports hosted std.path utilities" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
-test "native run supports hosted std.time nanosecond clocks" {
+test "native run supports hosted typed time values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -385,47 +385,44 @@ test "native run supports hosted std.time nanosecond clocks" {
         defer compat.closeFile(file);
         try compat.fileWriteAll(file,
             \\import std.time;
-            \\import { TimeError } from std.time;
+            \\import { Duration, Instant, TimeError, WallTime } from std.time;
             \\
             \\fn run(): i32!TimeError {
-            \\    const now = try time.now_ns();
-            \\    if now <= 0 {
+            \\    const wall = try WallTime.now();
+            \\    if wall.unix_seconds() <= 0 {
             \\        return 1;
             \\    }
-            \\    const start = try time.monotonic_ns();
+            \\    const start = try Instant.now();
             \\    var total: i64 = 0;
             \\    var i: i64 = 0;
             \\    while i < 1000 {
             \\        total = total + i;
             \\        i = i + 1;
             \\    }
-            \\    const finish = try time.monotonic_ns();
-            \\    if finish < start {
+            \\    const finish = try Instant.now();
+            \\    if finish.compare(&start) == Ordering.less {
             \\        return 2;
             \\    }
             \\    if total != 499500 {
             \\        return 3;
             \\    }
-            \\    const elapsed = try time.elapsed_ns(start);
-            \\    if elapsed < 0 {
+            \\    const elapsed = try finish.duration_since(start);
+            \\    if elapsed.total_nanoseconds() < 0 {
             \\        return 4;
             \\    }
-            \\    const elapsed_ms = try time.elapsed_ms(start);
-            \\    if elapsed_ms < 0 {
-            \\        return 5;
-            \\    }
-            \\    if time.ns_to_ms(2500000) != 2 {
+            \\    const delay = try Duration.milliseconds(2);
+            \\    if delay.total_microseconds() != 2000 {
             \\        return 6;
             \\    }
-            \\    const converted = try time.ms_to_ns(3);
-            \\    if converted != 3000000 {
-            \\        return 7;
-            \\    }
-            \\    try time.sleep_ns(0);
-            \\    try time.sleep_ms(0);
-            \\    time.sleep_ms(9223372036855) catch (code) {
-            \\        if code != TimeError.overflow { return 9; }
+            \\    try time.sleep(delay);
+            \\    time.sleep(Duration.nanoseconds(-1)) catch (code) {
+            \\        if code != TimeError.invalid_duration { return 8; }
             \\    };
+            \\    const overflow = Duration.milliseconds(9223372036855) catch (code) {
+            \\        if code != TimeError.overflow { return 9; }
+            \\        return 42;
+            \\    };
+            \\    if overflow.total_nanoseconds() != 0 { return 10; }
             \\    return 42;
             \\}
             \\
