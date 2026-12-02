@@ -94,7 +94,17 @@ fn checkAllocationFailuresUpTo(
         const completed = @call(.auto, test_fn, .{failing.allocator()} ++ extra_args);
         if (completed) |_| {
             if (failing.allocated_bytes != failing.freed_bytes) {
-                std.debug.print("leak at fail_index {d}: allocated {d} freed {d}\n", .{ fail_index, failing.allocated_bytes, failing.freed_bytes });
+                std.debug.print(
+                    "leak at fail_index {d}: allocated {d} freed {d}\nallocation that was made to fail: {f}\n",
+                    .{
+                        fail_index,
+                        failing.allocated_bytes,
+                        failing.freed_bytes,
+                        std.debug.FormatStackTrace{
+                            .stack_trace = failing.getStackTrace(),
+                        },
+                    },
+                );
                 return error.MemoryLeakDetected;
             }
             if (failing.has_induced_failure) return error.SwallowedOutOfMemoryError;
@@ -105,8 +115,16 @@ fn checkAllocationFailuresUpTo(
             error.OutOfMemory => {
                 if (failing.allocated_bytes != failing.freed_bytes) {
                     std.debug.print(
-                        "fail_index: {d}/{d}\nallocated bytes: {d}\nfreed bytes: {d}\n",
-                        .{ fail_index, total, failing.allocated_bytes, failing.freed_bytes },
+                        "fail_index: {d}/{d}\nallocated bytes: {d}\nfreed bytes: {d}\nallocation that was made to fail: {f}\n",
+                        .{
+                            fail_index,
+                            total,
+                            failing.allocated_bytes,
+                            failing.freed_bytes,
+                            std.debug.FormatStackTrace{
+                                .stack_trace = failing.getStackTrace(),
+                            },
+                        },
                     );
                     return error.MemoryLeakDetected;
                 }
@@ -460,7 +478,7 @@ test "try error union widening allocation failures release propagation facts" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "try_error_union_widen_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllocationFailuresUpTo(std.testing.allocator, compileGenericShapeContract, .{program}, std.math.maxInt(usize));
 }
 
 test "explicit bang return semantic allocation failures" {

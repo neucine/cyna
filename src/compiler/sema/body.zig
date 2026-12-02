@@ -9268,6 +9268,8 @@ pub fn Owner(comptime host: anytype) type {
                     defer projection.destroy(allocator);
 
                     var lowered = try lowerExpr(context, allocator, path, program, current_module, globals, locals, projection, null);
+                    var lowered_owned = true;
+                    errdefer if (lowered_owned) lowered.expr.destroy(allocator);
                     try recordLoweredOperationUse(context, "format", hole.token, lowered);
 
                     const format = interpolationFormatToDebugFormat(hole.format);
@@ -9275,32 +9277,27 @@ pub fn Owner(comptime host: anytype) type {
                         .string, .bool => {
                             if (format.style != .direct or format.precision != null) {
                                 try context.diagnostic_context.emitToken(path, hole.token, "strings and booleans support width and alignment, but no numeric format or precision", .{});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
                         },
                         .int => {
                             if (format.style == .fixed or format.precision != null) {
                                 try context.diagnostic_context.emitToken(path, hole.token, "integer interpolation supports `d`, `x`, `X`, `b`, and `o`; precision requires a float with `f`", .{});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
                         },
                         .float => {
                             if (format.style != .direct and format.style != .fixed) {
                                 try context.diagnostic_context.emitToken(path, hole.token, "float interpolation supports only the `f` fixed-point format", .{});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
                             if (format.precision != null and format.style != .fixed) {
                                 try context.diagnostic_context.emitToken(path, hole.token, "float precision requires the `f` suffix, for example `:.2f`", .{});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
                             if (format.precision) |precision| {
                                 if (precision > 9) {
                                     try context.diagnostic_context.emitToken(path, hole.token, "float precision greater than 9 is not supported", .{});
-                                    lowered.expr.destroy(allocator);
                                     return SemaError.SemanticFailed;
                                 }
                             }
@@ -9310,14 +9307,12 @@ pub fn Owner(comptime host: anytype) type {
                                 const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
                                 defer allocator.free(actual_name);
                                 try context.diagnostic_context.emitToken(path, hole.token, "cannot apply a numeric format to ToString value of type {s}", .{actual_name});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
                             const to_string_protocol = findProtocol(context, program, current_module, "ToString") orelse {
                                 const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
                                 defer allocator.free(actual_name);
                                 try context.diagnostic_context.emitToken(path, hole.token, "cannot interpolate value of type {s}; implement ToString for it", .{actual_name});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             };
                             const to_string_protocol_id = try registeredDeclId(context, to_string_protocol.module_name, null, to_string_protocol.name, .protocol);
@@ -9336,7 +9331,6 @@ pub fn Owner(comptime host: anytype) type {
                                 const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
                                 defer allocator.free(actual_name);
                                 try context.diagnostic_context.emitToken(path, hole.token, "cannot interpolate value of type {s}; implement ToString for it", .{actual_name});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
 
@@ -9350,26 +9344,29 @@ pub fn Owner(comptime host: anytype) type {
                                 .args = &.{},
                             };
                             lowered.expr.destroy(allocator);
-                            const converted_expr = try allocator.create(sir.Expr);
-                            errdefer allocator.destroy(converted_expr);
-                            lowered = try lowerMethodCallInternal(
-                                context,
-                                allocator,
-                                path,
-                                program,
-                                current_module,
-                                globals,
-                                locals,
-                                converted_expr,
-                                method_call,
-                                null,
-                            );
+                            lowered_owned = false;
+                            lowered = blk: {
+                                const converted_expr = try allocator.create(sir.Expr);
+                                errdefer allocator.destroy(converted_expr);
+                                break :blk try lowerMethodCallInternal(
+                                    context,
+                                    allocator,
+                                    path,
+                                    program,
+                                    current_module,
+                                    globals,
+                                    locals,
+                                    converted_expr,
+                                    method_call,
+                                    null,
+                                );
+                            };
+                            lowered_owned = true;
                             try finalizeAndRecordExprSemantics(context, path, program, current_module, &lowered);
                             if (lowered.kind(context) != .string) {
                                 const actual_name = try formatCanonicalTypeDisplay(context, lowered.type_id);
                                 defer allocator.free(actual_name);
                                 try context.diagnostic_context.emitToken(path, hole.token, "ToString must return string, got {s}", .{actual_name});
-                                lowered.expr.destroy(allocator);
                                 return SemaError.SemanticFailed;
                             }
                         },
