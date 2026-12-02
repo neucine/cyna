@@ -14,17 +14,17 @@ import std.fmt;
 
 | Function | Signature | Result |
 | --- | --- | --- |
-| `into<T>` | `fn into<T>(dest: []u8, value: T): usize ! FormatError` | Writes a supported value in its default form. |
-| `into_formatted<T>` | `fn into_formatted<T>(dest: []u8, value: T, spec: FormatSpec): usize ! FormatError` | Writes a supported value with the requested layout and integer base. |
+| `format<T>` | `fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError` | Writes a supported value with the requested layout and integer base. |
 
-The generic parameter is inferred from `value`. The supported types are byte
-slices, `bool`, `u64`, and `i64`. Byte slices are copied, Booleans become
-`true` or `false`, and integers default to decimal notation. Other types
-produce a compile-time error.
+The generic parameter is inferred from `value`. Omitting `spec` uses the
+default alignment, width, and decimal integer style. The supported types are
+byte slices, `bool`, `u64`, and `i64`. Byte slices are copied, Booleans become
+`true` or `false`, and integers default to decimal notation. Other types produce
+a compile-time error.
 
-`into` returns `FormatError.buffer_too_small` if the destination is too short.
-In that case it leaves the destination unchanged. Byte slices must be separate
-from the destination or safely nonoverlapping.
+`format` returns `FormatError.buffer_too_small` if the destination is too
+short. In that case it leaves the destination unchanged. Byte slices must be
+separate from the destination or safely nonoverlapping.
 
 `FormatSpec` controls width, alignment, and integer style:
 
@@ -59,7 +59,7 @@ supported type set.
 import std.fmt;
 
 fn encode_count(dest: []u8, count: u64): usize ! fmt.FormatError {
-    return fmt.into(dest, count);
+    return fmt.format(dest, count);
 }
 ```
 
