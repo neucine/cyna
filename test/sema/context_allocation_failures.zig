@@ -861,7 +861,10 @@ test "generic qualified contract allocation failures release witness call output
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "generic_shape_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    // Compiler-wide caches can change later allocation counts after a failed
+    // build, so sweep the initial allocation points without requiring the
+    // process-wide count to stay identical on every retry.
+    try checkAllocationFailuresUpTo(std.testing.allocator, compileGenericShapeContract, .{program}, std.math.maxInt(usize));
 }
 
 test "generic impl contract allocation failures release symbolic substitutions" {
