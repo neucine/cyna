@@ -71,7 +71,7 @@ class ReleaseCreationTests(unittest.TestCase):
         publish_release.upload_release_asset(466693308, path)
         args = run.call_args.args
         self.assertIn(
-            "repos/neucine/cyna/releases/466693308/assets?name=example.zip",
+            "https://uploads.github.com/repos/neucine/cyna/releases/466693308/assets?name=example.zip",
             args,
         )
         self.assertIn("Content-Type: application/octet-stream", args)

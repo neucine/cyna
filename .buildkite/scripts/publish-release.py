@@ -188,7 +188,7 @@ def upload_release_asset(release_id: int, path: Path) -> None:
     name = urllib.parse.quote(path.name)
     run(
         "gh", "api", "-X", "POST",
-        f"repos/neucine/cyna/releases/{release_id}/assets?name={name}",
+        f"https://uploads.github.com/repos/neucine/cyna/releases/{release_id}/assets?name={name}",
         "-H", "Content-Type: application/octet-stream", "--input", str(path),
     )
     print(f"uploaded GitHub release asset {path.name}", flush=True)
