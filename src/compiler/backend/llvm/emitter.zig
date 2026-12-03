@@ -130,8 +130,22 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
         try writer.writeByte('\n');
     }
     var emitted_function = false;
+    var defined_names: std.StringHashMapUnmanaged(void) = .empty;
+    defer defined_names.deinit(allocator);
+    for (module.functions, 0..) |function, i| {
+        if (!reachability.functionIsReachable(i) or function.is_extern) continue;
+        try defined_names.put(allocator, function.abi_name orelse function.name, {});
+    }
+    var emitted_external_names: std.StringHashMapUnmanaged(void) = .empty;
+    defer emitted_external_names.deinit(allocator);
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i)) continue;
+        if (function.is_extern) {
+            const external_name = function.abi_name orelse function.name;
+            if (defined_names.contains(external_name)) continue;
+            if (emitted_external_names.contains(external_name)) continue;
+            try emitted_external_names.put(allocator, external_name, {});
+        }
         if (emitted_function) try writer.writeByte('\n');
         try function_emission.emitFunction(
             allocator,

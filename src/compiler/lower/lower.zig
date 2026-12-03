@@ -89,6 +89,7 @@ const ModuleBuilder = struct {
     f32_type: lir.TypeId = 0,
     f64_type: lir.TypeId = 0,
     string_type: lir.TypeId = 0,
+    tensor_type: lir.TypeId = 0,
 
     pub fn init(allocator: std.mem.Allocator, sir_mod: sir.Module, options: LowerOptions) ModuleBuilder {
         return .{ .allocator = allocator, .sir_mod = sir_mod, .options = options };
@@ -116,6 +117,7 @@ const ModuleBuilder = struct {
         self.f32_type = try self.appendType(.{ .float = .{ .bits = 32 } });
         self.f64_type = try self.appendType(.{ .float = .{ .bits = 64 } });
         self.string_type = try self.appendType(.string);
+        self.tensor_type = try self.appendType(.tensor);
     }
 
     pub fn buildExprMetadataIndex(self: *ModuleBuilder) LowerError!void {
@@ -272,6 +274,7 @@ const ModuleBuilder = struct {
                 .f32_type = self.f32_type,
                 .f64_type = self.f64_type,
                 .string_type = self.string_type,
+                .tensor_type = self.tensor_type,
             },
         };
     }
@@ -432,6 +435,7 @@ const ModuleBuilder = struct {
             .rune => self.lowerType(.rune, null),
             .bool => self.bool_type,
             .string => self.string_type,
+            .tensor => self.tensor_type,
             .interpolated_string => self.string_type,
             .none => error.LowerInvariantViolation,
             .enum_case => |case| self.lowerEnumTypeById(case.decl_id orelse return LowerError.InvalidIdentity),

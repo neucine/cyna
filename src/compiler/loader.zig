@@ -1,6 +1,7 @@
 const std = @import("std");
 const ast = @import("parser/ast.zig");
 const build_options = @import("build_options");
+const build_model = @import("../build/model.zig");
 const compat = @import("../compat.zig");
 const diagnostics = @import("diagnostics.zig");
 const lexer = @import("lexer/lexer.zig");
@@ -105,6 +106,18 @@ pub fn loadProgramWithRootSourceOptions(
     defer allocator.free(canonical_root_path);
     const manifest_root_dir = try discoverManifestRoot(allocator, canonical_root_path);
     defer if (manifest_root_dir) |dir| allocator.free(dir);
+    if (manifest_root_dir) |dir| {
+        const manifest_path = try std.fs.path.join(allocator, &.{ dir, "cyna.toml" });
+        defer allocator.free(manifest_path);
+        if (pathExists(manifest_path)) {
+            var tensor_diagnostic_context = diagnostic_context;
+            try build_model.validateManifestTensorAbiWithDiagnostics(
+                allocator,
+                manifest_path,
+                &tensor_diagnostic_context,
+            );
+        }
+    }
     const root_package_source_root = if (manifest_root_dir) |dir|
         try discoverPackageSourceRoot(allocator, dir, diagnostic_context)
     else
@@ -847,6 +860,7 @@ fn loadDependenciesWithHome(
             };
             const package_root = try resolveLockedDependencyPackageRoot(allocator, manifest_path, home, lock_entries, key, spec, diagnostic_context);
             errdefer allocator.free(package_root);
+            try validateDependencyTensorAbi(allocator, package_root, diagnostic_context);
             const source_root = try discoverPackageSourceRoot(allocator, package_root, diagnostic_context);
             errdefer allocator.free(source_root);
             try deps.append(allocator, .{
@@ -858,6 +872,7 @@ fn loadDependenciesWithHome(
         }
         const package_root = try resolveDependencyPackageRoot(allocator, root_dir, key, spec.path, spec.version, diagnostic_context);
         errdefer allocator.free(package_root);
+        try validateDependencyTensorAbi(allocator, package_root, diagnostic_context);
         const source_root = try discoverPackageSourceRoot(allocator, package_root, diagnostic_context);
         errdefer allocator.free(source_root);
 
@@ -869,6 +884,21 @@ fn loadDependenciesWithHome(
     }
 
     return deps.toOwnedSlice(allocator);
+}
+
+fn validateDependencyTensorAbi(
+    allocator: std.mem.Allocator,
+    package_root: []const u8,
+    diagnostic_context: diagnostics.Context,
+) !void {
+    const manifest_path = (try findPackageManifestPath(allocator, package_root)) orelse return;
+    defer allocator.free(manifest_path);
+    var context = diagnostic_context;
+    try build_model.validateManifestTensorAbiWithDiagnostics(
+        allocator,
+        manifest_path,
+        &context,
+    );
 }
 
 const PackageIdentity = struct {
@@ -1493,6 +1523,59 @@ test "discover package source root reads installed manifest" {
     defer std.testing.allocator.free(source_root);
 
     try std.testing.expect(std.mem.endsWith(u8, source_root, "/util/pkg") or std.mem.endsWith(u8, source_root, "\\util\\pkg"));
+}
+
+test "dependency tensor ABI mismatch is rejected before source loading" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "app/src");
+    try compat.dirMakePath(tmp.dir, "util/src");
+
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "app/cyna.toml",
+        .data =
+        \\name = "app"
+        \\tensor-abi = "1"
+        \\entry = "src/main.cy"
+        \\
+        \\[dependencies]
+        \\util = { path = "../util" }
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "app/src/main.cy",
+        .data = "fn main(): i32 { return 0; }\n",
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "util/cyna.toml",
+        .data =
+        \\name = "util"
+        \\version = "0.1.0"
+        \\tensor-abi = "2"
+        \\src = "src"
+        \\entry = "src/util.cy"
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "util/src/util.cy",
+        .data = "pub fn answer(): i32 { return 42; }\n",
+    });
+
+    const root_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app/src/main.cy");
+    defer std.testing.allocator.free(root_path);
+    var captured: std.ArrayListUnmanaged(u8) = .empty;
+    defer captured.deinit(std.testing.allocator);
+    const diagnostic_context = diagnostics.Context.capturing(std.testing.allocator, &captured);
+
+    try std.testing.expectError(
+        error.IncompatibleTensorAbi,
+        loadProgramWithOptions(std.testing.allocator, root_path, .{
+            .diagnostic_context = diagnostic_context,
+        }),
+    );
+    try std.testing.expect(std.mem.indexOf(u8, captured.items, "compiler provides tensor ABI 1") != null);
 }
 
 test "loader prefers installed package root when local dependency is installed" {

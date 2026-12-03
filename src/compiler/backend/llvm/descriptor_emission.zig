@@ -173,6 +173,16 @@ fn emitDescriptorHelperBody(
     is_copy: bool,
 ) Error!void {
     switch (module.types[ty]) {
+        .tensor => {
+            if (is_copy) {
+                try writer.writeAll("  %value = load ptr, ptr %src\n");
+                try writer.writeAll("  call void @compute_core_tensor_retain(ptr %value)\n");
+                try writer.writeAll("  store ptr %value, ptr %dst\n");
+            } else {
+                try writer.writeAll("  %tensor = load ptr, ptr %value\n");
+                try writer.writeAll("  call void @compute_core_tensor_release(ptr %tensor)\n");
+            }
+        },
         .int, .float, .pointer, .slice => {
             const scalar_ty = try types.llvmScalarType(allocator, module, ty);
             defer allocator.free(scalar_ty);

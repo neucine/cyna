@@ -728,6 +728,7 @@ pub const Type = enum {
     float,
     rune,
     string,
+    tensor,
     bool,
     void,
     function,
@@ -3900,6 +3901,7 @@ pub fn intrinsicMatchesBuiltinExpr(expr: *const Expr, intrinsic_id: ?IntrinsicId
             .copy_list => intrinsic_id == .sequence_clone,
             else => false,
         },
+        .cast => intrinsic_id == .tensor_raw_handle,
         else => false,
     };
 }

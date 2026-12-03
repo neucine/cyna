@@ -40,7 +40,7 @@ pub const CanonicalState = struct {
             self.types.?.deinit();
             self.types = null;
         }
-        inline for (.{ semantic_types.Primitive.void, .c_void, .bool, .rune, .string, .c_str }) |primitive| {
+        inline for (.{ semantic_types.Primitive.void, .c_void, .bool, .rune, .string, .tensor, .c_str }) |primitive| {
             _ = self.types.?.intern(.{ .primitive = primitive }) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.InvalidTypeId => unreachable,

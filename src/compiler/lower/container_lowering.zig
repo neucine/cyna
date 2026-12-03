@@ -458,6 +458,7 @@ pub fn emitDefaultValue(self: anytype, ty: lir.TypeId) LowerError!lir.ValueId {
         .float => self.emit(.{ .const_float = 0.0 }, ty),
         .bool => self.emit(.{ .const_bool = false }, ty),
         .string => self.emit(.{ .const_string = try self.mb.allocator.dupe(u8, "") }, ty),
+        .tensor => self.emit(.make_none, ty),
         .optional => self.emit(.make_none, ty),
         .array => |array_ty| blk: {
             const items = try self.mb.allocator.alloc(lir.ValueId, array_ty.len);

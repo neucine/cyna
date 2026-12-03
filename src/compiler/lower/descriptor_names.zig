@@ -16,6 +16,7 @@ pub fn descriptorGlobalName(allocator: std.mem.Allocator, module: lir.Module, ty
         else
             allocDescriptorName(allocator, module, ty, symbols.descriptor_global_prefix),
         .string => allocator.dupe(u8, symbols.desc_string_symbol),
+        .tensor => allocDescriptorName(allocator, module, ty, symbols.descriptor_global_prefix),
         .float => |float_ty| if (float_ty.bits == 32)
             allocator.dupe(u8, symbols.desc_f32_symbol)
         else
@@ -45,6 +46,7 @@ pub fn descriptorNeedsGeneration(module: lir.Module, ty: lir.TypeId) bool {
         .dense_array => true,
         .sparse_array => true,
         .@"struct" => true,
+        .tensor => true,
         .pointer, .array, .slice, .optional, .result, .@"union" => true,
         else => false,
     };
@@ -54,7 +56,7 @@ pub fn descriptorHelperNeedsGeneration(module: lir.Module, ty: lir.TypeId) bool 
     if (descriptorNeedsGeneration(module, ty)) return true;
     return switch (module.types[ty]) {
         .dense_array, .sparse_array => true,
-        .bool, .int, .string, .@"struct" => false,
+        .bool, .int, .string, .tensor, .@"struct" => false,
         .float, .pointer, .array, .slice, .optional, .result, .@"union", .void => false,
     };
 }
@@ -92,6 +94,7 @@ fn appendDescriptorTypeKey(
             try out.appendSlice(allocator, text);
         },
         .string => try out.appendSlice(allocator, "string"),
+        .tensor => try out.appendSlice(allocator, "Tensor"),
         .pointer => |pointee| {
             try out.appendSlice(allocator, "ptr(");
             try appendDescriptorTypeKey(allocator, out, module, pointee);

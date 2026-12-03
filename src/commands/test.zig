@@ -1,5 +1,6 @@
 const std = @import("std");
 const build_pkg = @import("../build.zig");
+const build_command = @import("build.zig");
 const install = @import("install.zig");
 const llvm_backend = @import("../compiler/backend/llvm.zig");
 const internal_error = @import("../compiler/internal_error.zig");
@@ -97,6 +98,18 @@ pub fn testCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, option
 
     var target = try build_model.resolveBuildTargetForConfigWithDiagnostics(allocator, input_path, null, &diagnostic_context);
     defer target.deinit(allocator);
+
+    var package_program = try loader.loadProgramWithOptions(allocator, target.source_path, .{
+        .diagnostic_context = diagnostic_context,
+        .session = &session,
+    });
+    defer package_program.deinit(allocator);
+    try build_command.attachDependencyCSources(
+        allocator,
+        &target,
+        package_program,
+        &diagnostic_context,
+    );
 
     var discovered = try build_model.discoverTestFilesWithDiagnostics(allocator, target, &diagnostic_context);
     defer discovered.deinit(allocator);

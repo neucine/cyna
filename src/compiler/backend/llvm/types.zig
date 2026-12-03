@@ -35,6 +35,7 @@ pub fn llvmScalarType(allocator: std.mem.Allocator, module: lir.Module, ty: lir.
         .int => |int_ty| std.fmt.allocPrint(allocator, "i{}", .{int_ty.bits}),
         .float => |float_ty| allocator.dupe(u8, if (float_ty.bits == 32) "float" else "double"),
         .string => allocator.dupe(u8, "{ ptr, i64 }"),
+        .tensor => allocator.dupe(u8, "ptr"),
         .pointer => allocator.dupe(u8, "ptr"),
         .array => |array_ty| blk: {
             const elem_ty = try llvmScalarType(allocator, module, array_ty.elem);

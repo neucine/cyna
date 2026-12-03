@@ -16,6 +16,7 @@ pub const Builtins = struct {
     f32_type: lir.TypeId,
     f64_type: lir.TypeId,
     string_type: lir.TypeId,
+    tensor_type: lir.TypeId,
 };
 
 pub const Context = struct {
@@ -66,6 +67,7 @@ pub fn lowerCanonicalType(context: *Context, maybe_type_id: ?sir.TypeId) errors.
             .bool => context.builtins.bool_type,
             .rune => appendType(context, .{ .int = .{ .bits = 32, .signed = false } }),
             .string => context.builtins.string_type,
+            .tensor => context.builtins.tensor_type,
             .c_str => appendType(context, .{ .pointer = context.builtins.void_type }),
         },
         .inferred_integer => context.builtins.i64_type,

@@ -471,6 +471,62 @@ test "LLVM uses selected target pointer-sized C ABI integer widths" {
     try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @bounce_size(i32 %arg0)") != null);
 }
 
+test "LLVM gives opaque Tensor a pointer-sized copy and drop ABI" {
+    const source =
+        \\extern c("inspect_handle") fn inspect_handle(value: *c_void): void;
+        \\
+        \\fn inspect(value: Tensor): void {
+        \\    unchecked {
+        \\        inspect_handle(value.raw_handle());
+        \\    }
+        \\}
+        \\
+        \\pub export c("run_tensor") fn run_tensor(address: c_size_t): void {
+        \\    unchecked {
+        \\        const raw = address as! *c_void;
+        \\        const value = raw as! Tensor;
+        \\        inspect(value);
+        \\    }
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return 0;
+        \\}
+    ;
+    const cases = [_]struct {
+        target: []const u8,
+        descriptor_size: []const u8,
+        export_signature: []const u8,
+    }{
+        .{
+            .target = "native",
+            .descriptor_size = "{ i64 8, i64 8, i32 0,",
+            .export_signature = "define void @run_tensor(i64 %arg0)",
+        },
+        .{
+            .target = "riscv32-none-elf",
+            .descriptor_size = "{ i64 4, i64 4, i32 0,",
+            .export_signature = "define void @run_tensor(i32 %arg0)",
+        },
+    };
+
+    for (cases) |case| {
+        const text = try lowerLlvmTextWithTarget(
+            std.testing.allocator,
+            "llvm_tensor_abi.cy",
+            source,
+            case.target,
+        );
+        defer std.testing.allocator.free(text);
+
+        try std.testing.expect(std.mem.indexOf(u8, text, case.export_signature) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, case.descriptor_size) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "call void @compute_core_tensor_retain(ptr %value)") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "call void @compute_core_tensor_release(ptr %tensor)") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr i8, ptr") != null);
+    }
+}
+
 test "LLVM emits packed struct literals and field reads through integer carriers" {
     const source =
         \\packed struct StatusReg {

@@ -2382,7 +2382,7 @@ pub const lowering = struct {
                     .array => .fixed_array,
                     .function, .ref, .owned, .raw => .pointer_like,
                     .arrow_callable => .{ .other = type_id },
-                    .@"union", .string, .void, .optional, .dense_array, .sparse_array, .slice, .result => .{ .other = type_id },
+                    .@"union", .string, .tensor, .void, .optional, .dense_array, .sparse_array, .slice, .result => .{ .other = type_id },
                 };
             }
 

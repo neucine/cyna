@@ -69,7 +69,7 @@ pub const Module = struct {
 
     fn verifyTypes(self: Module) VerifyError!void {
         for (self.types) |ty| switch (ty) {
-            .void, .bool, .string => {},
+            .void, .bool, .string, .tensor => {},
             .int => |int_ty| if (int_ty.bits == 0) return error.InvalidTypeDefinition,
             .float => |float_ty| if (float_ty.bits == 0) return error.InvalidTypeDefinition,
             .pointer, .slice, .dense_array, .sparse_array, .optional => |child| {
@@ -369,7 +369,7 @@ pub fn typeIdsEqual(types: []const TypeDecl, a: TypeId, b: TypeId) bool {
     if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
 
     return switch (left) {
-        .void, .bool, .string => true,
+        .void, .bool, .string, .tensor => true,
         .int => |lhs| lhs.bits == right.int.bits and lhs.signed == right.int.signed,
         .float => |lhs| lhs.bits == right.float.bits,
         .pointer => |lhs| typeIdsEqual(types, lhs, right.pointer),
@@ -542,6 +542,7 @@ pub const TypeDecl = union(enum) {
     int: IntType,
     float: FloatType,
     string,
+    tensor,
     pointer: TypeId,
     array: ArrayType,
     slice: TypeId,
@@ -1335,6 +1336,7 @@ pub fn dumpType(writer: anytype, module: Module, ty: TypeId) !void {
         },
         .float => |float_ty| try writer.print("f{}", .{float_ty.bits}),
         .string => try writer.writeAll("string"),
+        .tensor => try writer.writeAll("Tensor"),
         .pointer => |child| {
             try writer.writeByte('&');
             try dumpType(writer, module, child);
