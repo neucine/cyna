@@ -222,11 +222,13 @@ const State = struct {
         name: []const u8,
         root_dir: []const u8,
         source_root: []const u8,
+        entry_path: ?[]const u8,
 
         fn deinit(self: Dependency, allocator: std.mem.Allocator) void {
             allocator.free(self.name);
             allocator.free(self.root_dir);
             allocator.free(self.source_root);
+            if (self.entry_path) |path| allocator.free(path);
         }
     };
 
@@ -683,14 +685,20 @@ const State = struct {
     }
 
     fn resolveDependencyImport(self: *State, import_path: []const u8) !?DependencyImport {
-        const dot_index = std.mem.indexOfScalar(u8, import_path, '.') orelse return null;
-        const package_name = import_path[0..dot_index];
-        const module_path = import_path[dot_index + 1 ..];
-        if (module_path.len == 0) return null;
+        const dot_index = std.mem.indexOfScalar(u8, import_path, '.');
+        const package_name = if (dot_index) |dot| import_path[0..dot] else import_path;
+        const module_path = if (dot_index) |dot| import_path[dot + 1 ..] else null;
+        if (module_path) |path| {
+            if (path.len == 0) return null;
+        }
 
         for (self.dependencies) |dep| {
             if (!std.mem.eql(u8, dep.name, package_name)) continue;
-            const path = try resolveImportPath(self.allocator, dep.source_root, module_path);
+            const path = if (module_path) |module|
+                try resolveImportPath(self.allocator, dep.source_root, module)
+            else if (dep.entry_path) |entry|
+                try self.allocator.dupe(u8, entry)
+            else return null;
             return .{
                 .dependency_name = dep.name,
                 .source_path = path,
@@ -863,10 +871,13 @@ fn loadDependenciesWithHome(
             try validateDependencyTensorAbi(allocator, package_root, diagnostic_context);
             const source_root = try discoverPackageSourceRoot(allocator, package_root, diagnostic_context);
             errdefer allocator.free(source_root);
+            const entry_path = try discoverPackageEntryPath(allocator, package_root, diagnostic_context);
+            errdefer if (entry_path) |path| allocator.free(path);
             try deps.append(allocator, .{
                 .name = try allocator.dupe(u8, key),
                 .root_dir = package_root,
                 .source_root = source_root,
+                .entry_path = entry_path,
             });
             continue;
         }
@@ -875,11 +886,14 @@ fn loadDependenciesWithHome(
         try validateDependencyTensorAbi(allocator, package_root, diagnostic_context);
         const source_root = try discoverPackageSourceRoot(allocator, package_root, diagnostic_context);
         errdefer allocator.free(source_root);
+        const entry_path = try discoverPackageEntryPath(allocator, package_root, diagnostic_context);
+        errdefer if (entry_path) |path| allocator.free(path);
 
         try deps.append(allocator, .{
             .name = try allocator.dupe(u8, key),
             .root_dir = package_root,
             .source_root = source_root,
+            .entry_path = entry_path,
         });
     }
 
@@ -1298,6 +1312,35 @@ fn discoverPackageSourceRoot(
     return allocator.dupe(u8, package_root);
 }
 
+fn discoverPackageEntryPath(
+    allocator: std.mem.Allocator,
+    package_root: []const u8,
+    diagnostic_context: diagnostics.Context,
+) !?[]const u8 {
+    const manifest_path = (try findPackageManifestPath(allocator, package_root)) orelse return null;
+    defer allocator.free(manifest_path);
+    const source = compat.readFileAlloc(allocator, manifest_path, 1024 * 1024) catch |err| {
+        try diagnostic_context.emitPath(manifest_path, @errorName(err));
+        return err;
+    };
+    defer allocator.free(source);
+
+    var line_it = std.mem.tokenizeScalar(u8, source, '\n');
+    while (line_it.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '[') break;
+        const eq_index = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..eq_index], " \t");
+        if (!std.mem.eql(u8, key, "entry")) continue;
+        const value = std.mem.trim(u8, line[eq_index + 1 ..], " \t");
+        const entry_rel = try parseQuotedString(allocator, value);
+        defer allocator.free(entry_rel);
+        return try resolvePathAgainstRoot(allocator, package_root, entry_rel);
+    }
+    return null;
+}
+
 fn parseManifestSourceRoot(
     allocator: std.mem.Allocator,
     manifest_path: []const u8,
@@ -1698,6 +1741,38 @@ test "nested relative import in a path dependency uses its own source root" {
         }
     }
     try std.testing.expect(other_name_canonical);
+}
+
+test "dependency package root import uses its declared entry and alias" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "app/src");
+    try compat.dirMakePath(tmp.dir, "tensor/src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "app/cyna.toml", .data =
+        \\name = "app"
+        \\src = "src"
+        \\[dependencies]
+        \\tensor = { path = "../tensor" }
+    });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "tensor/cyna.toml", .data =
+        \\name = "tensor"
+        \\src = "src"
+        \\entry = "src/lib.cy"
+    });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "tensor/src/lib.cy", .data =
+        "pub fn answer(): i32 { return 42; }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "app/src/main.cy", .data =
+        "import tensor as t;\nfn main(): i32 { return t.answer(); }\n" });
+    const entry = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app/src/main.cy");
+    defer std.testing.allocator.free(entry);
+    const loaded = try loadProgram(std.testing.allocator, entry);
+    defer loaded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), loaded.source_paths.len);
+    var found_tensor = false;
+    for (loaded.module_names) |name| {
+        if (std.mem.eql(u8, name, "tensor")) found_tensor = true;
+    }
+    try std.testing.expect(found_tensor);
 }
 
 test "loader parses dependency inline table with path and version" {

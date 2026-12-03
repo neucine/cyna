@@ -25,6 +25,12 @@ a manifest. `cyna version` identifies the installed compiler.
 
 ## Current Command Surface
 
+A dependency with an `entry` field can be imported by package name. For example,
+with `tensor = { path = "../tensor" }` in `[dependencies]` and
+`entry = "src/lib.cy"` in the tensor package, `import tensor as t;` binds its
+public entry module to `t`. Internal modules remain available through qualified
+imports such as `tensor.backend.provider`.
+
 The current implemented command set is:
 
 ```text

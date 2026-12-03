@@ -199,6 +199,7 @@ Canonical import forms:
 ```cyna
 import std.io;
 import std.io as console_io;
+import tensor as t; // a dependency's declared entry module
 
 import { FsError, read_file } from std.fs;
 import { dirname as parent_dir, join as join_paths } from std.path;
@@ -220,6 +221,9 @@ Import behavior:
 2. the default local name is the final path segment
 3. `import module.path as local_name;` gives that namespace a different local
    name
+   A package name alone resolves to its declared `entry` when that package is
+   listed in the project's dependencies. For example, `import tensor as t;`
+   binds the entry module to `t`.
 4. `import { name } from module.path;` imports a specific exported declaration
    into the current scope
 5. `import { name as local_name } from module.path;` imports a specific
