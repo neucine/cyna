@@ -2,6 +2,32 @@ const std = @import("std");
 
 const backend_support = @import("support.zig");
 
+test "Darwin C callback adapter bridges two-word struct arguments" {
+    const source =
+        \\c struct Pair { left: c_llong; right: c_llong; }
+        \\type Callback = c fn (*c_void, Pair, c_int, *const Pair): Pair;
+        \\fn callback(context: *c_void, value: Pair, count: c_int, values: *const Pair): Pair {
+        \\    return value;
+        \\}
+        \\fn main(): i32 {
+        \\    const selected: Callback = callback;
+        \\    return 0;
+        \\}
+    ;
+
+    const text = try backend_support.lowerLlvmTextWithTarget(
+        std.testing.allocator,
+        "darwin_c_callback_pair.cy",
+        source,
+        "aarch64-apple-darwin",
+    );
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "[2 x i64] %abi_arg1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "store [2 x i64] %abi_arg1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "%arg1 = load { i64, i64 }") != null);
+}
+
 test "LLVM uses selected target C integer widths in C ABI signatures and cstruct fields" {
     const source =
         \\c struct Pair {

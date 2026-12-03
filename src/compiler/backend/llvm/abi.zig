@@ -3,6 +3,7 @@ const common = @import("common.zig");
 const types = @import("types.zig");
 const lir = @import("../../lower/lir.zig");
 const target_info = @import("../../target.zig");
+const generated_names = @import("../../generated_names.zig");
 
 pub const Error = common.Error;
 
@@ -168,7 +169,8 @@ pub fn publicCallableBoundaryType(
 }
 
 pub fn needsExportValueBridge(function: lir.Function) bool {
-    return function.calling_convention == .c and function.is_export;
+    return function.calling_convention == .c and
+        (function.is_export or std.mem.startsWith(u8, function.name, generated_names.c_abi_adapter_prefix));
 }
 
 pub fn needsExternImportValueBridge(function: lir.Function) bool {
