@@ -1,3 +1,5 @@
+//! GPIO pin state and protocols.
+
 import std.embedded.hal;
 
 pub enum PinState {

@@ -169,6 +169,50 @@ Use escaped identifiers sparingly. They currently accept ASCII letters, digits,
 `_`, and `$`; normal Cyna source should still follow the naming conventions in
 section 25.3.
 
+### 2.2 Documentation Comments
+
+Cyna uses two doc-comment forms:
+
+```cyna
+//! Module documentation.
+
+/// A documented declaration.
+pub fn parse(text: string): Value!Error {
+    ...
+}
+```
+
+- `///` documents the declaration, field, enum case, union payload, protocol
+  member, associated type, or inherent method that follows it.
+- `//!` documents the module. It must appear before the first source token,
+  after any license or other non-doc header.
+- Plain `//` is an implementation comment. It never appears in generated
+  documentation.
+- Comments beginning with `////` are not doc comments.
+
+A doc block must be contiguous and immediately above its declaration. A blank
+line or a non-doc comment between the block and the declaration prevents
+attachment. One space after the marker is removed; further indentation and
+spacing belong to the Markdown body.
+
+Doc bodies use Markdown. The first paragraph is the summary. Use the headings
+`# Errors`, `# Panics`, `# Safety`, and `# Examples` when they apply. Fenced
+`cyna` examples show intended use. Doc comments do not define parameter,
+return, or tag syntax; the declaration signature remains the source of truth.
+
+Doc comments do not affect parsing, types, layout, or code generation. Cyna
+accepts them on private declarations as well as public ones. Documentation
+generation defaults to the public API: public functions, globals, type
+aliases, distinct types, structs, enums, flags, unions, protocols, public
+fields, public inherent methods, and members exposed by a public type or
+protocol. A private declaration is included only when explicitly requested.
+LSP hover may show doc comments for private symbols in their own module.
+
+`cyna doc` renders this format as Markdown. It documents one source file or
+every module declared by a package's `cyna.toml`. The default output contains
+the public API. `--include-private` adds private declarations and members for
+internal reference.
+
 ## 3. Modules
 
 Cyna uses modules instead of header files.
@@ -6684,6 +6728,7 @@ cyna run
 cyna test
 cyna check
 cyna fmt
+cyna doc
 cyna clean
 cyna install
 cyna package
@@ -6696,7 +6741,10 @@ normalization, including directly repeated simple struct construction types and
 redundant checked integer casts used as a complete index-hook key expression.
 It preserves comments and literal text; `--check` reports differences without
 writing. See `BUILD.md` for traversal, normalization scope, and exit statuses.
-`cyna doc` remains a reserved tooling direction, not an implemented v1 command.
+`cyna doc [path] [--output <path>] [--title <text>] [--include-private] [--check]`
+renders source doc comments as Markdown. A package directory with `cyna.toml`
+is documented module by module in manifest order. `--check` verifies that the
+file named by `--output` matches the generated documentation.
 
 ## 26. Example Program
 

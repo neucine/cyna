@@ -1,3 +1,5 @@
+//! SHA-256 and HMAC-SHA-256 helpers.
+
 // SHA-256 and HMAC-SHA-256 consume bytes and write a 32-byte digest.
 extern {
     c fn sha256_raw(data: []const u8, output: []u8): void;

@@ -1,3 +1,5 @@
+//! Files, directories, metadata, and filesystem traversal.
+
 import std.io;
 
 pub enum FsError: i32 {

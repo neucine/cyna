@@ -1,3 +1,5 @@
+//! Readers, writers, and process standard streams.
+
 pub type WriterWriteFn = c fn (*c_char, c_llong, ?*c_void): c_llong;
 pub type ReaderReadFn = c fn (*c_char, c_llong, ?*c_void): c_llong;
 

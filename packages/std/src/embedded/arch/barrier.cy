@@ -1,3 +1,5 @@
+//! Compiler and memory barriers.
+
 pub fn compiler_fence(): void {
     unchecked {
         asm volatile {

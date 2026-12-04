@@ -2,6 +2,7 @@ const std = @import("std");
 const analysis = @import("analysis.zig");
 const compat = @import("../compat.zig");
 const compiler_diagnostics = @import("../compiler/diagnostics.zig");
+const doc_comments = @import("../compiler/doc_comments.zig");
 const loader = @import("../compiler/loader.zig");
 const lexer = @import("../compiler/lexer/lexer.zig");
 const parser = @import("../compiler/parser/parser.zig");
@@ -104,7 +105,7 @@ pub fn hoverFromProgramJson(
     const word = wordAtPosition(text, line, character) orelse return try allocator.dupe(u8, "null");
     const info = findHoverInfo(allocator, program, word.text) orelse return try allocator.dupe(u8, "null");
     defer info.deinit(allocator);
-    return try buildHoverResponseJson(allocator, word, info.detail, info.help);
+    return try buildHoverResponseJson(allocator, word, info);
 }
 
 pub fn hoverFromSemanticSnapshotJson(
@@ -125,13 +126,13 @@ pub fn hoverFromSemanticSnapshotJson(
         const current_module_name = snapshot.current_module_name orelse loaded.root_module_name;
         if (findLoadedHoverInfo(allocator, loaded, current_module_name, qualifier, word.text)) |info| {
             defer info.deinit(allocator);
-            return try buildHoverResponseJson(allocator, word, info.detail, info.help);
+            return try buildHoverResponseJson(allocator, word, info);
         }
     }
     if (fallback_program) |program| {
         if (findHoverInfo(allocator, program, word.text)) |info| {
             defer info.deinit(allocator);
-            return try buildHoverResponseJson(allocator, word, info.detail, info.help);
+            return try buildHoverResponseJson(allocator, word, info);
         }
     }
     return try allocator.dupe(u8, "null");
@@ -175,7 +176,7 @@ pub fn hoverJsonLoaded(
     const info = findLoadedHoverInfo(allocator, loaded, current_module_name, qualifier, word.text) orelse
         return try hoverJson(allocator, path, text, line, character);
     defer info.deinit(allocator);
-    return try buildHoverResponseJson(allocator, word, info.detail, info.help);
+    return try buildHoverResponseJson(allocator, word, info);
 }
 
 pub fn definitionJson(
@@ -390,10 +391,12 @@ const LoadedDefinitionLocation = struct {
 const HoverInfo = struct {
     detail: []u8,
     help: ?[]u8 = null,
+    doc: ?[]u8 = null,
 
     fn deinit(self: HoverInfo, allocator: std.mem.Allocator) void {
         allocator.free(self.detail);
         if (self.help) |help| allocator.free(help);
+        if (self.doc) |doc| allocator.free(doc);
     }
 };
 
@@ -728,35 +731,36 @@ fn findLoadedModuleLocalHoverInfo(
     module_name: []const u8,
     name: []const u8,
 ) ?HoverInfo {
+    const module_source = loadedSourceForModule(loaded, module_name);
     for (loaded.program.aliases) |decl| {
         if (std.mem.eql(u8, decl.module_name, module_name) and std.mem.eql(u8, decl.name, name)) {
-            return makeHoverInfo(allocator, formatTypeAlias(allocator, decl) catch return null, hoverHelpForTypeAlias(allocator, decl) catch null);
+            return makeHoverInfoWithDoc(allocator, formatTypeAlias(allocator, decl) catch return null, hoverHelpForTypeAlias(allocator, decl) catch null, module_source, decl.doc);
         }
     }
     for (loaded.program.globals) |decl| {
         if (std.mem.eql(u8, decl.module_name, module_name) and std.mem.eql(u8, decl.name, name)) {
-            return makeHoverInfo(allocator, formatGlobal(allocator, decl) catch return null, hoverHelpForGlobal(allocator, decl) catch null);
+            return makeHoverInfoWithDoc(allocator, formatGlobal(allocator, decl) catch return null, hoverHelpForGlobal(allocator, decl) catch null, module_source, decl.doc);
         }
     }
     for (loaded.program.enums) |decl| {
         if (!std.mem.eql(u8, decl.module_name, module_name)) continue;
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "enum {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "enum {s}", .{decl.name}) catch return null, null, module_source, decl.doc);
         for (decl.cases) |case_decl| {
-            if (std.mem.eql(u8, case_decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "{s}.{s}", .{ decl.name, case_decl.name }) catch return null, null);
+            if (std.mem.eql(u8, case_decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "{s}.{s}", .{ decl.name, case_decl.name }) catch return null, null, module_source, case_decl.doc);
         }
     }
     for (loaded.program.unions) |decl| {
         if (!std.mem.eql(u8, decl.module_name, module_name)) continue;
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "union {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "union {s}", .{decl.name}) catch return null, null, module_source, decl.doc);
         for (decl.fields) |field| {
-            if (std.mem.eql(u8, field.name, name)) return makeHoverInfo(allocator, formatUnionField(allocator, decl.name, field) catch return null, hoverHelpForUnionField(allocator, field) catch null);
+            if (std.mem.eql(u8, field.name, name)) return makeHoverInfoWithDoc(allocator, formatUnionField(allocator, decl.name, field) catch return null, hoverHelpForUnionField(allocator, field) catch null, module_source, field.doc);
         }
     }
     for (loaded.program.protocols) |decl| {
         if (!std.mem.eql(u8, decl.module_name, module_name)) continue;
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "protocol {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "protocol {s}", .{decl.name}) catch return null, null, module_source, decl.doc);
         for (decl.methods) |method| {
-            if (std.mem.eql(u8, method.name, name)) return makeHoverInfo(allocator, formatProtocolMethod(allocator, decl.name, method) catch return null, hoverHelpForProtocolMethod(allocator, method) catch null);
+            if (std.mem.eql(u8, method.name, name)) return makeHoverInfoWithDoc(allocator, formatProtocolMethod(allocator, decl.name, method) catch return null, hoverHelpForProtocolMethod(allocator, method) catch null, module_source, method.doc);
             for (method.params) |param| {
                 if (std.mem.eql(u8, param.name, name)) return makeHoverInfo(allocator, formatParam(allocator, param) catch return null, hoverHelpForParam(allocator, param) catch null);
             }
@@ -764,12 +768,12 @@ fn findLoadedModuleLocalHoverInfo(
     }
     for (loaded.program.structs) |decl| {
         if (!std.mem.eql(u8, decl.module_name, module_name)) continue;
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "struct {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "struct {s}", .{decl.name}) catch return null, null, module_source, decl.doc);
         for (decl.fields) |field| {
-            if (std.mem.eql(u8, field.name, name)) return makeHoverInfo(allocator, formatField(allocator, field) catch return null, hoverHelpForField(allocator, field) catch null);
+            if (std.mem.eql(u8, field.name, name)) return makeHoverInfoWithDoc(allocator, formatField(allocator, field) catch return null, hoverHelpForField(allocator, field) catch null, module_source, field.doc);
         }
         for (decl.methods) |method| {
-            if (std.mem.eql(u8, method.name, name)) return makeHoverInfo(allocator, formatMethod(allocator, decl.name, method) catch return null, hoverHelpForFunction(allocator, method) catch null);
+            if (std.mem.eql(u8, method.name, name)) return makeHoverInfoWithDoc(allocator, formatMethod(allocator, decl.name, method) catch return null, hoverHelpForFunction(allocator, method) catch null, module_source, method.doc);
             for (method.params) |param| {
                 if (std.mem.eql(u8, param.name, name)) return makeHoverInfo(allocator, formatParam(allocator, param) catch return null, hoverHelpForParam(allocator, param) catch null);
             }
@@ -777,7 +781,7 @@ fn findLoadedModuleLocalHoverInfo(
     }
     for (loaded.program.functions) |decl| {
         if (std.mem.eql(u8, decl.module_name, module_name) and std.mem.eql(u8, decl.name, name)) {
-            return makeHoverInfo(allocator, formatFunction(allocator, decl) catch return null, hoverHelpForFunction(allocator, decl) catch null);
+            return makeHoverInfoWithDoc(allocator, formatFunction(allocator, decl) catch return null, hoverHelpForFunction(allocator, decl) catch null, module_source, decl.doc);
         }
         if (std.mem.eql(u8, decl.module_name, module_name)) {
             for (decl.params) |param| {
@@ -991,47 +995,48 @@ fn appendLocationJson(
 }
 
 fn findHoverInfo(allocator: std.mem.Allocator, program: ast.Program, name: []const u8) ?HoverInfo {
+    const source = program.source;
     for (program.aliases) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, formatTypeAlias(allocator, decl) catch return null, hoverHelpForTypeAlias(allocator, decl) catch null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, formatTypeAlias(allocator, decl) catch return null, hoverHelpForTypeAlias(allocator, decl) catch null, source, decl.doc);
     }
     for (program.globals) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, formatGlobal(allocator, decl) catch return null, hoverHelpForGlobal(allocator, decl) catch null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, formatGlobal(allocator, decl) catch return null, hoverHelpForGlobal(allocator, decl) catch null, source, decl.doc);
     }
     for (program.enums) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "enum {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "enum {s}", .{decl.name}) catch return null, null, source, decl.doc);
         for (decl.cases) |case_decl| {
-            if (std.mem.eql(u8, case_decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "{s}.{s}", .{ decl.name, case_decl.name }) catch return null, null);
+            if (std.mem.eql(u8, case_decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "{s}.{s}", .{ decl.name, case_decl.name }) catch return null, null, source, case_decl.doc);
         }
     }
     for (program.unions) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "union {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "union {s}", .{decl.name}) catch return null, null, source, decl.doc);
         for (decl.fields) |field| {
-            if (std.mem.eql(u8, field.name, name)) return makeHoverInfo(allocator, formatUnionField(allocator, decl.name, field) catch return null, hoverHelpForUnionField(allocator, field) catch null);
+            if (std.mem.eql(u8, field.name, name)) return makeHoverInfoWithDoc(allocator, formatUnionField(allocator, decl.name, field) catch return null, hoverHelpForUnionField(allocator, field) catch null, source, field.doc);
         }
     }
     for (program.protocols) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "protocol {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "protocol {s}", .{decl.name}) catch return null, null, source, decl.doc);
         for (decl.methods) |method| {
-            if (std.mem.eql(u8, method.name, name)) return makeHoverInfo(allocator, formatProtocolMethod(allocator, decl.name, method) catch return null, hoverHelpForProtocolMethod(allocator, method) catch null);
+            if (std.mem.eql(u8, method.name, name)) return makeHoverInfoWithDoc(allocator, formatProtocolMethod(allocator, decl.name, method) catch return null, hoverHelpForProtocolMethod(allocator, method) catch null, source, method.doc);
             for (method.params) |param| {
                 if (std.mem.eql(u8, param.name, name)) return makeHoverInfo(allocator, formatParam(allocator, param) catch return null, hoverHelpForParam(allocator, param) catch null);
             }
         }
     }
     for (program.structs) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, std.fmt.allocPrint(allocator, "struct {s}", .{decl.name}) catch return null, null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "struct {s}", .{decl.name}) catch return null, null, source, decl.doc);
         for (decl.fields) |field| {
-            if (std.mem.eql(u8, field.name, name)) return makeHoverInfo(allocator, formatField(allocator, field) catch return null, hoverHelpForField(allocator, field) catch null);
+            if (std.mem.eql(u8, field.name, name)) return makeHoverInfoWithDoc(allocator, formatField(allocator, field) catch return null, hoverHelpForField(allocator, field) catch null, source, field.doc);
         }
         for (decl.methods) |method| {
-            if (std.mem.eql(u8, method.name, name)) return makeHoverInfo(allocator, formatMethod(allocator, decl.name, method) catch return null, hoverHelpForFunction(allocator, method) catch null);
+            if (std.mem.eql(u8, method.name, name)) return makeHoverInfoWithDoc(allocator, formatMethod(allocator, decl.name, method) catch return null, hoverHelpForFunction(allocator, method) catch null, source, method.doc);
             for (method.params) |param| {
                 if (std.mem.eql(u8, param.name, name)) return makeHoverInfo(allocator, formatParam(allocator, param) catch return null, hoverHelpForParam(allocator, param) catch null);
             }
         }
     }
     for (program.functions) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfo(allocator, formatFunction(allocator, decl) catch return null, hoverHelpForFunction(allocator, decl) catch null);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, formatFunction(allocator, decl) catch return null, hoverHelpForFunction(allocator, decl) catch null, source, decl.doc);
         for (decl.params) |param| {
             if (std.mem.eql(u8, param.name, name)) return makeHoverInfo(allocator, formatParam(allocator, param) catch return null, hoverHelpForParam(allocator, param) catch null);
         }
@@ -1043,18 +1048,38 @@ fn makeHoverInfo(_: std.mem.Allocator, detail: []u8, help: ?[]u8) HoverInfo {
     return .{ .detail = detail, .help = help };
 }
 
+fn makeHoverInfoWithDoc(
+    allocator: std.mem.Allocator,
+    detail: []u8,
+    help: ?[]u8,
+    source: ?[]const u8,
+    span: ?doc_comments.Span,
+) HoverInfo {
+    return .{
+        .detail = detail,
+        .help = help,
+        .doc = if (source) |text| if (span) |doc_span| doc_comments.render(allocator, text, doc_span) catch null else null else null,
+    };
+}
+
+fn loadedSourceForModule(loaded: loader.LoadedProgram, module_name: []const u8) ?[]const u8 {
+    for (loaded.module_names, loaded.sources) |name, source| {
+        if (std.mem.eql(u8, name, module_name)) return source;
+    }
+    return null;
+}
+
 fn buildHoverResponseJson(
     allocator: std.mem.Allocator,
     word: HoverWord,
-    detail: []const u8,
-    help: ?[]const u8,
+    info: HoverInfo,
 ) ![]u8 {
-    const markdown = if (help) |note|
-        try std.fmt.allocPrint(allocator, "```cyna\n{s}\n```\n\n{s}", .{ detail, note })
-    else
-        try std.fmt.allocPrint(allocator, "```cyna\n{s}\n```", .{detail});
-    defer allocator.free(markdown);
-    return try buildHoverResponseFromMarkdownJson(allocator, word, markdown);
+    var markdown: std.ArrayListUnmanaged(u8) = .empty;
+    defer markdown.deinit(allocator);
+    try markdown.print(allocator, "```cyna\n{s}\n```", .{info.detail});
+    if (info.doc) |doc| try markdown.print(allocator, "\n\n{s}", .{doc});
+    if (info.help) |note| try markdown.print(allocator, "\n\n{s}", .{note});
+    return try buildHoverResponseFromMarkdownJson(allocator, word, markdown.items);
 }
 
 fn buildHoverResponseFromMarkdownJson(

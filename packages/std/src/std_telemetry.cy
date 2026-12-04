@@ -1,3 +1,5 @@
+//! Metrics, spans, and telemetry export hooks.
+
 import { monotonic_ns } from std.time;
 
 pub enum MetricKind: i32 {

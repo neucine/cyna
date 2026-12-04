@@ -115,6 +115,58 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    if (std.mem.eql(u8, command, "doc")) {
+        if (argsRequestHelp(args[2..])) {
+            std.debug.print("{s}", .{help.doc_usage});
+            return;
+        }
+        var options: commands.doc.Options = .{};
+        var input_path: ?[]const u8 = null;
+        var index: usize = 2;
+        while (index < args.len) : (index += 1) {
+            const arg = args[index];
+            if (std.mem.eql(u8, arg, "--output")) {
+                index += 1;
+                if (index >= args.len) {
+                    try diagnostic_context.emitPath(".", "doc --output requires a path");
+                    process_exit_code = 1;
+                    return;
+                }
+                options.output_path = args[index];
+            } else if (std.mem.eql(u8, arg, "--title")) {
+                index += 1;
+                if (index >= args.len) {
+                    try diagnostic_context.emitPath(".", "doc --title requires text");
+                    process_exit_code = 1;
+                    return;
+                }
+                options.title = args[index];
+            } else if (std.mem.eql(u8, arg, "--include-private")) {
+                options.include_private = true;
+            } else if (std.mem.eql(u8, arg, "--check")) {
+                options.check = true;
+            } else if (std.mem.startsWith(u8, arg, "-")) {
+                try diagnostic_context.emitPath(arg, "unknown doc option");
+                process_exit_code = 1;
+                return;
+            } else if (input_path == null) {
+                input_path = arg;
+            } else {
+                try diagnostic_context.emitPath(arg, "doc accepts at most one input path");
+                process_exit_code = 1;
+                return;
+            }
+        }
+        process_exit_code = commands.doc.docCommand(allocator, input_path, options, &diagnostic_context) catch |err| {
+            if (diagnostic_sink.records.items.len != 0) {
+                process_exit_code = 1;
+                return;
+            }
+            return err;
+        };
+        return;
+    }
+
     if (std.mem.eql(u8, command, "build")) {
         const split = cli.splitPathAndArgs(args[2..]);
         if (argsRequestHelp(split.rest)) {

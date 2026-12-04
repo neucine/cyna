@@ -6,9 +6,10 @@ Initial VS Code language support for Cyna.
 
 - `.cy` file association
 - TextMate syntax highlighting for current Cyna syntax
+- Distinct highlighting for `///` declaration docs and `//!` module docs
 - Compiler-backed diagnostics on open and save
 - Go-to definition for same-file symbols plus imported module namespaces and selected imported public declarations
-- Hover for same-file declarations, simple inferred local types, imported module namespaces, and selected imported public declarations
+- Hover for same-file declarations, declaration docs through the language server, simple inferred local types, imported module namespaces, and selected imported public declarations
 - Symbol completion for visible names, imported module namespaces, selected imported public declarations, and core language keywords
 - Same-file document highlights for symbol occurrences in scope
 - Same-file find references

@@ -97,6 +97,10 @@
           "link": "/std-runtime-api.html"
         },
         {
+          "text": "Generated API",
+          "link": "/std-api.html"
+        },
+        {
           "text": "Language and prelude",
           "link": "/std-prelude.html"
         },

@@ -20,6 +20,32 @@
     "comments": {
       "patterns": [
         {
+          "name": "comment.line.documentation.cyna",
+          "begin": "(^\\s*)(///)(?!/)",
+          "end": "$",
+          "captures": {
+            "2": { "name": "punctuation.definition.comment.documentation.cyna" }
+          },
+          "patterns": [
+            {
+              "name": "markup.heading.documentation.cyna",
+              "match": "(^\\s*///)\\s*(#+)\\s+(Errors|Panics|Safety|Examples)\\b",
+              "captures": {
+                "2": { "name": "punctuation.definition.heading.cyna" },
+                "3": { "name": "entity.name.section.documentation.cyna" }
+              }
+            }
+          ]
+        },
+        {
+          "name": "comment.line.module-documentation.cyna",
+          "begin": "(^\\s*)(//!)",
+          "end": "$",
+          "captures": {
+            "2": { "name": "punctuation.definition.comment.documentation.cyna" }
+          }
+        },
+        {
           "name": "comment.line.double-slash.cyna",
           "match": "//.*$"
         }

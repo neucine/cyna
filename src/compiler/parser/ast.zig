@@ -1,4 +1,5 @@
 const std = @import("std");
+const doc_comments = @import("../doc_comments.zig");
 const lexer = @import("../lexer/token.zig");
 
 pub const Program = struct {
@@ -16,6 +17,7 @@ pub const Program = struct {
     structs: []StructDecl,
     functions: []Function,
     tests: []InlineTest,
+    module_doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: Program, allocator: std.mem.Allocator) void {
         for (self.imports) |decl| decl.deinit(allocator);
@@ -48,6 +50,7 @@ pub const Program = struct {
 pub const ModuleInfo = struct {
     name: []const u8,
     source_path: []const u8 = "",
+    doc: ?doc_comments.Span = null,
     autoload: bool = false,
     /// Set only by the package loader for modules shipped with the compiler.
     /// Source text cannot grant itself this authority.
@@ -93,6 +96,7 @@ pub const TypeAlias = struct {
     is_pub: bool,
     is_distinct: bool,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: TypeAlias, allocator: std.mem.Allocator) void {
         for (self.type_params) |param| param.deinit(allocator);
@@ -114,6 +118,7 @@ pub const Global = struct {
     init: ?*Expr,
     owns_name: bool = false,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: Global, allocator: std.mem.Allocator) void {
         if (self.owns_name) allocator.free(self.name);
@@ -128,6 +133,7 @@ pub const AsmConst = struct {
     abi_name: ?[]const u8 = null,
     type_name: TypeName,
     init: *Expr,
+    doc: ?doc_comments.Span = null,
     name_token: lexer.Token,
 
     pub fn deinit(self: AsmConst, allocator: std.mem.Allocator) void {
@@ -213,6 +219,7 @@ pub const EnumDecl = struct {
     is_pub: bool,
     owns_name: bool = false,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: EnumDecl, allocator: std.mem.Allocator) void {
         if (self.owns_name) allocator.free(self.name);
@@ -224,6 +231,7 @@ pub const EnumCase = struct {
     name: []const u8,
     value: ?i64,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 };
 
 pub const EnumLayout = enum {
@@ -251,6 +259,7 @@ pub const UnionDecl = struct {
     variants: []TypeName = &.{},
     is_pub: bool,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: UnionDecl, allocator: std.mem.Allocator) void {
         for (self.fields) |field| field.deinit(allocator);
@@ -267,6 +276,7 @@ pub const ProtocolDecl = struct {
     methods: []ProtocolMethod,
     is_pub: bool,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: ProtocolDecl, allocator: std.mem.Allocator) void {
         allocator.free(self.associated_types);
@@ -278,6 +288,7 @@ pub const ProtocolDecl = struct {
 pub const AssociatedTypeDecl = struct {
     name: []const u8,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 };
 
 pub const AssociatedTypeBinding = struct {
@@ -295,6 +306,7 @@ pub const ProtocolMethod = struct {
     params: []Param,
     return_type: ?TypeName,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: ProtocolMethod, allocator: std.mem.Allocator) void {
         for (self.params) |param| param.deinit(allocator);
@@ -315,6 +327,7 @@ pub const ImplDecl = struct {
     associated_types: []AssociatedTypeBinding,
     methods: []Function,
     token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: ImplDecl, allocator: std.mem.Allocator) void {
         for (self.type_params) |param| param.deinit(allocator);
@@ -333,6 +346,7 @@ pub const UnionField = struct {
     name: []const u8,
     type_name: ?TypeName,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: UnionField, allocator: std.mem.Allocator) void {
         if (self.type_name) |type_name| type_name.deinit(allocator);
@@ -358,6 +372,7 @@ pub const StructDecl = struct {
     is_owned_value: bool = false,
     owns_name: bool = false,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: StructDecl, allocator: std.mem.Allocator) void {
         if (self.owns_name) allocator.free(self.name);
@@ -376,6 +391,7 @@ pub const FieldDecl = struct {
     default_value: ?*Expr = null,
     is_pub: bool,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: FieldDecl, allocator: std.mem.Allocator) void {
         self.type_name.deinit(allocator);
@@ -432,6 +448,7 @@ pub const Function = struct {
     is_concurrency_trusted_extern: bool = false,
     calling_convention: CallingConvention,
     name_token: lexer.Token,
+    doc: ?doc_comments.Span = null,
 
     pub fn deinit(self: Function, allocator: std.mem.Allocator) void {
         for (self.type_params) |param| param.deinit(allocator);

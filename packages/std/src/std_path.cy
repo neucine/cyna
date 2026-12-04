@@ -1,3 +1,5 @@
+//! Host path string manipulation.
+
 pub enum PathError: i32 {
     incompatible_roots = 0,
     unsupported_path,

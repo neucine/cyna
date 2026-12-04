@@ -9,6 +9,9 @@ Only public APIs are documented here. Compiler internals, runtime bridge
 symbols, private helper functions, private struct fields, and implementation-only
 handle types are excluded.
 
+For a complete signature list generated directly from the bundled sources, see
+the [generated standard library API](std/API.md).
+
 Use the table below when you know the job but not the module. If you already
 know the module, open it from the API Reference sidebar.
 

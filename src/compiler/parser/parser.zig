@@ -1,5 +1,6 @@
 const std = @import("std");
 const language_contracts = @import("../language_contracts.zig");
+const doc_comments = @import("../doc_comments.zig");
 const ast = @import("ast.zig");
 const diagnostics = @import("../diagnostics.zig");
 const lexer = @import("../lexer/token.zig");
@@ -88,6 +89,7 @@ const Parser = struct {
     };
 
     fn parseProgram(self: *Parser) ParseError!ast.Program {
+        const module_doc = doc_comments.moduleSpan(self.source, self.peek().offset);
         errdefer {
             for (self.imports.items) |decl| decl.deinit(self.allocator);
             self.imports.deinit(self.allocator);
@@ -229,12 +231,18 @@ const Parser = struct {
             .structs = structs,
             .functions = functions,
             .tests = tests,
+            .module_doc = module_doc,
         };
     }
 
     const max_recovered_errors: usize = 8;
 
+    fn leadingDoc(self: *Parser) ?doc_comments.Span {
+        return doc_comments.outerSpan(self.source, self.peek().offset);
+    }
+
     fn parseTopLevelDeclaration(self: *Parser) ParseError!void {
+        const doc = self.leadingDoc();
         var attrs = try self.parseDeclAttrs();
         const is_pub = self.match(.keyword_pub);
         if (is_pub) attrs = try self.parseDeclAttrsInto(attrs);
@@ -243,47 +251,47 @@ const Parser = struct {
 
         if (self.match(.keyword_type)) {
             try self.rejectAttrs(attrs, "type aliases");
-            return self.parseTypeAlias(is_pub);
+            return self.parseTypeAlias(is_pub, doc);
         }
-        if (self.match(.keyword_const)) return self.parseGlobalWithAttrs(false, is_pub, attrs);
-        if (self.match(.keyword_var)) return self.parseGlobalWithAttrs(true, is_pub, attrs);
+        if (self.match(.keyword_const)) return self.parseGlobalWithAttrs(false, is_pub, attrs, doc);
+        if (self.match(.keyword_var)) return self.parseGlobalWithAttrs(true, is_pub, attrs, doc);
         if (self.check(.identifier) and std.mem.eql(u8, self.peek().lexeme, "c")) {
             switch (self.peekAhead(1).tag) {
                 .keyword_enum => {
                     _ = self.advance();
                     _ = self.advance();
                     try self.rejectAttrs(attrs, "enums");
-                    return self.parseEnum(.c, is_pub);
+                    return self.parseEnum(.c, is_pub, doc);
                 },
                 .keyword_union => {
                     _ = self.advance();
                     _ = self.advance();
                     try self.rejectAttrs(attrs, "unions");
-                    return self.parseUnion(.c, is_pub);
+                    return self.parseUnion(.c, is_pub, doc);
                 },
                 .keyword_struct => {
                     _ = self.advance();
                     _ = self.advance();
-                    return self.parseStructWithAttrs(.c, is_pub, attrs);
+                    return self.parseStructWithAttrs(.c, is_pub, attrs, doc);
                 },
                 else => {},
             }
         }
         if (self.match(.keyword_enum)) {
             try self.rejectAttrs(attrs, "enums");
-            return self.parseEnum(.normal, is_pub);
+            return self.parseEnum(.normal, is_pub, doc);
         }
         if (self.match(.keyword_flags)) {
             try self.rejectAttrs(attrs, "flags");
-            return self.parseEnum(.flags, is_pub);
+            return self.parseEnum(.flags, is_pub, doc);
         }
         if (self.match(.keyword_union)) {
             try self.rejectAttrs(attrs, "unions");
-            return self.parseUnion(.normal, is_pub);
+            return self.parseUnion(.normal, is_pub, doc);
         }
         if (self.match(.keyword_protocol)) {
             try self.rejectAttrs(attrs, "protocols");
-            return self.parseProtocol(is_pub);
+            return self.parseProtocol(is_pub, doc);
         }
         if (self.match(.keyword_impl)) {
             try self.rejectAttrs(attrs, "impl declarations");
@@ -291,9 +299,9 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, self.previous(), "`pub impl` is not supported", .{});
                 return ParseError.ParseFailed;
             }
-            return self.parseImpl();
+            return self.parseImpl(doc);
         }
-        if (self.match(.keyword_struct)) return self.parseStructWithAttrs(.normal, is_pub, attrs);
+        if (self.match(.keyword_struct)) return self.parseStructWithAttrs(.normal, is_pub, attrs, doc);
         if (self.match(.keyword_packed)) {
             if (attrs.concurrency_shareable and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_trusted_extern)) {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.shareable` is not supported on packed structs", .{});
@@ -301,14 +309,14 @@ const Parser = struct {
             }
             try self.rejectAttrs(attrs, "structs");
             _ = try self.expect(.keyword_struct, "expected `struct` after `packed`");
-            return self.parseStruct(.@"packed", is_pub, .{});
+            return self.parseStruct(.@"packed", is_pub, .{}, doc);
         }
-        if (self.match(.keyword_extern)) return self.parseExternDecl(is_pub, attrs);
+        if (self.match(.keyword_extern)) return self.parseExternDecl(is_pub, attrs, doc);
         if (self.match(.keyword_export)) {
             try self.rejectAttrs(attrs, "`export` declarations");
-            return self.parseExportDecl(is_pub);
+            return self.parseExportDecl(is_pub, doc);
         }
-        if (self.match(.keyword_fn)) return self.parseFunctionWithAttrs(null, is_pub, attrs);
+        if (self.match(.keyword_fn)) return self.parseFunctionWithAttrs(null, is_pub, attrs, doc);
         if (self.match(.keyword_test)) {
             try self.rejectAttrs(attrs, "tests");
             if (is_pub) {
@@ -678,7 +686,7 @@ const Parser = struct {
         }
     }
 
-    fn parseTypeAlias(self: *Parser, is_pub: bool) ParseError!void {
+    fn parseTypeAlias(self: *Parser, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected type alias name");
         const type_params = try self.parseGenericParams();
         errdefer {
@@ -697,6 +705,7 @@ const Parser = struct {
             .is_pub = is_pub,
             .is_distinct = is_distinct,
             .name_token = name,
+            .doc = doc,
         }) catch |err| {
             target.deinit(self.allocator);
             return err;
@@ -759,11 +768,11 @@ const Parser = struct {
         });
     }
 
-    fn parseEnum(self: *Parser, layout: ast.EnumLayout, is_pub: bool) ParseError!void {
-        try self.parseEnumInNamespace(null, layout, is_pub);
+    fn parseEnum(self: *Parser, layout: ast.EnumLayout, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
+        try self.parseEnumInNamespace(null, layout, is_pub, doc);
     }
 
-    fn parseEnumInNamespace(self: *Parser, owner_name: ?[]const u8, layout: ast.EnumLayout, is_pub: bool) ParseError!void {
+    fn parseEnumInNamespace(self: *Parser, owner_name: ?[]const u8, layout: ast.EnumLayout, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected enum name");
         const stored_name = if (owner_name) |owner|
             try std.fmt.allocPrint(self.allocator, "{s}${s}", .{ owner, name.lexeme })
@@ -788,6 +797,7 @@ const Parser = struct {
         errdefer cases.deinit(self.allocator);
 
         while (!self.check(.r_brace) and !self.check(.eof)) {
+            const case_doc = self.leadingDoc();
             const case_name = try self.expect(.identifier, "expected enum case name");
             const value: ?i64 = if (self.match(.equal)) blk: {
                 const value_token = try self.expect(.int_lit, "expected enum case integer value");
@@ -800,6 +810,7 @@ const Parser = struct {
                 .name = case_name.lexeme,
                 .value = value,
                 .name_token = case_name,
+                .doc = case_doc,
             });
 
             if (self.match(.comma) or self.match(.semicolon)) continue;
@@ -819,10 +830,11 @@ const Parser = struct {
             .is_pub = is_pub,
             .owns_name = owner_name != null,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseUnion(self: *Parser, layout: ast.UnionLayout, is_pub: bool) ParseError!void {
+    fn parseUnion(self: *Parser, layout: ast.UnionLayout, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected union name");
         if (self.match(.equal)) {
             if (layout == .c) {
@@ -849,6 +861,7 @@ const Parser = struct {
                 .variants = try variants.toOwnedSlice(self.allocator),
                 .is_pub = is_pub,
                 .name_token = name,
+                .doc = doc,
             });
             return;
         }
@@ -861,6 +874,7 @@ const Parser = struct {
         }
 
         while (!self.check(.r_brace) and !self.check(.eof)) {
+            const field_doc = self.leadingDoc();
             if (self.match(.keyword_pub)) {
                 try self.diagnostic_context.emitToken(self.path, self.previous(), "union cases cannot be marked `pub`; visibility applies to the union declaration", .{});
                 return ParseError.ParseFailed;
@@ -878,6 +892,7 @@ const Parser = struct {
                 .name = field_name.lexeme,
                 .type_name = type_name,
                 .name_token = field_name,
+                .doc = field_doc,
             });
         }
 
@@ -891,10 +906,11 @@ const Parser = struct {
             .variants = try self.allocator.alloc(ast.TypeName, 0),
             .is_pub = is_pub,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseProtocol(self: *Parser, is_pub: bool) ParseError!void {
+    fn parseProtocol(self: *Parser, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected protocol name");
         _ = try self.expect(.l_brace, "expected protocol body");
 
@@ -907,12 +923,14 @@ const Parser = struct {
         }
 
         while (!self.check(.r_brace) and !self.check(.eof)) {
+            const member_doc = self.leadingDoc();
             if (self.match(.keyword_type)) {
                 const associated_name = try self.expect(.identifier, "expected associated type name");
                 _ = try self.expect(.semicolon, "expected `;` after associated type");
                 try associated_types.append(self.allocator, .{
                     .name = associated_name.lexeme,
                     .name_token = associated_name,
+                    .doc = member_doc,
                 });
                 continue;
             }
@@ -931,6 +949,7 @@ const Parser = struct {
                 .params = params,
                 .return_type = return_type,
                 .name_token = method_name,
+                .doc = member_doc,
             });
         }
 
@@ -942,10 +961,11 @@ const Parser = struct {
             .methods = try methods.toOwnedSlice(self.allocator),
             .is_pub = is_pub,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseImpl(self: *Parser) ParseError!void {
+    fn parseImpl(self: *Parser, doc: ?doc_comments.Span) ParseError!void {
         const token = self.previous();
         const type_params = try self.parseGenericParams();
         errdefer {
@@ -973,6 +993,7 @@ const Parser = struct {
         if (!self.match(.semicolon)) {
             _ = try self.expect(.l_brace, "expected `{` or `;` after impl declaration");
             while (!self.check(.r_brace) and !self.check(.eof)) {
+                const member_doc = self.leadingDoc();
                 if (self.match(.keyword_pub)) {
                     try self.diagnostic_context.emitToken(self.path, self.previous(), "protocol implementation methods cannot be `pub`", .{});
                     return ParseError.ParseFailed;
@@ -991,7 +1012,7 @@ const Parser = struct {
                     continue;
                 }
                 _ = try self.expect(.keyword_fn, "expected protocol implementation method");
-                try methods.append(self.allocator, try self.parseFunctionDecl(method_owner, false, .cyna, false, false, false, false, true, null));
+                try methods.append(self.allocator, try self.parseFunctionDecl(method_owner, false, .cyna, false, false, false, false, true, null, member_doc));
             }
             _ = try self.expect(.r_brace, "expected `}` after impl body");
         }
@@ -1004,10 +1025,11 @@ const Parser = struct {
             .associated_types = try associated_types.toOwnedSlice(self.allocator),
             .methods = try methods.toOwnedSlice(self.allocator),
             .token = token,
+            .doc = doc,
         });
     }
 
-    fn parseGlobal(self: *Parser, is_mutable: bool, is_pub: bool) ParseError!void {
+    fn parseGlobal(self: *Parser, is_mutable: bool, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected global name");
         const type_name = if (self.match(.colon))
             try self.parseTypeName("expected global type")
@@ -1027,13 +1049,14 @@ const Parser = struct {
             .type_name = type_name,
             .init = init,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseGlobalWithAttrs(self: *Parser, is_mutable: bool, is_pub: bool, attrs: DeclAttrs) ParseError!void {
+    fn parseGlobalWithAttrs(self: *Parser, is_mutable: bool, is_pub: bool, attrs: DeclAttrs, doc: ?doc_comments.Span) ParseError!void {
         if (attrs.sequence_literal) return self.rejectAttrs(attrs, "globals");
         if (!attrs.hasAny()) {
-            try self.parseGlobal(is_mutable, is_pub);
+            try self.parseGlobal(is_mutable, is_pub, doc);
             return;
         }
         if (attrs.isolated) {
@@ -1069,7 +1092,7 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `asm.export` cannot be combined with ABI or link attributes", .{});
                 return ParseError.ParseFailed;
             }
-            try self.parseExportAsmConst(attrs.abi_name);
+            try self.parseExportAsmConst(attrs.abi_name, doc);
             return;
         }
         try self.validateLinkAttrsRequireAbi(attrs);
@@ -1081,13 +1104,13 @@ const Parser = struct {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "extern globals cannot be exported from a Cyna module; expose an accessor function instead", .{});
             return ParseError.ParseFailed;
         }
-        try self.parseExternGlobal(is_mutable, attrs.abi_name);
+        try self.parseExternGlobal(is_mutable, attrs.abi_name, doc);
     }
 
-    fn parseStructWithAttrs(self: *Parser, layout: ast.StructLayout, is_pub: bool, attrs: DeclAttrs) ParseError!void {
+    fn parseStructWithAttrs(self: *Parser, layout: ast.StructLayout, is_pub: bool, attrs: DeclAttrs, doc: ?doc_comments.Span) ParseError!void {
         if (attrs.sequence_literal) return self.rejectAttrs(attrs, "structs");
         if (!attrs.hasAny()) {
-            try self.parseStruct(layout, is_pub, .{});
+            try self.parseStruct(layout, is_pub, .{}, doc);
             return;
         }
         if ((attrs.concurrency_shareable and (attrs.shared_value or attrs.owned_value)) or
@@ -1098,7 +1121,7 @@ const Parser = struct {
             try self.rejectAttrs(attrs, "structs");
             return;
         }
-        try self.parseStruct(layout, is_pub, .{ .is_concurrency_shareable = attrs.concurrency_shareable, .is_shared_value = attrs.shared_value, .is_owned_value = attrs.owned_value });
+        try self.parseStruct(layout, is_pub, .{ .is_concurrency_shareable = attrs.concurrency_shareable, .is_shared_value = attrs.shared_value, .is_owned_value = attrs.owned_value }, doc);
     }
 
     const StructAttrFlags = struct {
@@ -1107,7 +1130,7 @@ const Parser = struct {
         is_owned_value: bool = false,
     };
 
-    fn parseStruct(self: *Parser, layout: ast.StructLayout, is_pub: bool, flags: StructAttrFlags) ParseError!void {
+    fn parseStruct(self: *Parser, layout: ast.StructLayout, is_pub: bool, flags: StructAttrFlags, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected struct name");
         const type_params = try self.parseGenericParams();
         errdefer {
@@ -1126,6 +1149,7 @@ const Parser = struct {
         }
 
         while (!self.check(.r_brace) and !self.check(.eof)) {
+            const member_doc = self.leadingDoc();
             var attrs = try self.parseDeclAttrs();
             const member_is_pub = self.match(.keyword_pub);
             if (member_is_pub) {
@@ -1133,25 +1157,25 @@ const Parser = struct {
             }
 
             if (self.match(.keyword_fn)) {
-                try methods.append(self.allocator, try self.parseStructMethodDecl(name.lexeme, member_is_pub, attrs));
+                try methods.append(self.allocator, try self.parseStructMethodDecl(name.lexeme, member_is_pub, attrs, member_doc));
                 continue;
             }
 
             if (self.match(.keyword_const)) {
                 try self.rejectAttrs(attrs, "struct constants");
-                try self.parseStructConst(name.lexeme, member_is_pub);
+                try self.parseStructConst(name.lexeme, member_is_pub, member_doc);
                 continue;
             }
 
             if (self.match(.keyword_enum)) {
                 try self.rejectAttrs(attrs, "enums");
-                try self.parseEnumInNamespace(name.lexeme, .normal, member_is_pub);
+                try self.parseEnumInNamespace(name.lexeme, .normal, member_is_pub, member_doc);
                 continue;
             }
 
             if (self.match(.keyword_flags)) {
                 try self.rejectAttrs(attrs, "flags");
-                try self.parseEnumInNamespace(name.lexeme, .flags, member_is_pub);
+                try self.parseEnumInNamespace(name.lexeme, .flags, member_is_pub, member_doc);
                 continue;
             }
 
@@ -1163,14 +1187,14 @@ const Parser = struct {
 
             if (self.match(.keyword_struct)) {
                 try self.rejectAttrs(attrs, "structs");
-                try self.parseNestedStruct(name.lexeme, .normal, member_is_pub);
+                try self.parseNestedStruct(name.lexeme, .normal, member_is_pub, member_doc);
                 continue;
             }
 
             if (self.match(.keyword_packed)) {
                 try self.rejectAttrs(attrs, "structs");
                 _ = try self.expect(.keyword_struct, "expected `struct` after `packed`");
-                try self.parseNestedStruct(name.lexeme, .@"packed", member_is_pub);
+                try self.parseNestedStruct(name.lexeme, .@"packed", member_is_pub, member_doc);
                 continue;
             }
 
@@ -1195,6 +1219,7 @@ const Parser = struct {
                 .default_value = default_value,
                 .is_pub = member_is_pub,
                 .name_token = field_name,
+                .doc = member_doc,
             }) catch |err| {
                 type_name.deinit(self.allocator);
                 return err;
@@ -1214,10 +1239,11 @@ const Parser = struct {
             .is_shared_value = flags.is_shared_value,
             .is_owned_value = flags.is_owned_value,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseStructConst(self: *Parser, owner_name: []const u8, is_pub: bool) ParseError!void {
+    fn parseStructConst(self: *Parser, owner_name: []const u8, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected struct constant name");
         const type_name = if (self.match(.colon))
             try self.parseTypeName("expected struct constant type")
@@ -1238,10 +1264,11 @@ const Parser = struct {
             .type_name = type_name,
             .init = init,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseNestedStruct(self: *Parser, owner_name: []const u8, layout: ast.StructLayout, is_pub: bool) ParseError!void {
+    fn parseNestedStruct(self: *Parser, owner_name: []const u8, layout: ast.StructLayout, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected nested struct name");
         const qualified_name = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ owner_name, name.lexeme });
         errdefer self.allocator.free(qualified_name);
@@ -1264,6 +1291,7 @@ const Parser = struct {
         }
 
         while (!self.check(.r_brace) and !self.check(.eof)) {
+            const member_doc = self.leadingDoc();
             var attrs = try self.parseDeclAttrs();
             const member_is_pub = self.match(.keyword_pub);
             if (member_is_pub) {
@@ -1271,17 +1299,17 @@ const Parser = struct {
             }
 
             if (self.match(.keyword_fn)) {
-                try methods.append(self.allocator, try self.parseStructMethodDecl(qualified_name, member_is_pub, attrs));
+                try methods.append(self.allocator, try self.parseStructMethodDecl(qualified_name, member_is_pub, attrs, member_doc));
                 continue;
             }
             if (self.match(.keyword_enum)) {
                 try self.rejectAttrs(attrs, "enums");
-                try self.parseEnumInNamespace(namespace_name, .normal, member_is_pub);
+                try self.parseEnumInNamespace(namespace_name, .normal, member_is_pub, member_doc);
                 continue;
             }
             if (self.match(.keyword_flags)) {
                 try self.rejectAttrs(attrs, "flags");
-                try self.parseEnumInNamespace(namespace_name, .flags, member_is_pub);
+                try self.parseEnumInNamespace(namespace_name, .flags, member_is_pub, member_doc);
                 continue;
             }
             if (attrs.hasAny()) {
@@ -1303,6 +1331,7 @@ const Parser = struct {
                 .default_value = default_value,
                 .is_pub = member_is_pub,
                 .name_token = field_name,
+                .doc = member_doc,
             }) catch |err| {
                 type_name.deinit(self.allocator);
                 return err;
@@ -1320,10 +1349,11 @@ const Parser = struct {
             .is_pub = is_pub,
             .owns_name = true,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseExternDecl(self: *Parser, is_pub: bool, attrs: DeclAttrs) ParseError!void {
+    fn parseExternDecl(self: *Parser, is_pub: bool, attrs: DeclAttrs, doc: ?doc_comments.Span) ParseError!void {
         if (self.match(.l_brace)) {
             if (attrs.hasAny()) {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attributes are not supported on extern blocks", .{});
@@ -1344,7 +1374,7 @@ const Parser = struct {
                 try self.rejectAttrs(attrs, "`extern` declarations");
                 return;
             }
-            try self.functions.append(self.allocator, try self.parseFunctionDecl(null, is_pub, .c, true, false, false, attrs.concurrency_trusted_extern, false, abi_name));
+            try self.functions.append(self.allocator, try self.parseFunctionDecl(null, is_pub, .c, true, false, false, attrs.concurrency_trusted_extern, false, abi_name, doc));
             _ = try self.expect(.semicolon, "expected `;` after extern function declaration");
             return;
         }
@@ -1363,7 +1393,7 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, self.previous(), "extern globals cannot be exported from a Cyna module; expose an accessor function instead", .{});
                 return ParseError.ParseFailed;
             }
-            try self.parseExternGlobal(false, abi_name);
+            try self.parseExternGlobal(false, abi_name, doc);
             return;
         }
 
@@ -1372,7 +1402,7 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, self.previous(), "extern globals cannot be exported from a Cyna module; expose an accessor function instead", .{});
                 return ParseError.ParseFailed;
             }
-            try self.parseExternGlobal(true, abi_name);
+            try self.parseExternGlobal(true, abi_name, doc);
             return;
         }
 
@@ -1382,10 +1412,11 @@ const Parser = struct {
 
     fn parseExternBlock(self: *Parser) ParseError!void {
         while (!self.check(.r_brace) and !self.check(.eof)) {
+            const member_doc = self.leadingDoc();
             const member_is_pub = self.match(.keyword_pub);
             const abi_name = try self.parseCAbiSpecifier("extern block member");
             if (self.match(.keyword_fn)) {
-                try self.functions.append(self.allocator, try self.parseFunctionDecl(null, member_is_pub, .c, true, false, false, false, false, abi_name));
+                try self.functions.append(self.allocator, try self.parseFunctionDecl(null, member_is_pub, .c, true, false, false, false, false, abi_name, member_doc));
                 _ = try self.expect(.semicolon, "expected `;` after extern function declaration");
                 continue;
             }
@@ -1394,7 +1425,7 @@ const Parser = struct {
                     try self.diagnostic_context.emitToken(self.path, self.previous(), "extern globals cannot be exported from a Cyna module; expose an accessor function instead", .{});
                     return ParseError.ParseFailed;
                 }
-                try self.parseExternGlobal(false, abi_name);
+                try self.parseExternGlobal(false, abi_name, member_doc);
                 continue;
             }
             if (self.match(.keyword_var)) {
@@ -1402,7 +1433,7 @@ const Parser = struct {
                     try self.diagnostic_context.emitToken(self.path, self.previous(), "extern globals cannot be exported from a Cyna module; expose an accessor function instead", .{});
                     return ParseError.ParseFailed;
                 }
-                try self.parseExternGlobal(true, abi_name);
+                try self.parseExternGlobal(true, abi_name, member_doc);
                 continue;
             }
             try self.diagnostic_context.emitToken(self.path, self.peek(), "expected `fn`, `const`, or `var` after extern block ABI specifier", .{});
@@ -1411,7 +1442,7 @@ const Parser = struct {
         _ = try self.expect(.r_brace, "expected `}` after extern block");
     }
 
-    fn parseExternGlobal(self: *Parser, is_mutable: bool, abi_name_override: ?[]const u8) ParseError!void {
+    fn parseExternGlobal(self: *Parser, is_mutable: bool, abi_name_override: ?[]const u8, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected extern global name");
         _ = try self.expect(.colon, "expected `:` after extern global name");
         const type_name = try self.parseTypeName("expected extern global type");
@@ -1427,14 +1458,15 @@ const Parser = struct {
             .type_name = type_name,
             .init = null,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseExportDecl(self: *Parser, is_pub: bool) ParseError!void {
+    fn parseExportDecl(self: *Parser, is_pub: bool, doc: ?doc_comments.Span) ParseError!void {
         if (self.check(.identifier) and std.mem.eql(u8, self.peek().lexeme, "c")) {
             const abi_name = try self.parseCAbiSpecifier("export");
             _ = try self.expect(.keyword_fn, "expected `fn` after `export c`");
-            try self.functions.append(self.allocator, try self.parseFunctionDecl(null, is_pub, .c, false, true, false, false, true, abi_name));
+            try self.functions.append(self.allocator, try self.parseFunctionDecl(null, is_pub, .c, false, true, false, false, true, abi_name, doc));
             return;
         }
         if (self.check(.keyword_asm)) {
@@ -1444,7 +1476,7 @@ const Parser = struct {
                 return ParseError.ParseFailed;
             }
             _ = try self.expect(.keyword_const, "expected `const` after `export asm`");
-            try self.parseExportAsmConst(abi_name);
+            try self.parseExportAsmConst(abi_name, doc);
             return;
         }
         try self.diagnostic_context.emitToken(self.path, self.peek(), "expected `c` or `asm` after `export`", .{});
@@ -1470,7 +1502,7 @@ const Parser = struct {
         return symbol.lexeme[1 .. symbol.lexeme.len - 1];
     }
 
-    fn parseExportAsmConst(self: *Parser, abi_name: ?[]const u8) ParseError!void {
+    fn parseExportAsmConst(self: *Parser, abi_name: ?[]const u8, doc: ?doc_comments.Span) ParseError!void {
         const name = try self.expect(.identifier, "expected asm constant name");
         _ = try self.expect(.colon, "expected `:` after asm constant name");
         const type_name = try self.parseTypeName("expected asm constant type");
@@ -1484,18 +1516,19 @@ const Parser = struct {
             .type_name = type_name,
             .init = init,
             .name_token = name,
+            .doc = doc,
         });
     }
 
-    fn parseFunction(self: *Parser, owner: ?[]const u8, is_pub: bool, calling_convention: ast.CallingConvention, is_extern: bool, is_export: bool) ParseError!void {
-        const function = try self.parseFunctionDecl(owner, is_pub, calling_convention, is_extern, is_export, false, false, true, null);
+    fn parseFunction(self: *Parser, owner: ?[]const u8, is_pub: bool, calling_convention: ast.CallingConvention, is_extern: bool, is_export: bool, doc: ?doc_comments.Span) ParseError!void {
+        const function = try self.parseFunctionDecl(owner, is_pub, calling_convention, is_extern, is_export, false, false, true, null, doc);
         errdefer function.deinit(self.allocator);
         try self.functions.append(self.allocator, function);
     }
 
-    fn parseFunctionWithAttrs(self: *Parser, owner: ?[]const u8, is_pub: bool, attrs: DeclAttrs) ParseError!void {
+    fn parseFunctionWithAttrs(self: *Parser, owner: ?[]const u8, is_pub: bool, attrs: DeclAttrs, doc: ?doc_comments.Span) ParseError!void {
         if (!attrs.hasAny()) {
-            try self.parseFunction(owner, is_pub, .cyna, false, false);
+            try self.parseFunction(owner, is_pub, .cyna, false, false, doc);
             return;
         }
         if (attrs.asm_export) {
@@ -1515,7 +1548,7 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `syntax.sequence_literal` requires a public Cyna factory function", .{});
                 return ParseError.ParseFailed;
             }
-            var function = try self.parseFunctionDecl(null, true, .cyna, false, false, false, false, true, null);
+            var function = try self.parseFunctionDecl(null, true, .cyna, false, false, false, false, true, null, doc);
             function.is_sequence_literal_factory = true;
             try self.functions.append(self.allocator, function);
             return;
@@ -1525,7 +1558,7 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, attrs.intrinsic_token.?, "attribute `intrinsic` cannot be combined with other function attributes", .{});
                 return ParseError.ParseFailed;
             }
-            var function = try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, false, null);
+            var function = try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, false, null, doc);
             function.intrinsic_name = intrinsic_name;
             function.intrinsic_token = attrs.intrinsic_token;
             try self.functions.append(self.allocator, function);
@@ -1542,7 +1575,7 @@ const Parser = struct {
         }
         try self.validateLinkAttrsRequireAbi(attrs);
         if (attrs.isolated and !attrs.abi_c and !attrs.link_import and !attrs.link_export) {
-            try self.functions.append(self.allocator, try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, true, false, true, null));
+            try self.functions.append(self.allocator, try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, true, false, true, null, doc));
             return;
         }
         if (attrs.abi_c and !attrs.link_import and !attrs.link_export) {
@@ -1552,13 +1585,13 @@ const Parser = struct {
         const is_extern = attrs.link_import;
         const is_export = attrs.link_export;
         const expect_body = !is_extern;
-        try self.functions.append(self.allocator, try self.parseFunctionDecl(owner, is_pub, .c, is_extern, is_export, false, attrs.concurrency_trusted_extern, expect_body, attrs.abi_name));
+        try self.functions.append(self.allocator, try self.parseFunctionDecl(owner, is_pub, .c, is_extern, is_export, false, attrs.concurrency_trusted_extern, expect_body, attrs.abi_name, doc));
         if (is_extern) {
             _ = try self.expect(.semicolon, "expected `;` after imported function declaration");
         }
     }
 
-    fn parseStructMethodDecl(self: *Parser, owner: []const u8, is_pub: bool, attrs: DeclAttrs) ParseError!ast.Function {
+    fn parseStructMethodDecl(self: *Parser, owner: []const u8, is_pub: bool, attrs: DeclAttrs, doc: ?doc_comments.Span) ParseError!ast.Function {
         if (attrs.syntax_role) |role| {
             var remaining = attrs;
             remaining.syntax_role = null;
@@ -1566,7 +1599,7 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `syntax.{s}` cannot be combined with other method attributes", .{@tagName(role)});
                 return ParseError.ParseFailed;
             }
-            var method = try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, true, null);
+            var method = try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, true, null, doc);
             method.syntax_role = role;
             return method;
         }
@@ -1575,12 +1608,12 @@ const Parser = struct {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `syntax.slice_view` cannot be combined with other method attributes", .{});
                 return ParseError.ParseFailed;
             }
-            var method = try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, true, null);
+            var method = try self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, true, null, doc);
             method.is_slice_view = true;
             return method;
         }
         if (!attrs.hasAny()) {
-            return self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, true, null);
+            return self.parseFunctionDecl(owner, is_pub, .cyna, false, false, false, false, true, null, doc);
         }
         if (attrs.asm_export) {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `asm.export` is only valid on constants", .{});
@@ -1606,7 +1639,7 @@ const Parser = struct {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "ABI and link attributes are not supported on struct methods", .{});
             return ParseError.ParseFailed;
         }
-        return self.parseFunctionDecl(owner, is_pub, .cyna, false, false, attrs.isolated, false, true, null);
+        return self.parseFunctionDecl(owner, is_pub, .cyna, false, false, attrs.isolated, false, true, null, doc);
     }
 
     fn parseInlineTest(self: *Parser) ParseError!void {
@@ -1621,7 +1654,7 @@ const Parser = struct {
         });
     }
 
-    fn parseFunctionDecl(self: *Parser, owner: ?[]const u8, is_pub: bool, calling_convention: ast.CallingConvention, is_extern: bool, is_export: bool, is_isolated: bool, is_concurrency_trusted_extern: bool, expect_body: bool, abi_name_override: ?[]const u8) ParseError!ast.Function {
+    fn parseFunctionDecl(self: *Parser, owner: ?[]const u8, is_pub: bool, calling_convention: ast.CallingConvention, is_extern: bool, is_export: bool, is_isolated: bool, is_concurrency_trusted_extern: bool, expect_body: bool, abi_name_override: ?[]const u8, doc: ?doc_comments.Span) ParseError!ast.Function {
         const name = try self.expect(.identifier, "expected function name");
         const type_params = try self.parseGenericParams();
         errdefer {
@@ -1665,6 +1698,7 @@ const Parser = struct {
             .is_concurrency_trusted_extern = is_concurrency_trusted_extern,
             .calling_convention = calling_convention,
             .name_token = name,
+            .doc = doc,
         };
     }
 

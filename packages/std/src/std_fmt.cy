@@ -1,3 +1,5 @@
+//! Formatting helpers for writing values into byte buffers.
+
 pub enum FormatError: i32 {
     buffer_too_small = 0,
 }

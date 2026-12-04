@@ -42,6 +42,7 @@ cyna install
 cyna package
 cyna check
 cyna fmt
+cyna doc
 cyna lsp
 cyna version
 ```
@@ -64,6 +65,8 @@ Practical meaning:
   run the parser and semantic analysis pass only; emits diagnostics without producing artifacts
 - `cyna fmt`
   format sources and normalize directly redundant struct constructor types
+- `cyna doc`
+  render public API documentation as Markdown from doc comments
 - `cyna lsp`
   start the language server protocol server for editor integration
 - `cyna version`
@@ -87,6 +90,19 @@ Repository formatting runs through `./scripts/format.sh [--check]`. It covers
 examples, the standard library, hand-written embedded sources, and the editor
 sample while excluding generated SVD device bindings. The wrapper uses
 `zig-out/bin/cyna` by default; set `CYNA_BIN` to select another build.
+
+## API Documentation
+
+```sh
+cyna doc [path] [--output <path>] [--title <text>] [--include-private] [--check]
+```
+
+Pass one `.cy` file to document that module, or a package directory containing
+`cyna.toml` to document each declared module in manifest order. Output is
+Markdown. By default only public declarations and public members are included;
+`--include-private` adds internal declarations for a private reference.
+
+Use `--check` with `--output` in CI to detect stale generated files.
 
 The formatter uses four-space indentation, normalizes ordinary token spacing,
 places brace-delimited fields and statements on separate lines, retains existing

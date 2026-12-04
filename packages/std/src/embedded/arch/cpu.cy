@@ -1,3 +1,5 @@
+//! Architecture-specific CPU hints and idle operations.
+
 pub fn relax(): void {
     unchecked {
         asm volatile {

@@ -653,6 +653,57 @@ bitfield mutation on MMIO registers, because a field update may require a
 read-modify-write sequence that is correct for some registers and wrong for
 others.
 
+## Document Public APIs
+
+Use `//!` for the module summary and `///` for declarations, fields, cases,
+methods, and protocol members:
+
+```cyna
+//! Parsing and building user records.
+
+/// A user loaded from storage.
+pub struct User {
+    /// Stable identifier assigned by the store.
+    pub id: u64;
+    pub name: string;
+}
+
+/// Load one user by identifier.
+///
+/// # Errors
+///
+/// Returns `StoreError.not_found` when no user has that identifier.
+///
+/// # Examples
+///
+/// ```cyna
+/// const user = try store.load_user(7);
+/// ```
+pub fn load_user(id: u64): User!StoreError {
+    ...
+}
+```
+
+Keep the summary short and explain behavior, ownership, and failure conditions
+in the body. The signature already gives parameter types and the return shape,
+so do not repeat them in a separate tag block. Use `# Safety` for unchecked or
+raw-pointer contracts, `# Panics` for operations that can panic, and
+`# Errors` for named failure cases.
+
+Use plain `//` for implementation notes that readers of the code need but users
+of the API do not.
+
+Generate a Markdown API page for one file or every module in a package:
+
+```sh
+cyna doc src/store.cy --output docs/store-api.md
+cyna doc . --title "My package API" --output docs/api.md
+```
+
+The default output includes public declarations and public members. Add
+`--include-private` when you need an internal reference. Use `--check` with
+`--output` in CI to catch stale generated files.
+
 ## Guiding Principle
 
 Cyna should be honest about pointers without making pointer-heavy programming

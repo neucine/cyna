@@ -3,6 +3,7 @@ pub const usage =
     \\
     \\commands:
     \\  fmt      format sources and simplify redundant construction types [--check]
+    \\  doc      render public API documentation as Markdown
     \\  check    run semantic analysis
     \\  build    compile a file or project; optional emits: --emit-tok --emit-ast --emit-sir --emit-lir --emit-ll --emit-c-header --emit-asm-include --emit-obj --emit-elf --emit-bin --emit-hex [--verbose] [--timings] [--jobs <count>] --output <path>
     \\  install  prepare the Cyna distribution and resolve local manifest dependencies
@@ -79,5 +80,19 @@ pub const fmt_usage =
     \\Normalize indentation, spacing, and directly repeated struct construction types.
     \\Hidden directories, build, zig-out, dist, node_modules, and symlink entries are skipped.
     \\Print changed file paths. --check reports changes without writing and exits 1.
+    \\
+;
+
+pub const doc_usage =
+    \\usage: cyna doc [path] [options]
+    \\
+    \\Render public API documentation from source doc comments as Markdown.
+    \\A package directory with cyna.toml documents every declared module.
+    \\
+    \\options:
+    \\  --output <path>    write Markdown to a file instead of standard output
+    \\  --title <text>     set the page title
+    \\  --include-private  include private declarations and members
+    \\  --check            verify --output is current without writing
     \\
 ;

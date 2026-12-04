@@ -1,3 +1,5 @@
+//! Typed runtime configuration and environment-backed values.
+
 import { env_get } from std.process;
 
 pub enum ConfigError: i32 {
