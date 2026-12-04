@@ -3,6 +3,7 @@ pub const cli = @import("cli.zig");
 pub const commands = @import("commands.zig");
 pub const compiler = @import("compiler.zig");
 pub const compat = @import("compat.zig");
+pub const doc_comments = @import("compiler/doc_comments.zig");
 pub const runtime_inventory = @import("runtime/inventory.zig");
 pub const help = @import("help.zig");
 pub const lsp = @import("lsp.zig");
