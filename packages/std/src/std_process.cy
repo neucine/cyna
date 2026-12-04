@@ -1,3 +1,5 @@
+//! Processes, environment variables, command arguments, and pipes.
+
 import std.io;
 
 pub enum ProcessError: i32 {

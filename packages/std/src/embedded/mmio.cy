@@ -1,3 +1,5 @@
+//! Memory-mapped register accessors and typed wrappers.
+
 pub struct Reg<T, Raw> {
     pub addr: usize;
 

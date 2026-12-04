@@ -1,3 +1,5 @@
+//! JSON parsing, validation, and encoding.
+
 pub enum Error: i32 {
     unexpected_end = 0,
     invalid_token,

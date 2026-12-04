@@ -1,3 +1,5 @@
+//! Locks, atomic values, and synchronization primitives.
+
 pub enum SyncStatus: i32 {
     ok = 0,
     invalid_handle,

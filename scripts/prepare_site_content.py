@@ -31,6 +31,7 @@ DOC_PAGES = {
 }
 
 API_PAGES = {
+    "API": "std-api",
     "PRELUDE": "std-prelude",
     "PARSE": "std-parse",
     "ALLOC": "std-alloc",

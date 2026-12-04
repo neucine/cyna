@@ -1,3 +1,5 @@
+//! Slice search, copy, fill, and sorting utilities.
+
 pub struct SearchResult {
     pub index: usize;
     pub found: bool;

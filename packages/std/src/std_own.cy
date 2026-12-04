@@ -1,3 +1,5 @@
+//! Shared ownership helpers backed by reference-counted handles.
+
 import { SyncStatus } from std.sync;
 
 pub c struct ArcHandle {

@@ -488,6 +488,7 @@ const State = struct {
         try self.module_infos.append(self.allocator, .{
             .name = module_name,
             .source_path = owned_source_name,
+            .doc = program.module_doc,
             .autoload = self.isAutoloadModuleName(module_name),
             .compiler_owned = self.isBundledModuleSource(module_name, source_name),
             .imports = try imported_modules.toOwnedSlice(self.allocator),
@@ -698,7 +699,8 @@ const State = struct {
                 try resolveImportPath(self.allocator, dep.source_root, module)
             else if (dep.entry_path) |entry|
                 try self.allocator.dupe(u8, entry)
-            else return null;
+            else
+                return null;
             return .{
                 .dependency_name = dep.name,
                 .source_path = path,
@@ -1759,10 +1761,8 @@ test "dependency package root import uses its declared entry and alias" {
         \\src = "src"
         \\entry = "src/lib.cy"
     });
-    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "tensor/src/lib.cy", .data =
-        "pub fn answer(): i32 { return 42; }\n" });
-    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "app/src/main.cy", .data =
-        "import tensor as t;\nfn main(): i32 { return t.answer(); }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "tensor/src/lib.cy", .data = "pub fn answer(): i32 { return 42; }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "app/src/main.cy", .data = "import tensor as t;\nfn main(): i32 { return t.answer(); }\n" });
     const entry = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app/src/main.cy");
     defer std.testing.allocator.free(entry);
     const loaded = try loadProgram(std.testing.allocator, entry);

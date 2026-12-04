@@ -212,9 +212,10 @@ fields, public inherent methods, and members exposed by a public type or
 protocol. A private declaration is included only when explicitly requested.
 LSP hover may show doc comments for private symbols in their own module.
 
-`cyna doc` remains a reserved tooling direction, not an implemented v1 command.
-When implemented, it must use this format and apply the public visibility rule
-above.
+`cyna doc` renders this format as Markdown. It documents one source file or
+every module declared by a package's `cyna.toml`. The default output contains
+the public API. `--include-private` adds private declarations and members for
+internal reference.
 
 ## 3. Modules
 
@@ -6731,6 +6732,7 @@ cyna run
 cyna test
 cyna check
 cyna fmt
+cyna doc
 cyna clean
 cyna install
 cyna package
@@ -6743,7 +6745,10 @@ normalization, including directly repeated simple struct construction types and
 redundant checked integer casts used as a complete index-hook key expression.
 It preserves comments and literal text; `--check` reports differences without
 writing. See `BUILD.md` for traversal, normalization scope, and exit statuses.
-`cyna doc` remains a reserved tooling direction, not an implemented v1 command.
+`cyna doc [path] [--output <path>] [--title <text>] [--include-private] [--check]`
+renders source doc comments as Markdown. A package directory with `cyna.toml`
+is documented module by module in manifest order. `--check` verifies that the
+file named by `--output` matches the generated documentation.
 
 ## 26. Example Program
 

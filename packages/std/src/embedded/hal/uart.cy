@@ -1,3 +1,5 @@
+//! UART byte and buffer protocols.
+
 import std.embedded.hal;
 
 pub protocol ByteWrite {

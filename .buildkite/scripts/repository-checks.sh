@@ -15,6 +15,12 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -pthread -I. -Isrc/runtime \
   src/runtime/failure_trace.c -o "$tmp/cyna-task-group-native-test"
 "$tmp/cyna-task-group-native-test"
 
+echo '--- Check generated standard library docs'
+"${CYNA_BIN:-$root/zig-out/bin/cyna}" doc packages/std \
+  --title 'Cyna standard library API' \
+  --output docs/std/API.md \
+  --check
+
 echo '--- Check site content'
 python3 scripts/prepare_site_content.py --check
 

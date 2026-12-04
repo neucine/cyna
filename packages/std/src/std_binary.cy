@@ -1,3 +1,5 @@
+//! Endian-aware integer encoding and decoding for byte sequences.
+
 pub fn u16_from_be(bytes: [2]u8): u16 {
     return ((bytes[0] as u16) << 8) | (bytes[1] as u16);
 }

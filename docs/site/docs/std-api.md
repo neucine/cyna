@@ -1,0 +1,3489 @@
+# Cyna standard library API
+
+_Generated from Cyna source by `cyna doc`._
+
+## `std.embedded.arch`
+
+Shared architecture-level types.
+
+### Types
+
+#### `InterruptState`
+
+```cyna
+pub struct InterruptState
+```
+
+**Fields**
+
+- `pub raw: usize`
+
+## `std.embedded.arch.barrier`
+
+Compiler and memory barriers.
+
+### Functions
+
+##### `compiler_fence`
+
+```cyna
+fn compiler_fence(): void
+```
+
+##### `memory_fence`
+
+```cyna
+fn memory_fence(): void
+```
+
+## `std.embedded.arch.cpu`
+
+Architecture-specific CPU hints and idle operations.
+
+### Functions
+
+##### `relax`
+
+```cyna
+fn relax(): void
+```
+
+##### `halt`
+
+```cyna
+fn halt(): void
+```
+
+##### `wait_for_interrupt`
+
+```cyna
+fn wait_for_interrupt(): void
+```
+
+## `std.embedded.mmio`
+
+Memory-mapped register accessors and typed wrappers.
+
+### Types
+
+#### `Reg32`
+
+```cyna
+type Reg32<T> = Reg<T, u32>;
+```
+
+#### `Reg64`
+
+```cyna
+type Reg64<T> = Reg<T, u64>;
+```
+
+#### `Reg32RO`
+
+```cyna
+type Reg32RO<T> = ReadOnlyReg<T, u32>;
+```
+
+#### `Reg64RO`
+
+```cyna
+type Reg64RO<T> = ReadOnlyReg<T, u64>;
+```
+
+#### `Reg32WO`
+
+```cyna
+type Reg32WO<T> = WriteOnlyReg<T, u32>;
+```
+
+#### `Reg64WO`
+
+```cyna
+type Reg64WO<T> = WriteOnlyReg<T, u64>;
+```
+
+#### `Reg`
+
+```cyna
+pub struct Reg<T, Raw>
+```
+
+**Fields**
+
+- `pub addr: usize`
+
+**Methods**
+
+##### `Reg.raw_ptr`
+
+```cyna
+fn raw_ptr(self: Reg<T, Raw>): *volatile Raw
+```
+
+##### `Reg.typed_ptr`
+
+```cyna
+fn typed_ptr(self: Reg<T, Raw>): *volatile T
+```
+
+##### `Reg.read_raw`
+
+```cyna
+fn read_raw(self: Reg<T, Raw>): Raw
+```
+
+##### `Reg.write_raw`
+
+```cyna
+fn write_raw(self: Reg<T, Raw>, value: Raw): void
+```
+
+##### `Reg.read`
+
+```cyna
+fn read(self: Reg<T, Raw>): T
+```
+
+##### `Reg.write`
+
+```cyna
+fn write(self: Reg<T, Raw>, value: T): void
+```
+
+##### `Reg.modify`
+
+```cyna
+fn modify(self: Reg<T, Raw>, patch: (&T) => void): void
+```
+
+##### `Reg.modify_raw`
+
+```cyna
+fn modify_raw(self: Reg<T, Raw>, preserve_mask: Raw, set_bits: Raw): void
+```
+
+##### `Reg.write_raw_masked`
+
+```cyna
+fn write_raw_masked(self: Reg<T, Raw>, preserve_mask: Raw, set_bits: Raw): void
+```
+
+##### `Reg.set_raw_bits`
+
+```cyna
+fn set_raw_bits(self: Reg<T, Raw>, mask: Raw): void
+```
+
+#### `ReadOnlyReg`
+
+```cyna
+pub struct ReadOnlyReg<T, Raw>
+```
+
+**Fields**
+
+- `pub addr: usize`
+
+**Methods**
+
+##### `ReadOnlyReg.raw_ptr`
+
+```cyna
+fn raw_ptr(self: ReadOnlyReg<T, Raw>): *volatile Raw
+```
+
+##### `ReadOnlyReg.typed_ptr`
+
+```cyna
+fn typed_ptr(self: ReadOnlyReg<T, Raw>): *volatile T
+```
+
+##### `ReadOnlyReg.read_raw`
+
+```cyna
+fn read_raw(self: ReadOnlyReg<T, Raw>): Raw
+```
+
+##### `ReadOnlyReg.read`
+
+```cyna
+fn read(self: ReadOnlyReg<T, Raw>): T
+```
+
+#### `WriteOnlyReg`
+
+```cyna
+pub struct WriteOnlyReg<T, Raw>
+```
+
+**Fields**
+
+- `pub addr: usize`
+
+**Methods**
+
+##### `WriteOnlyReg.raw_ptr`
+
+```cyna
+fn raw_ptr(self: WriteOnlyReg<T, Raw>): *volatile Raw
+```
+
+##### `WriteOnlyReg.typed_ptr`
+
+```cyna
+fn typed_ptr(self: WriteOnlyReg<T, Raw>): *volatile T
+```
+
+##### `WriteOnlyReg.write_raw`
+
+```cyna
+fn write_raw(self: WriteOnlyReg<T, Raw>, value: Raw): void
+```
+
+##### `WriteOnlyReg.write`
+
+```cyna
+fn write(self: WriteOnlyReg<T, Raw>, value: T): void
+```
+
+### Functions
+
+##### `reg`
+
+```cyna
+fn reg<T, Raw>(addr: usize): Reg<T, Raw>
+```
+
+##### `reg32`
+
+```cyna
+fn reg32<T>(addr: usize): Reg<T, u32>
+```
+
+##### `reg64`
+
+```cyna
+fn reg64<T>(addr: usize): Reg<T, u64>
+```
+
+##### `read_only`
+
+```cyna
+fn read_only<T, Raw>(addr: usize): ReadOnlyReg<T, Raw>
+```
+
+##### `reg32_ro`
+
+```cyna
+fn reg32_ro<T>(addr: usize): ReadOnlyReg<T, u32>
+```
+
+##### `reg64_ro`
+
+```cyna
+fn reg64_ro<T>(addr: usize): ReadOnlyReg<T, u64>
+```
+
+##### `write_only`
+
+```cyna
+fn write_only<T, Raw>(addr: usize): WriteOnlyReg<T, Raw>
+```
+
+##### `reg32_wo`
+
+```cyna
+fn reg32_wo<T>(addr: usize): WriteOnlyReg<T, u32>
+```
+
+##### `reg64_wo`
+
+```cyna
+fn reg64_wo<T>(addr: usize): WriteOnlyReg<T, u64>
+```
+
+## `std.embedded.hal`
+
+Common hardware abstraction errors.
+
+### Types
+
+#### `HalError`
+
+```cyna
+pub enum HalError: i32
+```
+
+- `unsupported = 0`
+- `busy`
+- `timeout`
+- `invalid_config`
+- `bus`
+- `arbitration_lost`
+- `no_ack`
+- `overrun`
+- `underrun`
+
+## `std.embedded.hal.gpio`
+
+GPIO pin state and protocols.
+
+### Types
+
+#### `PinState`
+
+```cyna
+pub enum PinState
+```
+
+- `low`
+- `high`
+
+#### `OutputPin`
+
+```cyna
+pub protocol OutputPin
+```
+
+##### `OutputPin.set_high`
+
+```cyna
+fn set_high(self: &Self): void ! HalError
+```
+
+##### `OutputPin.set_low`
+
+```cyna
+fn set_low(self: &Self): void ! HalError
+```
+
+##### `OutputPin.set_state`
+
+```cyna
+fn set_state(self: &Self, state: PinState): void ! HalError
+```
+
+
+#### `InputPin`
+
+```cyna
+pub protocol InputPin
+```
+
+##### `InputPin.is_high`
+
+```cyna
+fn is_high(self: &Self): bool ! HalError
+```
+
+##### `InputPin.is_low`
+
+```cyna
+fn is_low(self: &Self): bool ! HalError
+```
+
+
+#### `StatefulOutputPin`
+
+```cyna
+pub protocol StatefulOutputPin
+```
+
+##### `StatefulOutputPin.is_set_high`
+
+```cyna
+fn is_set_high(self: &Self): bool ! HalError
+```
+
+##### `StatefulOutputPin.is_set_low`
+
+```cyna
+fn is_set_low(self: &Self): bool ! HalError
+```
+
+
+#### `ToggleOutputPin`
+
+```cyna
+pub protocol ToggleOutputPin
+```
+
+##### `ToggleOutputPin.toggle`
+
+```cyna
+fn toggle(self: &Self): void ! HalError
+```
+
+
+## `std.embedded.hal.uart`
+
+UART byte and buffer protocols.
+
+### Types
+
+#### `ByteWrite`
+
+```cyna
+pub protocol ByteWrite
+```
+
+##### `ByteWrite.write_byte`
+
+```cyna
+fn write_byte(self: &Self, byte: u8): void ! HalError
+```
+
+
+#### `ByteRead`
+
+```cyna
+pub protocol ByteRead
+```
+
+##### `ByteRead.read_byte`
+
+```cyna
+fn read_byte(self: &Self): u8 ! HalError
+```
+
+
+#### `ByteFlush`
+
+```cyna
+pub protocol ByteFlush
+```
+
+##### `ByteFlush.flush`
+
+```cyna
+fn flush(self: &Self): void ! HalError
+```
+
+
+#### `ByteWriteReady`
+
+```cyna
+pub protocol ByteWriteReady
+```
+
+##### `ByteWriteReady.can_write`
+
+```cyna
+fn can_write(self: &Self): bool ! HalError
+```
+
+
+#### `ByteReadReady`
+
+```cyna
+pub protocol ByteReadReady
+```
+
+##### `ByteReadReady.can_read`
+
+```cyna
+fn can_read(self: &Self): bool ! HalError
+```
+
+
+#### `UartWrite`
+
+```cyna
+pub protocol UartWrite
+```
+
+##### `UartWrite.write_byte`
+
+```cyna
+fn write_byte(self: &Self, byte: u8): void ! HalError
+```
+
+##### `UartWrite.flush`
+
+```cyna
+fn flush(self: &Self): void ! HalError
+```
+
+
+#### `UartRead`
+
+```cyna
+pub protocol UartRead
+```
+
+##### `UartRead.read_byte`
+
+```cyna
+fn read_byte(self: &Self): u8 ! HalError
+```
+
+
+## `std.prelude`
+
+Autoloaded language prelude, protocols, strings, and collections.
+
+No public declarations.
+
+## `std.alloc`
+
+Root allocator hooks for hosted Cyna programs.
+
+### Types
+
+#### `RootAllocator`
+
+```cyna
+pub c struct RootAllocator
+```
+
+**Fields**
+
+- `pub ctx: *c_void`
+- `pub alloc_fn: c fn(*c_void, c_size_t): *c_void`
+- `pub realloc_fn: c fn(*c_void, *c_void, c_size_t): *c_void`
+- `pub free_fn: c fn(*c_void, *c_void): void`
+
+### Functions
+
+##### `install_root_allocator`
+
+```cyna
+fn install_root_allocator(allocator: RootAllocator): void
+```
+
+##### `init_bump_root`
+
+```cyna
+fn init_bump_root(heap: []u8): void
+```
+
+##### `clear_root`
+
+```cyna
+fn clear_root(): void
+```
+
+##### `has_root`
+
+```cyna
+fn has_root(): bool
+```
+
+## `std.testing`
+
+Assertions and failure helpers for inline tests.
+
+### Types
+
+#### `TestError`
+
+```cyna
+pub enum TestError
+```
+
+- `failed = 0`
+
+### Functions
+
+##### `fail`
+
+```cyna
+fn fail(): void ! TestError
+```
+
+##### `expect`
+
+```cyna
+fn expect(value: bool): void ! TestError
+```
+
+##### `expect_eq_i32`
+
+```cyna
+fn expect_eq_i32(actual: i32, expected: i32): void ! TestError
+```
+
+##### `expect_eq_i64`
+
+```cyna
+fn expect_eq_i64(actual: i64, expected: i64): void ! TestError
+```
+
+##### `expect_eq_u8`
+
+```cyna
+fn expect_eq_u8(actual: u8, expected: u8): void ! TestError
+```
+
+##### `expect_eq_usize`
+
+```cyna
+fn expect_eq_usize(actual: usize, expected: usize): void ! TestError
+```
+
+##### `expect_eq_bool`
+
+```cyna
+fn expect_eq_bool(actual: bool, expected: bool): void ! TestError
+```
+
+##### `expect_eq_string`
+
+```cyna
+fn expect_eq_string(actual: string, expected: string): void ! TestError
+```
+
+##### `expect_eq_bytes`
+
+```cyna
+fn expect_eq_bytes(actual: []const u8, expected: []const u8): void ! TestError
+```
+
+## `std.slice`
+
+Slice search, copy, fill, and sorting utilities.
+
+### Types
+
+#### `SearchResult`
+
+```cyna
+pub struct SearchResult
+```
+
+**Fields**
+
+- `pub index: usize`
+- `pub found: bool`
+
+#### `CopyError`
+
+```cyna
+pub enum CopyError: i32
+```
+
+- `destination_too_small = 0`
+
+#### `Stability`
+
+```cyna
+pub enum Stability
+```
+
+- `stable`
+- `unstable`
+
+### Functions
+
+##### `swap`
+
+```cyna
+fn swap<T>(items: []T, left: usize, right: usize): void
+```
+
+##### `binary_search`
+
+```cyna
+fn binary_search<T: Order>(items: []const T, value: &const T): SearchResult
+```
+
+##### `binary_search_by`
+
+```cyna
+fn binary_search_by<T>(items: []const T, value: &const T, compare: fn(&const T, &const T): Ordering): SearchResult
+```
+
+##### `index_of`
+
+```cyna
+fn index_of<T: Equal>(haystack: []const T, needle: []const T): ?usize
+```
+
+##### `contains`
+
+```cyna
+fn contains<T: Equal>(haystack: []const T, needle: []const T): bool
+```
+
+##### `starts_with`
+
+```cyna
+fn starts_with<T: Equal>(haystack: []const T, prefix: []const T): bool
+```
+
+##### `ends_with`
+
+```cyna
+fn ends_with<T: Equal>(haystack: []const T, suffix: []const T): bool
+```
+
+##### `fill`
+
+```cyna
+fn fill(dest: []u8, value: u8): void
+```
+
+##### `zero`
+
+```cyna
+fn zero(dest: []u8): void
+```
+
+##### `copy_into`
+
+```cyna
+fn copy_into(dest: []u8, source: []const u8): void ! CopyError
+```
+
+##### `sort`
+
+```cyna
+fn sort<T: Order>(items: []T, stability: Stability): void
+```
+
+##### `sort_by`
+
+```cyna
+fn sort_by<T>(items: []T, compare: fn(&const T, &const T): Ordering, stability: Stability): void
+```
+
+## `std.binary`
+
+Endian-aware integer encoding and decoding for byte sequences.
+
+### Functions
+
+##### `u16_from_be`
+
+```cyna
+fn u16_from_be(bytes: [2]u8): u16
+```
+
+##### `u16_from_le`
+
+```cyna
+fn u16_from_le(bytes: [2]u8): u16
+```
+
+##### `u16_to_be`
+
+```cyna
+fn u16_to_be(value: u16): [2]u8
+```
+
+##### `u16_to_le`
+
+```cyna
+fn u16_to_le(value: u16): [2]u8
+```
+
+##### `u32_from_be`
+
+```cyna
+fn u32_from_be(bytes: [4]u8): u32
+```
+
+##### `u32_from_le`
+
+```cyna
+fn u32_from_le(bytes: [4]u8): u32
+```
+
+##### `u32_to_be`
+
+```cyna
+fn u32_to_be(value: u32): [4]u8
+```
+
+##### `u32_to_le`
+
+```cyna
+fn u32_to_le(value: u32): [4]u8
+```
+
+## `std.io`
+
+Readers, writers, and process standard streams.
+
+### Types
+
+#### `WriterWriteFn`
+
+```cyna
+type WriterWriteFn = c fn(*c_char, c_llong, ?*c_void): c_llong;
+```
+
+#### `ReaderReadFn`
+
+```cyna
+type ReaderReadFn = c fn(*c_char, c_llong, ?*c_void): c_llong;
+```
+
+#### `Stdin`
+
+```cyna
+pub struct Stdin
+```
+
+#### `Stdout`
+
+```cyna
+pub struct Stdout
+```
+
+#### `Stderr`
+
+```cyna
+pub struct Stderr
+```
+
+#### `BufferedReader`
+
+```cyna
+pub struct BufferedReader<R: Reader>
+```
+
+**Methods**
+
+##### `BufferedReader.fill_buffer`
+
+```cyna
+fn fill_buffer(self: &BufferedReader<R>): []const u8 ! IoError
+```
+
+##### `BufferedReader.discard`
+
+```cyna
+fn discard(self: &BufferedReader<R>, count: usize): usize
+```
+
+##### `BufferedReader.buffered`
+
+```cyna
+fn buffered(self: &const BufferedReader<R>): usize
+```
+
+##### `BufferedReader.capacity`
+
+```cyna
+fn capacity(self: &const BufferedReader<R>): usize
+```
+
+##### `BufferedReader.into_inner`
+
+```cyna
+fn into_inner(self: BufferedReader<R>): R ! IoError
+```
+
+#### `BufferedWriter`
+
+```cyna
+pub struct BufferedWriter<W: Writer>
+```
+
+**Methods**
+
+##### `BufferedWriter.close`
+
+```cyna
+fn close(self: BufferedWriter<W>): void ! IoError
+```
+
+##### `BufferedWriter.buffered`
+
+```cyna
+fn buffered(self: &const BufferedWriter<W>): usize
+```
+
+##### `BufferedWriter.capacity`
+
+```cyna
+fn capacity(self: &const BufferedWriter<W>): usize
+```
+
+##### `BufferedWriter.into_inner`
+
+```cyna
+fn into_inner(self: BufferedWriter<W>): W ! IoError
+```
+
+#### `IoError`
+
+```cyna
+pub enum IoError: i32
+```
+
+- `read_failed = 0`
+- `write_failed`
+- `limit_exceeded`
+- `invalid_count`
+- `no_progress`
+- `unavailable`
+- `invalid_buffer_size`
+- `unexpected_eof`
+- `buffered_data`
+
+#### `Reader`
+
+```cyna
+pub protocol Reader
+```
+
+##### `Reader.read`
+
+```cyna
+fn read(self: &Self, dest: []u8): usize ! IoError
+```
+
+
+#### `Writer`
+
+```cyna
+pub protocol Writer
+```
+
+##### `Writer.write`
+
+```cyna
+fn write(self: &Self, data: []const u8): usize ! IoError
+```
+
+
+#### `Flushable`
+
+```cyna
+pub protocol Flushable
+```
+
+##### `Flushable.flush`
+
+```cyna
+fn flush(self: &Self): void ! IoError
+```
+
+
+### Functions
+
+##### `install_stdout_writer`
+
+```cyna
+fn install_stdout_writer(write_fn: WriterWriteFn, ctx: ?*c_void): void
+```
+
+##### `clear_stdout_writer`
+
+```cyna
+fn clear_stdout_writer(): void
+```
+
+##### `install_stderr_writer`
+
+```cyna
+fn install_stderr_writer(write_fn: WriterWriteFn, ctx: ?*c_void): void
+```
+
+##### `clear_stderr_writer`
+
+```cyna
+fn clear_stderr_writer(): void
+```
+
+##### `install_stdin_reader`
+
+```cyna
+fn install_stdin_reader(read_fn: ReaderReadFn, ctx: ?*c_void): void
+```
+
+##### `clear_stdin_reader`
+
+```cyna
+fn clear_stdin_reader(): void
+```
+
+##### `write_string`
+
+```cyna
+fn write_string(value: string): void
+```
+
+##### `write_line`
+
+```cyna
+fn write_line(value: string): void
+```
+
+##### `stdin`
+
+```cyna
+fn stdin(): Stdin
+```
+
+##### `stdout`
+
+```cyna
+fn stdout(): Stdout
+```
+
+##### `stderr`
+
+```cyna
+fn stderr(): Stderr
+```
+
+##### `buffered_reader`
+
+```cyna
+fn buffered_reader<R: Reader>(reader: R): BufferedReader<R> ! IoError
+```
+
+##### `buffered_reader_with_capacity`
+
+```cyna
+fn buffered_reader_with_capacity<R: Reader>(reader: R, capacity: usize): BufferedReader<R> ! IoError
+```
+
+##### `buffered_writer`
+
+```cyna
+fn buffered_writer<W: Writer>(writer: W): BufferedWriter<W> ! IoError
+```
+
+##### `buffered_writer_with_capacity`
+
+```cyna
+fn buffered_writer_with_capacity<W: Writer>(writer: W, capacity: usize): BufferedWriter<W> ! IoError
+```
+
+##### `read_to_end`
+
+```cyna
+fn read_to_end<R: Reader>(reader: &R, max_bytes: usize): List<u8> ! IoError
+```
+
+##### `read_exact`
+
+```cyna
+fn read_exact<R: Reader>(reader: &R, dest: []u8): void ! IoError
+```
+
+##### `write_all`
+
+```cyna
+fn write_all<W: Writer>(writer: &W, data: []const u8): void ! IoError
+```
+
+## `std.fmt`
+
+Formatting helpers for writing values into byte buffers.
+
+### Types
+
+#### `FormatSpec`
+
+```cyna
+pub struct FormatSpec
+```
+
+**Fields**
+
+- `pub width: usize`
+- `pub alignment: ?Alignment`
+- `pub style: Style`
+
+#### `FormatError`
+
+```cyna
+pub enum FormatError: i32
+```
+
+- `buffer_too_small = 0`
+
+#### `Alignment`
+
+```cyna
+pub enum Alignment
+```
+
+- `left = 0`
+- `right`
+- `center`
+
+#### `Style`
+
+```cyna
+pub enum Style
+```
+
+- `decimal = 0`
+- `lower_hex`
+- `upper_hex`
+- `binary`
+- `octal`
+
+### Functions
+
+##### `format`
+
+```cyna
+fn format<T>(dest: []u8, value: T, spec: ?FormatSpec): usize ! FormatError
+```
+
+## `std.parse`
+
+Generic text parsing through the `FromString` protocol.
+
+### Functions
+
+##### `parse`
+
+```cyna
+fn parse<T: FromString>(text: string): T ! Error
+```
+
+## `std.json`
+
+JSON parsing, validation, and encoding.
+
+### Types
+
+#### `Number`
+
+```cyna
+pub struct Number
+```
+
+**Fields**
+
+- `pub spelling: string`
+
+**Methods**
+
+##### `Number.text`
+
+```cyna
+fn text(self: &const Number): string
+```
+
+##### `Number.is_integer`
+
+```cyna
+fn is_integer(self: &const Number): bool
+```
+
+#### `Member`
+
+```cyna
+pub struct Member
+```
+
+**Fields**
+
+- `pub key: string`
+- `pub value: Value`
+
+#### `Object`
+
+```cyna
+pub struct Object
+```
+
+**Fields**
+
+- `pub members: List<Member>`
+
+**Methods**
+
+##### `Object.len`
+
+```cyna
+fn len(self: &const Object): usize
+```
+
+##### `Object.find`
+
+```cyna
+fn find(self: &const Object, key: string): ?usize
+```
+
+##### `Object.contains`
+
+```cyna
+fn contains(self: &const Object, key: string): bool
+```
+
+##### `Object.index`
+
+```cyna
+fn index(self: &const Object, key: string): &const Value
+```
+
+#### `Array`
+
+```cyna
+pub struct Array
+```
+
+**Fields**
+
+- `pub items: List<Value>`
+
+**Methods**
+
+##### `Array.len`
+
+```cyna
+fn len(self: &const Array): usize
+```
+
+##### `Array.index`
+
+```cyna
+fn index(self: &const Array, index: usize): &const Value
+```
+
+#### `Error`
+
+```cyna
+pub enum Error: i32
+```
+
+- `unexpected_end = 0`
+- `invalid_token`
+- `invalid_escape`
+- `invalid_unicode`
+- `trailing_data`
+- `duplicate_key`
+- `depth_exceeded`
+- `invalid_utf8`
+
+#### `Value`
+
+```cyna
+pub union Value
+```
+
+- `null`
+- `bool: bool`
+- `number: Number`
+- `string: string`
+- `array: Array`
+- `object: Object`
+
+### Functions
+
+##### `parse`
+
+```cyna
+fn parse(text: string): Value ! Error
+```
+
+##### `parse_bytes`
+
+```cyna
+fn parse_bytes(text: []const u8): Value ! Error
+```
+
+##### `validate`
+
+```cyna
+fn validate(text: string): void ! Error
+```
+
+##### `validate_bytes`
+
+```cyna
+fn validate_bytes(text: []const u8): void ! Error
+```
+
+##### `encode`
+
+```cyna
+fn encode(value: &const Value): string
+```
+
+##### `encode_pretty`
+
+```cyna
+fn encode_pretty(value: &const Value): string
+```
+
+## `std.encoding`
+
+UTF-8 validation and hexadecimal encoding helpers.
+
+### Types
+
+#### `HexError`
+
+```cyna
+pub enum HexError
+```
+
+- `odd_length = 0`
+- `invalid_digit`
+
+### Functions
+
+##### `utf8_first_error`
+
+```cyna
+fn utf8_first_error(bytes: []const u8): ?Utf8Issue
+```
+
+##### `hex_encode`
+
+```cyna
+fn hex_encode(bytes: []const u8): string
+```
+
+##### `hex_decode`
+
+```cyna
+fn hex_decode(text: string): List<u8> ! HexError
+```
+
+## `std.crypto`
+
+SHA-256 and HMAC-SHA-256 helpers.
+
+### Functions
+
+##### `sha256`
+
+```cyna
+fn sha256(data: []const u8): [32]u8
+```
+
+##### `hmac_sha256`
+
+```cyna
+fn hmac_sha256(key: []const u8, data: []const u8): [32]u8
+```
+
+##### `verify_hmac_sha256`
+
+```cyna
+fn verify_hmac_sha256(key: []const u8, data: []const u8, tag: []const u8): bool
+```
+
+## `std.fs`
+
+Files, directories, metadata, and filesystem traversal.
+
+### Types
+
+#### `Metadata`
+
+```cyna
+pub struct Metadata
+```
+
+**Fields**
+
+- `pub kind: FileKind`
+- `pub size: ?u64`
+- `pub modified_ns: ?i64`
+- `pub permissions: Permissions`
+
+#### `DirEntry`
+
+```cyna
+pub struct DirEntry
+```
+
+**Fields**
+
+- `pub name: string`
+- `pub kind: FileKind`
+
+#### `WalkEntry`
+
+```cyna
+pub struct WalkEntry
+```
+
+**Fields**
+
+- `pub path: string`
+- `pub kind: FileKind`
+- `pub depth: usize`
+
+#### `File`
+
+```cyna
+pub c struct File
+```
+
+**Methods**
+
+##### `File.close`
+
+```cyna
+fn close(self: File): void ! FsError
+```
+
+##### `File.metadata`
+
+```cyna
+fn metadata(self: &File): Metadata ! FsError
+```
+
+#### `Walker`
+
+```cyna
+pub struct Walker
+```
+
+**Methods**
+
+##### `Walker.next`
+
+```cyna
+fn next(self: &Walker): ?WalkEntry ! FsError
+```
+
+#### `FsError`
+
+```cyna
+pub enum FsError: i32
+```
+
+- `not_found = 0`
+- `permission_denied`
+- `already_exists`
+- `invalid_path`
+- `io_error`
+- `invalid_mode`
+- `invalid_utf8`
+- `cross_device`
+- `unsupported`
+- `is_directory`
+- `not_regular_file`
+- `not_directory`
+- `too_many_symlinks`
+
+#### `FileKind`
+
+```cyna
+pub enum FileKind: i32
+```
+
+- `file = 0`
+- `dir`
+- `symlink`
+- `other`
+
+#### `CopyIfExists`
+
+```cyna
+pub enum CopyIfExists
+```
+
+- `error`
+- `replace`
+
+#### `Permissions`
+
+```cyna
+pub union Permissions
+```
+
+- `unix: UnixMode`
+- `windows: bool`
+
+### Functions
+
+##### `unix_mode_from_bits`
+
+```cyna
+fn unix_mode_from_bits(bits: u32): UnixMode ! FsError
+```
+
+##### `unix_mode_bits`
+
+```cyna
+fn unix_mode_bits(mode: UnixMode): u32
+```
+
+##### `read_file`
+
+```cyna
+fn read_file(path: string): string ! FsError
+```
+
+##### `read_bytes`
+
+```cyna
+fn read_bytes(path: string): [:]u8 ! FsError
+```
+
+##### `canonicalize`
+
+```cyna
+fn canonicalize(path: string): string ! FsError
+```
+
+##### `metadata`
+
+```cyna
+fn metadata(path: string, follow_symlinks: bool): Metadata ! FsError
+```
+
+##### `set_permissions`
+
+```cyna
+fn set_permissions(path: string, permissions: Permissions): void ! FsError
+```
+
+##### `exists`
+
+```cyna
+fn exists(path: string): bool ! FsError
+```
+
+##### `open`
+
+```cyna
+fn open(path: string, mode: OpenMode): File ! FsError
+```
+
+##### `open_read`
+
+```cyna
+fn open_read(path: string): File ! FsError
+```
+
+##### `open_write`
+
+```cyna
+fn open_write(path: string): File ! FsError
+```
+
+##### `mkdir`
+
+```cyna
+fn mkdir(path: string, recursive: bool): void ! FsError
+```
+
+##### `rmdir`
+
+```cyna
+fn rmdir(path: string, recursive: bool): void ! FsError
+```
+
+##### `remove`
+
+```cyna
+fn remove(path: string): void ! FsError
+```
+
+##### `copy`
+
+```cyna
+fn copy(from: string, to: string, if_exists: CopyIfExists): u64 ! FsError
+```
+
+##### `rename`
+
+```cyna
+fn rename(from: string, to: string): void ! FsError
+```
+
+##### `walk`
+
+```cyna
+fn walk(root: string): Walker ! FsError
+```
+
+##### `write_file`
+
+```cyna
+fn write_file(path: string, data: string): void ! FsError
+```
+
+##### `write_bytes`
+
+```cyna
+fn write_bytes(path: string, data: []const u8): void ! FsError
+```
+
+##### `ls`
+
+```cyna
+fn ls(path: string): List<DirEntry> ! FsError
+```
+
+## `std.path`
+
+Host path string manipulation.
+
+### Types
+
+#### `PathError`
+
+```cyna
+pub enum PathError: i32
+```
+
+- `incompatible_roots = 0`
+- `unsupported_path`
+
+### Functions
+
+##### `join`
+
+```cyna
+fn join(parts: []const string): string
+```
+
+##### `basename`
+
+```cyna
+fn basename(path: string): string
+```
+
+##### `dirname`
+
+```cyna
+fn dirname(path: string): string
+```
+
+##### `extension`
+
+```cyna
+fn extension(path: string): ?string
+```
+
+##### `stem`
+
+```cyna
+fn stem(path: string): string
+```
+
+##### `is_absolute`
+
+```cyna
+fn is_absolute(path: string): bool
+```
+
+##### `normalize`
+
+```cyna
+fn normalize(path: string): string
+```
+
+##### `relative`
+
+```cyna
+fn relative(base: string, target: string): string ! PathError
+```
+
+## `std.time`
+
+Wall-clock, monotonic time, and duration helpers.
+
+### Types
+
+#### `Duration`
+
+```cyna
+pub struct Duration
+```
+
+**Methods**
+
+##### `Duration.zero`
+
+```cyna
+fn zero(): Duration
+```
+
+##### `Duration.nanoseconds`
+
+```cyna
+fn nanoseconds(value: i64): Duration
+```
+
+##### `Duration.microseconds`
+
+```cyna
+fn microseconds(value: i64): Duration ! TimeError
+```
+
+##### `Duration.milliseconds`
+
+```cyna
+fn milliseconds(value: i64): Duration ! TimeError
+```
+
+##### `Duration.seconds`
+
+```cyna
+fn seconds(value: i64): Duration ! TimeError
+```
+
+##### `Duration.minutes`
+
+```cyna
+fn minutes(value: i64): Duration ! TimeError
+```
+
+##### `Duration.hours`
+
+```cyna
+fn hours(value: i64): Duration ! TimeError
+```
+
+##### `Duration.total_nanoseconds`
+
+```cyna
+fn total_nanoseconds(self: &const Duration): i64
+```
+
+##### `Duration.total_microseconds`
+
+```cyna
+fn total_microseconds(self: &const Duration): i64
+```
+
+##### `Duration.total_milliseconds`
+
+```cyna
+fn total_milliseconds(self: &const Duration): i64
+```
+
+##### `Duration.total_seconds`
+
+```cyna
+fn total_seconds(self: &const Duration): i64
+```
+
+##### `Duration.total_minutes`
+
+```cyna
+fn total_minutes(self: &const Duration): i64
+```
+
+##### `Duration.total_hours`
+
+```cyna
+fn total_hours(self: &const Duration): i64
+```
+
+##### `Duration.plus`
+
+```cyna
+fn plus(self: &const Duration, other: Duration): Duration ! TimeError
+```
+
+##### `Duration.minus`
+
+```cyna
+fn minus(self: &const Duration, other: Duration): Duration ! TimeError
+```
+
+##### `Duration.negated`
+
+```cyna
+fn negated(self: &const Duration): Duration ! TimeError
+```
+
+#### `Instant`
+
+```cyna
+pub struct Instant
+```
+
+**Methods**
+
+##### `Instant.now`
+
+```cyna
+fn now(): Instant ! TimeError
+```
+
+##### `Instant.elapsed`
+
+```cyna
+fn elapsed(self: &const Instant): Duration ! TimeError
+```
+
+##### `Instant.duration_since`
+
+```cyna
+fn duration_since(self: &const Instant, other: Instant): Duration ! TimeError
+```
+
+##### `Instant.plus`
+
+```cyna
+fn plus(self: &const Instant, duration: Duration): Instant ! TimeError
+```
+
+##### `Instant.minus`
+
+```cyna
+fn minus(self: &const Instant, duration: Duration): Instant ! TimeError
+```
+
+#### `WallTime`
+
+```cyna
+pub c struct WallTime
+```
+
+**Methods**
+
+##### `WallTime.now`
+
+```cyna
+fn now(): WallTime ! TimeError
+```
+
+##### `WallTime.unix`
+
+```cyna
+fn unix(seconds: i64, nanoseconds: u32): WallTime ! TimeError
+```
+
+##### `WallTime.unix_seconds`
+
+```cyna
+fn unix_seconds(self: &const WallTime): i64
+```
+
+##### `WallTime.unix_nanoseconds`
+
+```cyna
+fn unix_nanoseconds(self: &const WallTime): u32
+```
+
+##### `WallTime.duration_since`
+
+```cyna
+fn duration_since(self: &const WallTime, other: WallTime): Duration ! TimeError
+```
+
+##### `WallTime.plus`
+
+```cyna
+fn plus(self: &const WallTime, duration: Duration): WallTime ! TimeError
+```
+
+##### `WallTime.minus`
+
+```cyna
+fn minus(self: &const WallTime, duration: Duration): WallTime ! TimeError
+```
+
+#### `TimeError`
+
+```cyna
+pub enum TimeError: i32
+```
+
+- `unavailable = 0`
+- `overflow`
+- `invalid_duration`
+- `invalid_time`
+
+### Functions
+
+##### `sleep`
+
+```cyna
+fn sleep(duration: Duration): void ! TimeError
+```
+
+##### `sleep_until`
+
+```cyna
+fn sleep_until(deadline: Instant): void ! TimeError
+```
+
+##### `monotonic_ns`
+
+```cyna
+fn monotonic_ns(): i64 ! TimeError
+```
+
+### Globals
+
+#### `UNIX_EPOCH`
+
+```cyna
+pub const UNIX_EPOCH: WallTime
+```
+
+## `std.math`
+
+Hosted scalar math functions for f32 and f64 values.
+
+### Functions
+
+##### `log2_f64`
+
+```cyna
+fn log2_f64(value: f64): f64
+```
+
+##### `log_f64`
+
+```cyna
+fn log_f64(value: f64): f64
+```
+
+##### `exp_f64`
+
+```cyna
+fn exp_f64(value: f64): f64
+```
+
+##### `sqrt_f64`
+
+```cyna
+fn sqrt_f64(value: f64): f64
+```
+
+##### `pow_f64`
+
+```cyna
+fn pow_f64(base: f64, exponent: f64): f64
+```
+
+##### `round_f64`
+
+```cyna
+fn round_f64(value: f64): f64
+```
+
+##### `log2_f32`
+
+```cyna
+fn log2_f32(value: f32): f32
+```
+
+##### `exp2_f32`
+
+```cyna
+fn exp2_f32(value: f32): f32
+```
+
+##### `pow_f32`
+
+```cyna
+fn pow_f32(base: f32, exponent: f32): f32
+```
+
+##### `floor_f32`
+
+```cyna
+fn floor_f32(value: f32): f32
+```
+
+##### `to_f32_rounded`
+
+```cyna
+fn to_f32_rounded(value: f64): ?f32
+```
+
+## `std.process`
+
+Processes, environment variables, command arguments, and pipes.
+
+### Types
+
+#### `EnvPair`
+
+```cyna
+pub struct EnvPair
+```
+
+**Fields**
+
+- `pub key: string`
+- `pub value: string`
+
+#### `ExitStatus`
+
+```cyna
+pub struct ExitStatus
+```
+
+**Fields**
+
+- `pub code: ?i32`
+- `pub success: bool`
+
+#### `Output`
+
+```cyna
+pub struct Output
+```
+
+**Fields**
+
+- `pub status: ExitStatus`
+- `pub stdout: [:]u8`
+- `pub stderr: [:]u8`
+
+**Methods**
+
+##### `Output.stdout_text`
+
+```cyna
+fn stdout_text(self: &const Output): string ! ProcessError
+```
+
+##### `Output.stderr_text`
+
+```cyna
+fn stderr_text(self: &const Output): string ! ProcessError
+```
+
+#### `CommandBuilder`
+
+```cyna
+pub struct CommandBuilder
+```
+
+**Fields**
+
+- `pub program: string`
+- `pub argv: List<string>`
+- `pub cwd_path: ?string`
+- `pub env_pairs: List<EnvPair>`
+- `pub clear_env_flag: bool`
+- `pub stdin_mode: Stdio`
+- `pub stdout_mode: Stdio`
+- `pub stderr_mode: Stdio`
+- `pub stdin_configured: bool`
+- `pub stdout_configured: bool`
+- `pub stderr_configured: bool`
+
+**Methods**
+
+##### `CommandBuilder.arg`
+
+```cyna
+fn arg(self: CommandBuilder, value: string): CommandBuilder
+```
+
+##### `CommandBuilder.args`
+
+```cyna
+fn args(self: CommandBuilder, values: []const string): CommandBuilder
+```
+
+##### `CommandBuilder.cwd`
+
+```cyna
+fn cwd(self: CommandBuilder, path: string): CommandBuilder
+```
+
+##### `CommandBuilder.env`
+
+```cyna
+fn env(self: CommandBuilder, key: string, value: string): CommandBuilder
+```
+
+##### `CommandBuilder.clear_env`
+
+```cyna
+fn clear_env(self: CommandBuilder): CommandBuilder
+```
+
+##### `CommandBuilder.stdin`
+
+```cyna
+fn stdin(self: CommandBuilder, mode: Stdio): CommandBuilder
+```
+
+##### `CommandBuilder.stdout`
+
+```cyna
+fn stdout(self: CommandBuilder, mode: Stdio): CommandBuilder
+```
+
+##### `CommandBuilder.stderr`
+
+```cyna
+fn stderr(self: CommandBuilder, mode: Stdio): CommandBuilder
+```
+
+##### `CommandBuilder.run`
+
+```cyna
+fn run(self: CommandBuilder, input: ?[]const u8): ExitStatus ! ProcessError
+```
+
+##### `CommandBuilder.run_with_output`
+
+```cyna
+fn run_with_output(self: CommandBuilder, input: ?[]const u8, max_output_bytes: ?usize): Output ! ProcessError
+```
+
+##### `CommandBuilder.spawn`
+
+```cyna
+fn spawn(self: CommandBuilder): Process ! ProcessError
+```
+
+#### `ProcessStdin`
+
+```cyna
+pub struct ProcessStdin
+```
+
+**Methods**
+
+##### `ProcessStdin.close`
+
+```cyna
+fn close(self: ProcessStdin): void ! ProcessError
+```
+
+#### `ProcessStdout`
+
+```cyna
+pub struct ProcessStdout
+```
+
+**Methods**
+
+##### `ProcessStdout.close`
+
+```cyna
+fn close(self: ProcessStdout): void ! ProcessError
+```
+
+#### `ProcessStderr`
+
+```cyna
+pub struct ProcessStderr
+```
+
+**Methods**
+
+##### `ProcessStderr.close`
+
+```cyna
+fn close(self: ProcessStderr): void ! ProcessError
+```
+
+#### `Process`
+
+```cyna
+pub struct Process
+```
+
+**Methods**
+
+##### `Process.stdin`
+
+```cyna
+fn stdin(self: &Process): ProcessStdin ! ProcessError
+```
+
+##### `Process.stdout`
+
+```cyna
+fn stdout(self: &Process): ProcessStdout ! ProcessError
+```
+
+##### `Process.stderr`
+
+```cyna
+fn stderr(self: &Process): ProcessStderr ! ProcessError
+```
+
+##### `Process.wait`
+
+```cyna
+fn wait(self: Process): ExitStatus ! ProcessError
+```
+
+##### `Process.kill`
+
+```cyna
+fn kill(self: &Process): void ! ProcessError
+```
+
+##### `Process.try_wait`
+
+```cyna
+fn try_wait(self: &Process): ?ExitStatus ! ProcessError
+```
+
+#### `ProcessError`
+
+```cyna
+pub enum ProcessError: i32
+```
+
+- `not_found = 0`
+- `permission_denied`
+- `invalid_argument`
+- `invalid_utf8`
+- `io_error`
+- `spawn_failed`
+- `wait_failed`
+- `pipe_not_configured`
+- `pipe_already_taken`
+- `output_limit_exceeded`
+
+#### `Stdio`
+
+```cyna
+pub enum Stdio: i32
+```
+
+- `inherit = 0`
+- `null`
+- `piped`
+
+### Functions
+
+##### `cwd`
+
+```cyna
+fn cwd(): string ! ProcessError
+```
+
+##### `exe_path`
+
+```cyna
+fn exe_path(): string ! ProcessError
+```
+
+##### `pid`
+
+```cyna
+fn pid(): u32 ! ProcessError
+```
+
+##### `parent_pid`
+
+```cyna
+fn parent_pid(): ?u32 ! ProcessError
+```
+
+##### `env_get`
+
+```cyna
+fn env_get(key: string): ?string
+```
+
+##### `env_set`
+
+```cyna
+fn env_set(key: string, value: string): void ! ProcessError
+```
+
+##### `env_unset`
+
+```cyna
+fn env_unset(key: string): void ! ProcessError
+```
+
+##### `stdin_is_tty`
+
+```cyna
+fn stdin_is_tty(): bool ! ProcessError
+```
+
+##### `stdout_is_tty`
+
+```cyna
+fn stdout_is_tty(): bool ! ProcessError
+```
+
+##### `stderr_is_tty`
+
+```cyna
+fn stderr_is_tty(): bool ! ProcessError
+```
+
+##### `exit`
+
+```cyna
+fn exit(code: i32): void
+```
+
+##### `args`
+
+```cyna
+fn args(): List<string>
+```
+
+##### `env_list`
+
+```cyna
+fn env_list(): List<EnvPair> ! ProcessError
+```
+
+##### `command`
+
+```cyna
+fn command(program: string): CommandBuilder
+```
+
+## `std.config`
+
+Typed runtime configuration and environment-backed values.
+
+### Types
+
+#### `Setting`
+
+```cyna
+pub struct Setting<T>
+```
+
+**Methods**
+
+##### `Setting.get`
+
+```cyna
+fn get(self: &const Setting<T>): T
+```
+
+##### `Setting.set`
+
+```cyna
+fn set(self: &Setting<T>, value: T): void ! ConfigError
+```
+
+##### `Setting.load_env`
+
+```cyna
+fn load_env(self: &Setting<T>): bool ! ConfigError
+```
+
+##### `Setting.freeze`
+
+```cyna
+fn freeze(self: &Setting<T>): void
+```
+
+#### `ConfigError`
+
+```cyna
+pub enum ConfigError: i32
+```
+
+- `invalid_value = 0`
+- `startup_locked`
+- `readonly`
+
+#### `Mutability`
+
+```cyna
+pub enum Mutability: i32
+```
+
+- `startup = 0`
+- `runtime`
+- `readonly`
+
+### Functions
+
+##### `startup`
+
+```cyna
+fn startup<T>(env_name: string, default_value: T, parser: fn(string): T ! ConfigError): Setting<T>
+```
+
+##### `runtime`
+
+```cyna
+fn runtime<T>(env_name: string, default_value: T, parser: fn(string): T ! ConfigError): Setting<T>
+```
+
+##### `readonly`
+
+```cyna
+fn readonly<T>(env_name: string, default_value: T, parser: fn(string): T ! ConfigError): Setting<T>
+```
+
+##### `parse_bool`
+
+```cyna
+fn parse_bool(raw: string): bool ! ConfigError
+```
+
+##### `parse_positive_usize`
+
+```cyna
+fn parse_positive_usize(raw: string): usize ! ConfigError
+```
+
+##### `parse_non_empty_string`
+
+```cyna
+fn parse_non_empty_string(raw: string): string ! ConfigError
+```
+
+## `std.telemetry`
+
+Metrics, spans, and telemetry export hooks.
+
+### Types
+
+#### `Metric`
+
+```cyna
+pub struct Metric
+```
+
+**Fields**
+
+- `pub group: string`
+- `pub name: string`
+- `pub kind: MetricKind`
+- `pub unit: MetricUnit`
+
+#### `Attribute`
+
+```cyna
+pub struct Attribute
+```
+
+**Fields**
+
+- `pub key: string`
+- `pub kind: AttributeKind`
+- `pub boolean: bool`
+- `pub integer: i64`
+- `pub float: f64`
+- `pub text: string`
+
+#### `TraceContext`
+
+```cyna
+pub struct TraceContext
+```
+
+**Fields**
+
+- `pub trace_id: u64`
+- `pub span_id: u64`
+- `pub sampled: bool`
+
+#### `SpanHandle`
+
+```cyna
+pub struct SpanHandle
+```
+
+**Fields**
+
+- `pub id: usize`
+- `pub context: TraceContext`
+
+#### `Backend`
+
+```cyna
+pub struct Backend
+```
+
+**Fields**
+
+- `pub context: usize`
+- `pub metric_add: fn(usize, Metric, i64): void`
+- `pub metric_set: fn(usize, Metric, i64): void`
+- `pub span_start: fn(usize, TraceContext, i64, string, SpanKind, []const Attribute): SpanHandle`
+- `pub span_event: fn(usize, usize, i64, string, []const Attribute): void`
+- `pub span_end: fn(usize, usize, i64, SpanStatus): void`
+
+**Methods**
+
+##### `Backend.add`
+
+```cyna
+fn add(self: Backend, metric: Metric, delta: i64): void
+```
+
+##### `Backend.set`
+
+```cyna
+fn set(self: Backend, metric: Metric, value: i64): void
+```
+
+##### `Backend.start_span`
+
+```cyna
+fn start_span(self: Backend, parent: TraceContext, name: string, kind: SpanKind, attributes: []const Attribute): Scope
+```
+
+#### `Scope`
+
+```cyna
+pub struct Scope
+```
+
+**Fields**
+
+- `pub backend: Backend`
+- `pub handle: SpanHandle`
+
+**Methods**
+
+##### `Scope.event`
+
+```cyna
+fn event(self: Scope, name: string, attributes: []const Attribute): void
+```
+
+##### `Scope.child`
+
+```cyna
+fn child(self: Scope, name: string, kind: SpanKind, attributes: []const Attribute): Scope
+```
+
+##### `Scope.end`
+
+```cyna
+fn end(self: Scope, status: SpanStatus): void
+```
+
+#### `MetricKind`
+
+```cyna
+pub enum MetricKind: i32
+```
+
+- `counter = 0`
+- `gauge`
+
+#### `MetricUnit`
+
+```cyna
+pub enum MetricUnit: i32
+```
+
+- `count = 0`
+- `bytes`
+- `nanoseconds`
+
+#### `SpanKind`
+
+```cyna
+pub enum SpanKind: i32
+```
+
+- `internal = 0`
+- `server`
+- `client`
+- `producer`
+- `consumer`
+
+#### `SpanStatus`
+
+```cyna
+pub enum SpanStatus: i32
+```
+
+- `unset = 0`
+- `ok`
+- `err`
+
+#### `AttributeKind`
+
+```cyna
+pub enum AttributeKind: i32
+```
+
+- `boolean = 0`
+- `integer`
+- `float`
+- `text`
+
+### Functions
+
+##### `bool_attribute`
+
+```cyna
+fn bool_attribute(key: string, value: bool): Attribute
+```
+
+##### `int_attribute`
+
+```cyna
+fn int_attribute(key: string, value: i64): Attribute
+```
+
+##### `float_attribute`
+
+```cyna
+fn float_attribute(key: string, value: f64): Attribute
+```
+
+##### `text_attribute`
+
+```cyna
+fn text_attribute(key: string, value: string): Attribute
+```
+
+##### `root_context`
+
+```cyna
+fn root_context(): TraceContext
+```
+
+##### `disabled`
+
+```cyna
+fn disabled(): Backend
+```
+
+## `std.thread`
+
+Threads, handles, and task groups.
+
+### Types
+
+#### `TaskHandle`
+
+```cyna
+pub c struct TaskHandle
+```
+
+#### `TaskJoinRaw`
+
+```cyna
+pub c struct TaskJoinRaw
+```
+
+#### `Task`
+
+```cyna
+pub struct Task<R>
+```
+
+**Methods**
+
+##### `Task.cancel`
+
+```cyna
+fn cancel(self: &const Task<R>): TaskStatus
+```
+
+##### `Task.join`
+
+```cyna
+fn join(self: Task<R>): R ! TaskStatus
+```
+
+##### `Task.try_join`
+
+```cyna
+fn try_join(self: &Task<R>): ?R ! TaskStatus
+```
+
+##### `Task.discard`
+
+```cyna
+fn discard(self: Task<R>): TaskStatus
+```
+
+#### `TaskGroup`
+
+```cyna
+pub c struct TaskGroup
+```
+
+**Methods**
+
+##### `TaskGroup.spawn`
+
+```cyna
+fn spawn<T, R>(self: &const TaskGroup, entry: fn(T): R, input: T): Task<R> ! TaskStatus
+```
+
+##### `TaskGroup.spawn_context`
+
+```cyna
+fn spawn_context<T, R>(self: &const TaskGroup, entry: fn(&TaskContext, T): R, input: T): Task<R> ! TaskStatus
+```
+
+##### `TaskGroup.init`
+
+```cyna
+fn init(capacity: u32): TaskGroup ! TaskGroupError
+```
+
+##### `TaskGroup.finish`
+
+```cyna
+fn finish(self: TaskGroup): void
+```
+
+##### `TaskGroup.cancel_and_wait`
+
+```cyna
+fn cancel_and_wait(self: TaskGroup): void
+```
+
+#### `ThreadId`
+
+```cyna
+pub c struct ThreadId
+```
+
+**Methods**
+
+##### `ThreadId.is_valid`
+
+```cyna
+fn is_valid(self: ThreadId): bool
+```
+
+##### `ThreadId.equals`
+
+```cyna
+fn equals(self: ThreadId, other: ThreadId): bool
+```
+
+#### `Thread`
+
+```cyna
+pub c struct Thread
+```
+
+**Methods**
+
+##### `Thread.id`
+
+```cyna
+fn id(self: &const Thread): ThreadId
+```
+
+##### `Thread.join`
+
+```cyna
+fn join(self: Thread): ThreadOutcome
+```
+
+##### `Thread.detach`
+
+```cyna
+fn detach(self: Thread): ThreadOutcome
+```
+
+#### `ThreadFailure`
+
+```cyna
+pub c struct ThreadFailure
+```
+
+**Fields**
+
+- `pub code: ThreadError`
+- `pub handle: Thread`
+
+#### `ThreadOpRaw`
+
+```cyna
+pub c struct ThreadOpRaw
+```
+
+#### `TaskSpawnRaw`
+
+```cyna
+pub c struct TaskSpawnRaw
+```
+
+#### `TaskContext`
+
+```cyna
+pub c struct TaskContext
+```
+
+**Methods**
+
+##### `TaskContext.spawn`
+
+```cyna
+fn spawn<T, R>(self: &const TaskContext, entry: fn(&TaskContext, T): R, input: T): Task<R> ! TaskStatus
+```
+
+##### `TaskContext.is_cancelled`
+
+```cyna
+fn is_cancelled(self: &const TaskContext): bool
+```
+
+#### `ThreadError`
+
+```cyna
+pub enum ThreadError: i32
+```
+
+- `unsupported = 0`
+- `spawn_failed`
+- `join_failed`
+- `detach_failed`
+
+#### `TaskGroupError`
+
+```cyna
+pub enum TaskGroupError: i32
+```
+
+- `invalid_capacity = 0`
+- `no_memory`
+
+#### `TaskStatus`
+
+```cyna
+pub enum TaskStatus: i32
+```
+
+- `ok = 0`
+- `invalid`
+- `closed`
+- `no_memory`
+- `thread_failed`
+- `pending`
+- `cancelled`
+- `consumed`
+
+#### `ThreadOutcome`
+
+```cyna
+pub union ThreadOutcome
+```
+
+- `settled`
+- `retry: ThreadFailure`
+
+### Functions
+
+##### `try_join_void`
+
+```cyna
+fn try_join_void(task: &Task<void>): TaskStatus
+```
+
+##### `current_id`
+
+```cyna
+fn current_id(): ThreadId
+```
+
+##### `spawn`
+
+```cyna
+fn spawn<T>(entry: fn(T): void, value: T): Thread ! ThreadError
+```
+
+## `std.sync`
+
+Locks, atomic values, and synchronization primitives.
+
+### Types
+
+#### `Mutex`
+
+```cyna
+pub c struct Mutex
+```
+
+**Methods**
+
+##### `Mutex.init`
+
+```cyna
+fn init(): Mutex
+```
+
+##### `Mutex.is_valid`
+
+```cyna
+fn is_valid(self: Mutex): bool
+```
+
+##### `Mutex.lock`
+
+```cyna
+fn lock(self: Mutex): SyncStatus
+```
+
+##### `Mutex.try_lock`
+
+```cyna
+fn try_lock(self: Mutex): SyncStatus
+```
+
+##### `Mutex.unlock`
+
+```cyna
+fn unlock(self: Mutex): SyncStatus
+```
+
+##### `Mutex.destroy`
+
+```cyna
+fn destroy(self: Mutex): SyncStatus
+```
+
+#### `Condvar`
+
+```cyna
+pub c struct Condvar
+```
+
+**Methods**
+
+##### `Condvar.init`
+
+```cyna
+fn init(): Condvar
+```
+
+##### `Condvar.is_valid`
+
+```cyna
+fn is_valid(self: Condvar): bool
+```
+
+##### `Condvar.wait`
+
+```cyna
+fn wait(self: Condvar, mutex: Mutex): SyncStatus
+```
+
+##### `Condvar.signal`
+
+```cyna
+fn signal(self: Condvar): SyncStatus
+```
+
+##### `Condvar.broadcast`
+
+```cyna
+fn broadcast(self: Condvar): SyncStatus
+```
+
+##### `Condvar.destroy`
+
+```cyna
+fn destroy(self: Condvar): SyncStatus
+```
+
+#### `SharedHandle`
+
+```cyna
+pub c struct SharedHandle
+```
+
+#### `Shared`
+
+```cyna
+pub struct Shared<T>
+```
+
+**Methods**
+
+##### `Shared.from_ptr`
+
+```cyna
+fn from_ptr(ptr: *T): Shared<T>
+```
+
+##### `Shared.from_leaked`
+
+```cyna
+fn from_leaked(value: ^T): Shared<T>
+```
+
+##### `Shared.is_valid`
+
+```cyna
+fn is_valid(self: Shared<T>): bool
+```
+
+##### `Shared.lock`
+
+```cyna
+fn lock(self: Shared<T>): SyncStatus
+```
+
+##### `Shared.unlock`
+
+```cyna
+fn unlock(self: Shared<T>): SyncStatus
+```
+
+##### `Shared.with`
+
+```cyna
+fn with<U>(self: Shared<T>, context: U, action: fn(&T, U): void): SyncStatus
+```
+
+##### `Shared.with_result`
+
+```cyna
+fn with_result<U, R>(self: Shared<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
+```
+
+##### `Shared.destroy`
+
+```cyna
+fn destroy(self: Shared<T>): SyncStatus
+```
+
+#### `Locked`
+
+```cyna
+pub struct Locked<T>
+```
+
+**Methods**
+
+##### `Locked.init`
+
+```cyna
+fn init(value: T): Locked<T>
+```
+
+##### `Locked.is_valid`
+
+```cyna
+fn is_valid(self: Locked<T>): bool
+```
+
+##### `Locked.with`
+
+```cyna
+fn with<U>(self: Locked<T>, context: U, action: fn(&T, U): void): SyncStatus
+```
+
+##### `Locked.with_result`
+
+```cyna
+fn with_result<U, R>(self: Locked<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
+```
+
+##### `Locked.destroy`
+
+```cyna
+fn destroy(self: Locked<T>): SyncStatus
+```
+
+#### `ConcurrentList`
+
+```cyna
+pub struct ConcurrentList<T>
+```
+
+**Methods**
+
+##### `ConcurrentList.init`
+
+```cyna
+fn init(): ConcurrentList<T>
+```
+
+##### `ConcurrentList.is_valid`
+
+```cyna
+fn is_valid(self: ConcurrentList<T>): bool
+```
+
+##### `ConcurrentList.len`
+
+```cyna
+fn len(self: ConcurrentList<T>): usize ! SyncStatus
+```
+
+##### `ConcurrentList.clear`
+
+```cyna
+fn clear(self: ConcurrentList<T>): SyncStatus
+```
+
+##### `ConcurrentList.push`
+
+```cyna
+fn push(self: ConcurrentList<T>, value: T): SyncStatus
+```
+
+##### `ConcurrentList.push_len`
+
+```cyna
+fn push_len(self: ConcurrentList<T>, value: T): usize ! SyncStatus
+```
+
+##### `ConcurrentList.with_index`
+
+```cyna
+fn with_index<U>(self: ConcurrentList<T>, index: usize, context: U, action: fn(&T, U): void): SyncStatus
+```
+
+##### `ConcurrentList.with_index_result`
+
+```cyna
+fn with_index_result<U, R>(self: ConcurrentList<T>, index: usize, context: U, action: fn(&T, U): R): R ! SyncStatus
+```
+
+##### `ConcurrentList.with`
+
+```cyna
+fn with<U>(self: ConcurrentList<T>, context: U, action: fn(&List<T>, U): void): SyncStatus
+```
+
+##### `ConcurrentList.with_result`
+
+```cyna
+fn with_result<U, R>(self: ConcurrentList<T>, context: U, action: fn(&List<T>, U): R): R ! SyncStatus
+```
+
+##### `ConcurrentList.destroy`
+
+```cyna
+fn destroy(self: ConcurrentList<T>): SyncStatus
+```
+
+#### `ConcurrentSlotMap`
+
+```cyna
+pub struct ConcurrentSlotMap<T>
+```
+
+**Methods**
+
+##### `ConcurrentSlotMap.init`
+
+```cyna
+fn init(): ConcurrentSlotMap<T>
+```
+
+##### `ConcurrentSlotMap.is_valid`
+
+```cyna
+fn is_valid(self: ConcurrentSlotMap<T>): bool
+```
+
+##### `ConcurrentSlotMap.len`
+
+```cyna
+fn len(self: ConcurrentSlotMap<T>): usize ! SyncStatus
+```
+
+##### `ConcurrentSlotMap.contains`
+
+```cyna
+fn contains(self: ConcurrentSlotMap<T>, key: SlotMapKey): bool ! SyncStatus
+```
+
+##### `ConcurrentSlotMap.insert`
+
+```cyna
+fn insert(self: ConcurrentSlotMap<T>, value: T): SlotMapKey ! SyncStatus
+```
+
+##### `ConcurrentSlotMap.with`
+
+```cyna
+fn with<U>(self: ConcurrentSlotMap<T>, context: U, action: fn(&SlotMap<T>, U): void): SyncStatus
+```
+
+##### `ConcurrentSlotMap.with_result`
+
+```cyna
+fn with_result<U, R>(self: ConcurrentSlotMap<T>, context: U, action: fn(&SlotMap<T>, U): R): R ! SyncStatus
+```
+
+##### `ConcurrentSlotMap.destroy`
+
+```cyna
+fn destroy(self: ConcurrentSlotMap<T>): SyncStatus
+```
+
+#### `AtomicI32`
+
+```cyna
+pub c struct AtomicI32
+```
+
+**Methods**
+
+##### `AtomicI32.init`
+
+```cyna
+fn init(value: i32): AtomicI32
+```
+
+##### `AtomicI32.is_valid`
+
+```cyna
+fn is_valid(self: AtomicI32): bool
+```
+
+##### `AtomicI32.deinit`
+
+```cyna
+fn deinit(self: AtomicI32): SyncStatus
+```
+
+##### `AtomicI32.load`
+
+```cyna
+fn load(self: AtomicI32, order: MemoryOrder): i32
+```
+
+##### `AtomicI32.store`
+
+```cyna
+fn store(self: AtomicI32, value: i32, order: MemoryOrder): SyncStatus
+```
+
+##### `AtomicI32.exchange`
+
+```cyna
+fn exchange(self: AtomicI32, value: i32, order: MemoryOrder): i32
+```
+
+##### `AtomicI32.fetch_add`
+
+```cyna
+fn fetch_add(self: AtomicI32, value: i32, order: MemoryOrder): i32
+```
+
+##### `AtomicI32.compare_exchange`
+
+```cyna
+fn compare_exchange(self: AtomicI32, expected: i32, desired: i32, success: MemoryOrder, failure: MemoryOrder): bool
+```
+
+#### `AtomicUsize`
+
+```cyna
+pub c struct AtomicUsize
+```
+
+**Methods**
+
+##### `AtomicUsize.init`
+
+```cyna
+fn init(value: usize): AtomicUsize
+```
+
+##### `AtomicUsize.is_valid`
+
+```cyna
+fn is_valid(self: AtomicUsize): bool
+```
+
+##### `AtomicUsize.deinit`
+
+```cyna
+fn deinit(self: AtomicUsize): SyncStatus
+```
+
+##### `AtomicUsize.load`
+
+```cyna
+fn load(self: AtomicUsize, order: MemoryOrder): usize
+```
+
+##### `AtomicUsize.store`
+
+```cyna
+fn store(self: AtomicUsize, value: usize, order: MemoryOrder): SyncStatus
+```
+
+##### `AtomicUsize.exchange`
+
+```cyna
+fn exchange(self: AtomicUsize, value: usize, order: MemoryOrder): usize
+```
+
+##### `AtomicUsize.fetch_add`
+
+```cyna
+fn fetch_add(self: AtomicUsize, value: usize, order: MemoryOrder): usize
+```
+
+##### `AtomicUsize.compare_exchange`
+
+```cyna
+fn compare_exchange(self: AtomicUsize, expected: usize, desired: usize, success: MemoryOrder, failure: MemoryOrder): bool
+```
+
+#### `AtomicBool`
+
+```cyna
+pub c struct AtomicBool
+```
+
+**Methods**
+
+##### `AtomicBool.init`
+
+```cyna
+fn init(value: bool): AtomicBool
+```
+
+##### `AtomicBool.is_valid`
+
+```cyna
+fn is_valid(self: AtomicBool): bool
+```
+
+##### `AtomicBool.deinit`
+
+```cyna
+fn deinit(self: AtomicBool): SyncStatus
+```
+
+##### `AtomicBool.load`
+
+```cyna
+fn load(self: AtomicBool, order: MemoryOrder): bool
+```
+
+##### `AtomicBool.store`
+
+```cyna
+fn store(self: AtomicBool, value: bool, order: MemoryOrder): SyncStatus
+```
+
+##### `AtomicBool.exchange`
+
+```cyna
+fn exchange(self: AtomicBool, value: bool, order: MemoryOrder): bool
+```
+
+##### `AtomicBool.compare_exchange`
+
+```cyna
+fn compare_exchange(self: AtomicBool, expected: bool, desired: bool, success: MemoryOrder, failure: MemoryOrder): bool
+```
+
+#### `SyncStatus`
+
+```cyna
+pub enum SyncStatus: i32
+```
+
+- `ok = 0`
+- `invalid_handle`
+- `lock_failed`
+- `unlock_failed`
+- `destroy_failed`
+- `busy`
+- `wait_failed`
+- `signal_failed`
+- `broadcast_failed`
+
+#### `MemoryOrder`
+
+```cyna
+pub enum MemoryOrder: i32
+```
+
+- `relaxed = 0`
+- `acquire`
+- `release`
+- `acq_rel`
+- `seq_cst`
+
+### Functions
+
+##### `shared`
+
+```cyna
+fn shared<T>(value: T): Shared<T>
+```
+
+##### `locked`
+
+```cyna
+fn locked<T>(value: T): Locked<T>
+```
+
+##### `concurrent_list`
+
+```cyna
+fn concurrent_list<T>(): ConcurrentList<T>
+```
+
+##### `concurrent_slot_map`
+
+```cyna
+fn concurrent_slot_map<T>(): ConcurrentSlotMap<T>
+```
+
+##### `is_valid`
+
+```cyna
+fn is_valid(mutex: Mutex): bool
+```
+
+##### `atomic_i32_is_valid`
+
+```cyna
+fn atomic_i32_is_valid(cell: AtomicI32): bool
+```
+
+##### `atomic_usize_is_valid`
+
+```cyna
+fn atomic_usize_is_valid(cell: AtomicUsize): bool
+```
+
+##### `atomic_bool_is_valid`
+
+```cyna
+fn atomic_bool_is_valid(cell: AtomicBool): bool
+```
+
+## `std.own`
+
+Shared ownership helpers backed by reference-counted handles.
+
+### Types
+
+#### `ArcHandle`
+
+```cyna
+pub c struct ArcHandle
+```
+
+#### `Arc`
+
+```cyna
+pub struct Arc<T>
+```
+
+**Methods**
+
+##### `Arc.is_valid`
+
+```cyna
+fn is_valid(self: Arc<T>): bool
+```
+
+##### `Arc.with`
+
+```cyna
+fn with<U>(self: Arc<T>, context: U, action: fn(&T, U): void): SyncStatus
+```
+
+##### `Arc.with_result`
+
+```cyna
+fn with_result<U, R>(self: Arc<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
+```
+
+### Functions
+
+##### `arc`
+
+```cyna
+fn arc<T>(value: T): Arc<T>
+```

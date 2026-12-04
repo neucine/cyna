@@ -1,3 +1,5 @@
+//! Wall-clock, monotonic time, and duration helpers.
+
 pub enum TimeError: i32 {
     unavailable = 0,
     overflow,

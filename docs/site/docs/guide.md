@@ -693,6 +693,17 @@ raw-pointer contracts, `# Panics` for operations that can panic, and
 Use plain `//` for implementation notes that readers of the code need but users
 of the API do not.
 
+Generate a Markdown API page for one file or every module in a package:
+
+```sh
+cyna doc src/store.cy --output docs/store-api.md
+cyna doc . --title "My package API" --output docs/api.md
+```
+
+The default output includes public declarations and public members. Add
+`--include-private` when you need an internal reference. Use `--check` with
+`--output` in CI to catch stale generated files.
+
 ## Guiding Principle
 
 Cyna should be honest about pointers without making pointer-heavy programming

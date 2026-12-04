@@ -1,3 +1,5 @@
+//! Threads, handles, and task groups.
+
 pub c enum ThreadError: i32 {
     unsupported = 0,
     spawn_failed,

@@ -1,3 +1,5 @@
+//! Common hardware abstraction errors.
+
 pub enum HalError: i32 {
     unsupported = 0,
     busy,

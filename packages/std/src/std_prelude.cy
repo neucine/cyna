@@ -1,3 +1,5 @@
+//! Autoloaded language prelude, protocols, strings, and collections.
+
 pub extern c fn print_string(value: string): void;
 pub extern c fn print_int(value: i64, signed: bool): void;
 pub extern c fn print_bool(value: bool): void;

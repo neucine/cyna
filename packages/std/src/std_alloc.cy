@@ -1,3 +1,5 @@
+//! Root allocator hooks for hosted Cyna programs.
+
 pub c struct RootAllocator {
     pub ctx: *c_void;
     pub alloc_fn: c fn (*c_void, c_size_t): *c_void;

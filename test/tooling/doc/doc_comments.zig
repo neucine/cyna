@@ -88,6 +88,142 @@ test "lsp hover includes declaration docs" {
     try std.testing.expect(std.mem.indexOf(u8, hover, "Returns zero when the store is empty.") != null);
 }
 
+test "markdown docs include the public API by default" {
+    const source =
+        \\//! Module documentation.
+        \\
+        \\/// A public item.
+        \\pub struct Item {
+        \\    /// Stable identifier.
+        \\    pub id: u64;
+        \\    secret: u64;
+        \\}
+        \\
+        \\/// Read bytes.
+        \\pub fn read(data: []const u8): string ! Utf8Error {
+        \\    return;
+        \\}
+        \\
+        \\fn hidden(): void {}
+    ;
+
+    var context = cyna.compiler.diagnostics.Context.discarded();
+    const tokens = try cyna.compiler.lexer.lexAll(std.testing.allocator, source);
+    defer std.testing.allocator.free(tokens);
+    var program = try cyna.compiler.parser.parseWithDiagnostics(std.testing.allocator, "docs.cy", source, tokens, &context);
+    defer program.deinit(std.testing.allocator);
+
+    const markdown = try cyna.docgen.renderModule(
+        std.testing.allocator,
+        program,
+        "docs.cy",
+        "",
+        source,
+        program.module_doc,
+        .{},
+    );
+    defer std.testing.allocator.free(markdown);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "Module documentation.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "A public item.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "Stable identifier.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "fn read(data: []const u8): string ! Utf8Error") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "secret") == null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "hidden") == null);
+}
+
+test "markdown docs can include private declarations" {
+    const source =
+        \\/// Public.
+        \\pub fn open(): void {}
+        \\
+        \\/// Internal.
+        \\fn close(): void {}
+    ;
+
+    var context = cyna.compiler.diagnostics.Context.discarded();
+    const tokens = try cyna.compiler.lexer.lexAll(std.testing.allocator, source);
+    defer std.testing.allocator.free(tokens);
+    var program = try cyna.compiler.parser.parseWithDiagnostics(std.testing.allocator, "docs.cy", source, tokens, &context);
+    defer program.deinit(std.testing.allocator);
+
+    const markdown = try cyna.docgen.renderModule(
+        std.testing.allocator,
+        program,
+        "docs.cy",
+        "",
+        source,
+        program.module_doc,
+        .{ .include_private = true },
+    );
+    defer std.testing.allocator.free(markdown);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "Internal.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "fn close(): void") != null);
+}
+
+test "doc command renders a package and checks stale output" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try cyna.compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "cyna.toml",
+        .data =
+        \\name = "demo"
+        \\version = "0.1.0"
+        \\src = "src"
+        \\
+        \\[[module]]
+        \\name = "demo"
+        \\path = "lib.cy"
+        \\targets = ["aarch64-apple-darwin"]
+        \\
+        ,
+    });
+    try cyna.compat.dirMakePath(tmp.dir, "src");
+    try cyna.compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "src/lib.cy",
+        .data =
+        \\//! Demo module.
+        \\
+        \\/// Public entry point.
+        \\pub fn run(): void {}
+        \\
+        \\/// Internal helper.
+        \\fn hidden(): void {}
+        \\
+        ,
+    });
+
+    const root = try cyna.compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, ".");
+    defer std.testing.allocator.free(root);
+    const output = try cyna.compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "api.md");
+    defer std.testing.allocator.free(output);
+
+    var diagnostic_context = cyna.compiler.diagnostics.Context.discarded();
+    const exit_code = try cyna.commands.doc.docCommand(std.testing.allocator, root, .{
+        .output_path = output,
+        .title = "Demo API",
+    }, &diagnostic_context);
+    try std.testing.expectEqual(@as(u8, 0), exit_code);
+
+    const markdown = try cyna.compat.readFileAlloc(std.testing.allocator, output, 1 << 20);
+    defer std.testing.allocator.free(markdown);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "# Demo API") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "Demo module.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "fn run(): void") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "hidden") == null);
+    try std.testing.expectEqual(@as(u8, 0), try cyna.commands.doc.docCommand(std.testing.allocator, root, .{
+        .output_path = output,
+        .title = "Demo API",
+        .check = true,
+    }, &diagnostic_context));
+
+    try cyna.compat.dirWriteFile(tmp.dir, .{ .sub_path = "api.md", .data = "stale\n" });
+    try std.testing.expectEqual(@as(u8, 1), try cyna.commands.doc.docCommand(std.testing.allocator, root, .{
+        .output_path = output,
+        .title = "Demo API",
+        .check = true,
+    }, &diagnostic_context));
+}
+
 fn expectDoc(source: []const u8, maybe_span: ?cyna.doc_comments.Span, expected: []const u8) !void {
     const span = maybe_span orelse return error.MissingDocComment;
     const text = try cyna.doc_comments.render(std.testing.allocator, source, span);

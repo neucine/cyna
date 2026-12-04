@@ -50,6 +50,7 @@ pub const Program = struct {
 pub const ModuleInfo = struct {
     name: []const u8,
     source_path: []const u8 = "",
+    doc: ?doc_comments.Span = null,
     autoload: bool = false,
     /// Set only by the package loader for modules shipped with the compiler.
     /// Source text cannot grant itself this authority.

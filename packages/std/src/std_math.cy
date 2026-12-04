@@ -1,3 +1,5 @@
+//! Hosted scalar math functions for f32 and f64 values.
+
 // Hosted scalar math. Each name states its operand and result precision.
 extern c("cyna_std_math_log2_f64") fn native_log2_f64(value: c_double): c_double;
 extern c("cyna_std_math_log_f64") fn native_log_f64(value: c_double): c_double;

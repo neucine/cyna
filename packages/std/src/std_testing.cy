@@ -1,3 +1,5 @@
+//! Assertions and failure helpers for inline tests.
+
 pub enum TestError {
     failed = 0,
 }
