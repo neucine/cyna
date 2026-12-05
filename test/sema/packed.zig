@@ -154,7 +154,7 @@ test "diagnostic distinguishes packed union field rejection" {
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "packed_union_field_diag", source, "packed struct field `value` cannot use `Value`; use an integer, int-backed enum, or nested packed struct");
 }
 
-test "diagnostic distinguishes as! explicit-width source requirement" {
+test "diagnostic distinguishes as~ explicit-width source requirement" {
     const source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -163,15 +163,15 @@ test "diagnostic distinguishes as! explicit-width source requirement" {
         \\}
         \\
         \\fn main(): i32 {
-        \\    const reg = 53 as! StatusReg;
+        \\    const reg = 53 as~ StatusReg;
         \\    return reg.mode as i32;
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_bang_requires_explicit_width_source_diag", source, "`as!` integer sources must have an explicit width; cast to `uN`/`iN` first");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_tilde_requires_explicit_width_source_diag", source, "`as~` integer sources must have an explicit width; cast to `uN`/`iN` first");
 }
 
-test "diagnostic distinguishes as! width mismatch int to packed" {
+test "diagnostic distinguishes as~ width mismatch int to packed" {
     const source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -181,40 +181,40 @@ test "diagnostic distinguishes as! width mismatch int to packed" {
         \\
         \\fn main(): i32 {
         \\    const raw: u16 = 53;
-        \\    const reg = raw as! StatusReg;
+        \\    const reg = raw as~ StatusReg;
         \\    return reg.mode as i32;
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_bang_width_mismatch_to_packed_diag", source, "`as!` width mismatch: source `u16` is 16 bits but packed struct `StatusReg` is 8 bits");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_tilde_width_mismatch_to_packed_diag", source, "`as~` width mismatch: source `u16` is 16 bits but packed struct `StatusReg` is 8 bits");
 }
 
-test "diagnostic distinguishes as! width mismatch int to int" {
+test "diagnostic distinguishes as~ width mismatch int to int" {
     const source =
         \\fn main(): i32 {
         \\    const raw: i32 = 42;
-        \\    const bits = raw as! u64;
+        \\    const bits = raw as~ u64;
         \\    return bits as i32;
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_bang_width_mismatch_int_to_int_diag", source, "`as!` width mismatch: source `i32` is 32 bits but target `u64` is 64 bits");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_tilde_width_mismatch_int_to_int_diag", source, "`as~` width mismatch: source `i32` is 32 bits but target `u64` is 64 bits");
 }
 
-test "diagnostic distinguishes as! width mismatch int to float" {
+test "diagnostic distinguishes as~ width mismatch int to float" {
     const source =
         \\fn main(): i32 {
         \\    const raw: u32 = 0;
-        \\    const value = raw as! f64;
+        \\    const value = raw as~ f64;
         \\    const ignored = value;
         \\    return 0;
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_bang_width_mismatch_int_to_float_diag", source, "`as!` width mismatch: source `u32` is 32 bits but target `f64` is 64 bits");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_tilde_width_mismatch_int_to_float_diag", source, "`as~` width mismatch: source `u32` is 32 bits but target `f64` is 64 bits");
 }
 
-test "diagnostic distinguishes as! width mismatch packed to int" {
+test "diagnostic distinguishes as~ width mismatch packed to int" {
     const source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -224,16 +224,16 @@ test "diagnostic distinguishes as! width mismatch packed to int" {
         \\
         \\fn main(): i32 {
         \\    const raw: u8 = 53 as u8;
-        \\    const reg = raw as! StatusReg;
-        \\    const wide = reg as! u16;
+        \\    const reg = raw as~ StatusReg;
+        \\    const wide = reg as~ u16;
         \\    return wide as i32;
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_bang_width_mismatch_from_packed_diag", source, "`as!` width mismatch: packed struct `StatusReg` is 8 bits but target `u16` is 16 bits");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_tilde_width_mismatch_from_packed_diag", source, "`as~` width mismatch: packed struct `StatusReg` is 8 bits but target `u16` is 16 bits");
 }
 
-test "diagnostic distinguishes as! non-packed target rejection" {
+test "diagnostic distinguishes as~ non-packed target rejection" {
     const source =
         \\struct StatusReg {
         \\    raw: u8;
@@ -241,10 +241,10 @@ test "diagnostic distinguishes as! non-packed target rejection" {
         \\
         \\fn main(): i32 {
         \\    const raw: u8 = 53 as u8;
-        \\    const reg = raw as! StatusReg;
+        \\    const reg = raw as~ StatusReg;
         \\    return reg.raw as i32;
         \\}
     ;
 
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_bang_nonpacked_target_diag", source, "`as!` only supports packed struct/int bit reinterpretation; `StatusReg` is not packed");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "as_tilde_nonpacked_target_diag", source, "`as~` only supports packed struct/int bit reinterpretation; `StatusReg` is not packed");
 }

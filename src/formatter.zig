@@ -303,7 +303,7 @@ fn formatTokens(allocator: std.mem.Allocator, path: []const u8, source: []const 
             }
             if (gap_lines > 1 and writer.atLineStart()) try writer.blankLine();
         }
-        const unary = isPrefix(token.tag) and !endsExpression(prev) and !(token.tag == .bang and prev == .keyword_as);
+        const unary = isPrefix(token.tag) and !endsExpression(prev) and !(token.tag == .tilde and prev == .keyword_as);
         const from_dot = token.tag == .dot and previous != null and previous.?.tag == .identifier and std.mem.eql(u8, previous.?.lexeme, "from");
         if (closing_import and !writer.atLineStart()) try writer.space();
         if (!writer.atLineStart() and (from_dot or needsSpace(prev, token.tag, previous_unary, gap))) try writer.space();
@@ -525,8 +525,8 @@ fn needsSpace(prev: Tag, current: Tag, previous_unary: bool, gap: []const u8) bo
         else => true,
     };
     if (isOperator(prev) or isOperator(current)) return true;
-    if (current == .bang) return prev != .keyword_as;
     if (prev == .bang) return !previous_unary;
+    if (prev == .keyword_as and current == .tilde) return false;
     if (current == .amp or current == .caret or current == .tilde) return true;
     // Keep adjacent type constructors such as []const and pointer qualifiers tight.
     if (prev == .r_bracket) return gap.len > 0;

@@ -104,7 +104,7 @@ pub struct Shared<T> {
     pub fn from_ptr(ptr: *T): Shared<T> {
         unchecked {
             return Shared<T> {
-                handle: shared_from_ptr(ptr as! *c_void)
+                handle: shared_from_ptr(ptr as~ *c_void)
             };
         }
     }
@@ -112,7 +112,7 @@ pub struct Shared<T> {
     pub fn from_leaked(value: ^T): Shared<T> {
         unchecked {
             return Shared<T> {
-                handle: shared_from_ptr(value.leak() as! *c_void)
+                handle: shared_from_ptr(value.leak() as~ *c_void)
             };
         }
     }
@@ -161,7 +161,7 @@ pub struct Shared<T> {
 
     fn ptr(self: Shared<T>): *T {
         unchecked {
-            return shared_ptr(self.handle) as! *T;
+            return shared_ptr(self.handle) as~ *T;
         }
     }
 

@@ -5,13 +5,13 @@ pub struct Reg<T, Raw> {
 
     pub fn raw_ptr(self: Reg<T, Raw>): *volatile Raw {
         unchecked {
-            return self.addr as! *volatile Raw;
+            return self.addr as~ *volatile Raw;
         }
     }
 
     pub fn typed_ptr(self: Reg<T, Raw>): *volatile T {
         unchecked {
-            return self.addr as! *volatile T;
+            return self.addr as~ *volatile T;
         }
     }
 
@@ -83,13 +83,13 @@ pub struct ReadOnlyReg<T, Raw> {
 
     pub fn raw_ptr(self: ReadOnlyReg<T, Raw>): *volatile Raw {
         unchecked {
-            return self.addr as! *volatile Raw;
+            return self.addr as~ *volatile Raw;
         }
     }
 
     pub fn typed_ptr(self: ReadOnlyReg<T, Raw>): *volatile T {
         unchecked {
-            return self.addr as! *volatile T;
+            return self.addr as~ *volatile T;
         }
     }
 
@@ -128,13 +128,13 @@ pub struct WriteOnlyReg<T, Raw> {
 
     pub fn raw_ptr(self: WriteOnlyReg<T, Raw>): *volatile Raw {
         unchecked {
-            return self.addr as! *volatile Raw;
+            return self.addr as~ *volatile Raw;
         }
     }
 
     pub fn typed_ptr(self: WriteOnlyReg<T, Raw>): *volatile T {
         unchecked {
-            return self.addr as! *volatile T;
+            return self.addr as~ *volatile T;
         }
     }
 

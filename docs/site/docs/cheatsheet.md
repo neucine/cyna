@@ -620,7 +620,7 @@ Style:
 braces are required
 condition parentheses are not required
 Boolean negation is `not flag`; use `value is none` for optional absence
-prefix `!` is not negation; `T!E` and `as!` have separate meanings
+prefix `!` is not negation; `T!E` and `as~` have separate meanings
 switch over enums/unions should be exhaustive unless final _ is present
 integer/string switches require final _
 arms use pattern => expression; or pattern => { statements }
@@ -643,7 +643,7 @@ import { TestError, expect, expect_eq_bool, expect_eq_bytes, expect_eq_i32, expe
 ```cyna
 const small = big as i32;    // checked conversion, traps on failure
 const maybe = big as? i32;   // checked conversion, returns ?i32
-const reg = raw as! StatusReg; // exact-bit reinterpretation
+const reg = raw as~ StatusReg; // representation reinterpretation
 ```
 
 Use:
@@ -651,7 +651,7 @@ Use:
 ```text
 as       checked value conversion
 as?      fallible checked value conversion
-as!      exact-bit reinterpretation with same bit width
+as~      representation reinterpretation
 unchecked
          raw pointer dereference, C union reads, low-level operations
 ```

@@ -5952,7 +5952,7 @@ fn dumpExpr(writer: anytype, module: Module, expr: *const Expr) anyerror!void {
         },
         .cast => |cast| {
             try dumpExpr(writer, module, cast.subject);
-            try writer.writeAll(if (cast.reinterpret) " as! " else if (cast.fallible) " as? " else " as ");
+            try writer.writeAll(if (cast.reinterpret) " as~ " else if (cast.fallible) " as? " else " as ");
             try dumpType(writer, module, cast.target_type_id);
             if (cast.union_case_name) |case_name| {
                 try writer.print(".{s}", .{case_name});

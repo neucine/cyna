@@ -822,7 +822,7 @@ test "std.alloc builtin module installs custom root allocator" {
         \\fn main(): i32 {
         \\    rt_alloc.clear_root();
         \\    const allocator = RootAllocator {
-        \\        ctx: 0 as! *c_void,
+        \\        ctx: 0 as~ *c_void,
         \\        alloc_fn: custom_alloc,
         \\        realloc_fn: custom_realloc,
         \\        free_fn: custom_free,
@@ -895,7 +895,7 @@ test "resource locals auto-drop at function scope exit" {
         \\fn main(): i32 {
         \\    rt_alloc.clear_root();
         \\    const allocator = RootAllocator {
-        \\        ctx: 0 as! *c_void,
+        \\        ctx: 0 as~ *c_void,
         \\        alloc_fn: auto_drop_alloc,
         \\        realloc_fn: auto_drop_realloc,
         \\        free_fn: auto_drop_free,
@@ -1078,10 +1078,10 @@ test "nullable C malloc return supports write read and free" {
         \\    const allocation = allocate(8);
         \\    if allocation is none { return 1; }
         \\    unchecked {
-        \\        const pointer = allocation as! *u8;
+        \\        const pointer = allocation as~ *u8;
         \\        *pointer = 7;
         \\        const byte = *pointer;
-        \\        release(pointer as! *c_void);
+        \\        release(pointer as~ *c_void);
         \\        return byte as i32;
         \\    }
         \\}

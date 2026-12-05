@@ -227,8 +227,8 @@ Use `.len()` for sequence APIs; confirm the concrete type before copying an
 older example that uses `.len`.
 
 - `as` is a checked value conversion that traps on failure; `as?` returns an
-  optional. `as!` reinterprets exact bits under its width/type rules; it is not a
-  general unchecked conversion.
+  optional. `as~` reinterprets the source representation under its width and
+  type rules; it is not a checked value conversion.
 - Arithmetic overflow traps. Use `+%`, `-%`, or `*%` only when wrapping is intended.
 - Prefer `extern c("symbol") fn ...` and `export c("symbol") fn ...`, `c_*`
   scalars, and `c struct` / `c union` / `c enum` at public C ABI boundaries.

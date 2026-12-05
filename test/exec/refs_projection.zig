@@ -22,15 +22,15 @@ test "raw pointer table loads assign into the local slot" {
     const source =
         \\struct Pointers { values: *const *c_void; }
         \\fn load_pointer(holder: &const Pointers, index: usize): *c_void {
-        \\    var result: *c_void = 0 as! *c_void;
+        \\    var result: *c_void = 0 as~ *c_void;
         \\    unchecked { result = *(holder.values + index); }
         \\    return result;
         \\}
         \\fn main(): i32 {
         \\    var values = list<*c_void>();
-        \\    values.push(0x1000 as! *c_void);
+        \\    values.push(0x1000 as~ *c_void);
         \\    const holder = Pointers { values: values[..].ptr };
-        \\    unchecked { if load_pointer(&holder, 0) as! usize == 0x1000 { return 0; } }
+        \\    unchecked { if load_pointer(&holder, 0) as~ usize == 0x1000 { return 0; } }
         \\    return 1;
         \\}
     ;

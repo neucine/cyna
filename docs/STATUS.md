@@ -62,7 +62,7 @@ implementation gaps. Availability is not a claim of complete verification.
 - SIR preserves resolved call module identity so lowering does not re-resolve
   same-named private declarations across modules
 - structs, enums, unions, distinct aliases, generics, protocols, containers, pointers, slices, `T!E` error returns, and optionals
-- `packed struct` layout, packed field reads/writes, packed/int and same-width int/float `as!` reinterpretation, and the current `*volatile packed struct` subset
+- `packed struct` layout, packed field reads/writes, packed/int and same-width int/float `as~` reinterpretation, and the current `*volatile packed struct` subset
 - strict public `extern c` / `export c`; canonical `c struct`, `c enum`, and
   `c union`; raw `*const` / `*volatile` and nested pointer qualifiers; distinct
   borrowed `c_str` parameters with safe static-literal adaptation; and current

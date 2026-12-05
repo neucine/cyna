@@ -98,8 +98,10 @@ in their own project backlogs.
   for external handles. Do not store the catch-scoped failure view or spell a
   task result type as `Task<T!E>`; task result transport is inferred.
 - Spell Boolean negation `not`. Prefix `!` is no longer a negation operator;
-  keep `!` in `T!E` return types and `as!` casts. Test optional absence with
-  `is none`; an early `if value is none { return; }` guard narrows `value` in
+  keep `!` in `T!E` return types and use `as~` for representation
+  reinterpretation.
+  Test optional absence with `is none`; an early
+  `if value is none { return; }` guard narrows `value` in
   the following scope.
 - Prefer a small supported library operation over an invented convenience API.
   Do not port Rust, Zig, C++, or TypeScript syntax by analogy.
