@@ -488,6 +488,42 @@ test "fmt indents standalone comments in otherwise empty blocks" {
     );
 }
 
+test "fmt collapses a parameter list broken only before the closing paren" {
+    try expectFormat("fn provider_for_device(device: string, ordinal: u32\n): i32 ! i32 { return 0; }",
+        \\fn provider_for_device(device: string, ordinal: u32): i32 ! i32 {
+        \\    return 0;
+        \\}
+        \\
+    );
+    // A real multiline layout is retained rather than wrapped or collapsed.
+    try expectFormat("fn twice(\n    first: i32, second: i32\n): i32 { return first + second; }",
+        \\fn twice(
+        \\    first: i32, second: i32
+        \\): i32 {
+        \\    return first + second;
+        \\}
+        \\
+    );
+}
+
+test "fmt keeps nested struct literal arguments indented under the call" {
+    try expectFormat("fn main(): i32 {\n    consume(Work {\n        a: 1,\n        b: 2\n    });\n    const x = spawn(add, Work {\n        a: 1\n    }) catch (e) {\n        return 1;\n    };\n    return 0;\n}",
+        \\fn main(): i32 {
+        \\    consume(Work {
+        \\        a: 1,
+        \\        b: 2
+        \\    });
+        \\    const x = spawn(add, Work {
+        \\        a: 1
+        \\    }) catch (e) {
+        \\        return 1;
+        \\    };
+        \\    return 0;
+        \\}
+        \\
+    );
+}
+
 test "fmt keeps imports casts and asm specifiers conventional" {
     const source =
         \\import { Value, Other } from .foo;

@@ -107,10 +107,12 @@ Use `--check` with `--output` in CI to detect stale generated files.
 The formatter uses four-space indentation, normalizes ordinary token spacing,
 places brace-delimited fields and statements on separate lines, retains existing
 multiline sequence/parameter layouts and at most one blank line between tokens,
-and ensures a final newline for nonempty source. Comments and literal contents
-are preserved. Ambiguous generic-angle and type-suffix adjacency is retained
-rather than guessed; line wrapping and automatic trailing commas are not yet
-part of the formatter.
+and ensures a final newline for nonempty source. A break that sits only before a
+closing `)`, `]`, or `}` is not a multiline layout, so
+`fn f(a: i32, b: i32\n): T` collapses to a single line instead of leaving a
+broken opening line. Comments and literal contents are preserved. Ambiguous
+generic-angle and type-suffix adjacency is retained rather than guessed; line
+wrapping and automatic trailing commas are not yet part of the formatter.
 
 When semantic analysis supplies the cast target as the literal's expected type,
 `cyna fmt` removes an explicit numeric literal cast if the literal fits exactly.
