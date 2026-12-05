@@ -1,0 +1,6 @@
+name = "feature-struct-state"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

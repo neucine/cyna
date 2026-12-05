@@ -1,0 +1,6 @@
+name = "feature-list-lifecycle"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

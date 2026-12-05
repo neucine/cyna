@@ -1,0 +1,6 @@
+name = "feature-dense-reserved"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

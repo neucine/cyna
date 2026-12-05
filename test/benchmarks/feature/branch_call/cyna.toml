@@ -1,0 +1,6 @@
+name = "feature-branch_call"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

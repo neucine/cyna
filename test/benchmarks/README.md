@@ -1,0 +1,141 @@
+# Cyna and Rust benchmarks
+
+## Correctness checks
+
+Run the correctness checks without a performance clock:
+
+```sh
+zig build
+python3 test/benchmarks/run_correctness.py --cyna "$PWD/zig-out/bin/cyna"
+```
+
+They check owned-buffer handoff, clone independence, and invalid integer casts
+against fixed outputs. An invalid-index case checks that both programs fail
+with a bounds diagnostic. The feature runner runs these checks before timing
+and stops if any fails.
+
+## In-process feature timing
+
+Run the feature suite with a compiler built from this checkout:
+
+```sh
+zig build
+python3 test/benchmarks/run_feature.py --cyna "$PWD/zig-out/bin/cyna" \
+  --output test/benchmarks/results/feature-local.json
+```
+
+Use `--size large` to double the work per batch, and run a subset with
+`--case dense_clone`. The runner writes the larger source variant under
+`test/benchmarks/build/large-source/`, records its hash alongside the original
+source hash, and checks a new expected result. The larger size doubles loop
+work; it does not change the buffer width or collection capacity. Run the two
+sizes separately and compare scaling on the same host.
+
+To compare a compiler baseline with a candidate, save two result files made
+with the same cases and size on the same host, then run:
+
+```sh
+python3 test/benchmarks/compare_feature.py baseline.json candidate.json
+```
+
+The comparison checks the lane, machine type, workload count, and exact case
+source hashes. A change over 10% is a prompt to repeat on an idle host, not an
+automatic regression verdict.
+
+This runner builds release binaries, writes a fixed runtime seed, and runs at
+least three paired sessions with alternating process order. Each binary warms
+up for three batches, then measures 20 batches with its monotonic clock. Input
+reading, process startup, output, and shutdown are outside the timed batches.
+The runner calculates each final value independently and saves every batch
+time, source hash, tool version, host details, and run order to JSON. It reports
+median nanoseconds per operation. A ratio is withheld when either language's
+median batch is under 100 ms; use `--size large` on a faster host.
+
+| Case | Timed work | Boundary |
+| --- | --- | --- |
+| `integer_hash` | Wrapping recurrence and loop | Language core |
+| `checked_arithmetic` | Checked addition and modulo | Language core; Rust uses `checked_add` |
+| `branch_call` | Function call, branch, and loop | Language core |
+| `bounds_scan` | Fixed-array reads with computed index | Language core; both use checked indexing |
+| `result_narrowing` | Success path through a result value | Language core; zero seed checks the error path outside timing |
+| `list_lifecycle` | Create, grow, scan, and release a list | Library and allocator; Cyna `List`, Rust `Vec` |
+| `dense_lifecycle` | Create, grow, scan, and release dense storage | Language storage control against Rust `Vec` |
+| `dense_clone` | Explicitly clone and release a 128-element buffer | Ownership and copy; both clone owned storage |
+| `cast_narrowing` | Checked `u32` to `u8` cast and optional branch | Safety; Rust uses `u8::try_from` |
+| `generic_arithmetic` | Generic wrapping recurrence | Specialization; Rust release overflow behavior matches this input |
+| `switch_dispatch` | Numeric switch and call in a loop | Structural control; Rust uses `match` |
+| `defer_scope` | Scope-exit callback in a loop | Cyna `defer` and Rust `Drop` update an accumulator |
+| `dense_view_scan` | Indexed scan through a dense slice view | Dense view control against a Rust `Vec` slice |
+| `nested_owned_cleanup` | Clone a dense buffer into a struct, read it, and release it | Compare with `dense_clone` for nested ownership costs |
+| `clone_handoff` | Clone, pass and return ownership, read, then release | Compare with `dense_clone` for handoff costs |
+| `dense_reserved` | Reserve capacity, then fill, scan, and release dense storage | Compare with `dense_lifecycle` for growth costs |
+| `optional_flow` | Construct and narrow optional values on both paths | Language control and safety |
+| `struct_state` | Pass and update a two-field value through a function | Struct layout and value return |
+| `float_reduction` | Convert integers to `f64` and add exact half steps | Floating-point arithmetic and cast |
+| `integer_parse_core` | Parse a prepared decimal buffer 32 times per batch | Composed control, branches, arithmetic, byte access |
+| `protocol_dispatch` | Call a protocol method through a generic helper | Static specialization against a Rust trait |
+| `string_clone` | Clone an owned string, read a byte, and release it | String ownership and cleanup; Rust `String` pair |
+| `c_abi_call` | Call the same observable C shim from each language | C ABI call boundary; the shim is compiled with Clang |
+| `c_abi_callback` | Call a language callback through the same C shim | C ABI callback boundary |
+| `c_owned_roundtrip` | Allocate a C-owned handle, read it, and free it | Raw C handle transfer; leak check is outside timing |
+
+These rows cover distinct feature mechanisms, but many still use small loops.
+They are a starting set for finding generated-code costs. The composed parser
+adds a normal loop with branches and byte conversion; more application shapes
+are still needed. The optional `map_lookup` probe can be run with
+`--case map_lookup`. It is excluded from the default suite and has no parity
+ratio: Cyna's current public `Map` searches slots linearly, while Rust's
+`HashMap` uses hashing. Run `--case map_linear_control` for a Rust linear-search
+control over the same keys, then `--case dense_linear_lookup` for a Cyna dense
+entry scan. The three cases help separate algorithm and public collection costs.
+See the Cyna engineering gap ledger, LG-112.
+The C interop cases use shared C source but test distinct contracts. The handle
+case checks for outstanding allocations after each timed batch. It does not
+measure adoption of C storage into a Cyna owned container.
+The parser case generates its two-million-line input before timing and changes
+one input digit before each pass to keep every scan observable.
+
+The seed file is read before timing. Each case carries its value from one batch
+to the next, and the last value is checked after all batches. The lifecycle and
+clone cases include allocation and cleanup inside the clock. Compare
+`list_lifecycle` with `dense_lifecycle` to locate collection overhead, and
+`dense_reserved` with `dense_lifecycle` to study growth. The clone controls
+help locate nested cleanup and handoff costs. These differences are diagnostic:
+an optimizer may transform a combined case differently from its control.
+`bounds_scan` and
+`dense_view_scan` prepare each buffer before starting the clock and time only
+the scan. These are diagnostic cases,
+not a general Cyna/Rust score. The suite still needs isolated allocation and
+primitive cleanup cases, more failure-path checks, buffer-width
+scaling, and allocation counts. A large
+gap needs a profile before attributing it to a compiler or library layer.
+
+## Whole-program timing
+
+Run the paired pilot on macOS or Linux with Python 3.12+, `cyna`, and `rustc`:
+
+```sh
+python3 test/benchmarks/run.py --repetitions 15 --output test/benchmarks/results/local.json
+```
+
+The runner measures whole programs, including startup and shutdown. It builds
+release executables, checks that both print the expected result, warms each
+executable, then alternates their run order. It writes raw
+times, build times, tool versions, and host details to JSON. Results under
+`test/benchmarks/results/` are local measurements and are ignored by Git.
+
+The suite currently has three pairs: `integer_hash` (wrapping arithmetic),
+`integer_parse` (read and parse a generated decimal file), and `vector_growth`
+(append and scan three million values). To run one pair, use
+`--case integer_parse`. The runner generates the input file before building and
+timing, and records its SHA-256 hash. These are early measurements, not an
+overall language score or isolated operation timings. The full suite and
+comparison rules are recorded in
+the Cyna engineering repository under
+`projects/cyna/docs/architecture/BENCHMARKS.md`.
+
+To measure a compiler built from this checkout, pass its absolute path:
+
+```sh
+python3 test/benchmarks/run.py --cyna "$PWD/zig-out/bin/cyna" --case integer_parse
+```

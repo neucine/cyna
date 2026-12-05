@@ -1,0 +1,6 @@
+name = "feature-dense-view-scan"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"
