@@ -343,7 +343,6 @@ pub fn typeSizeAlign(module: lir.Module, ty: lir.TypeId) Error!SizeAlign {
             break :blk .{ .size = bytes, .abi_align = bytes };
         },
         .string => .{ .size = 16, .abi_align = 8 },
-        .tensor => .{ .size = module.target_abi.ptrSize(), .abi_align = module.target_abi.ptrSize() },
         .pointer => .{ .size = module.target_abi.ptrSize(), .abi_align = module.target_abi.ptrSize() },
         .dense_array => .{ .size = module.target_abi.ptrSize() + 16, .abi_align = module.target_abi.ptrSize() },
         .sparse_array => .{ .size = (module.target_abi.ptrSize() * 2) + 16, .abi_align = module.target_abi.ptrSize() },
@@ -694,7 +693,6 @@ test "target ABI layout controls indirect C aggregate returns" {
                     .name = "Large",
                     .is_c_layout = true,
                     .is_packed = false,
-                    .is_shared_value = false,
                     .packed_bits = 0,
                     .fields = &.{
                         .{ .name = "a", .ty = 0 },

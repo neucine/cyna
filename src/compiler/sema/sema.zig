@@ -72,7 +72,6 @@ const BodyOwner = body_owner.Owner(.{
     .packedFieldViolation = packedFieldViolation,
     .isPackedFieldType = StructLowering.isPackedFieldType,
     .isPackedStructType = StructLowering.isPackedStructType,
-    .sharedRuntimeForContract = StructLowering.sharedRuntimeForContract,
     .dropRuntimeForContract = StructLowering.dropRuntimeForContract,
     .parseType = parseType,
     .placeholder_generic_scope = placeholder_generic_scope,
@@ -222,6 +221,7 @@ const lowerEnum = StructLowering.lowerEnum;
 const lowerUnion = StructLowering.lowerUnion;
 const lowerStruct = StructLowering.lowerStruct;
 const checkStructs = StructLowering.checkStructs;
+const checkSharedHandles = StructLowering.checkSharedHandles;
 const packedFieldViolation = StructLowering.packedFieldViolation;
 const emitPackedFieldViolation = StructLowering.emitPackedFieldViolation;
 pub const isPackedStructType = StructLowering.isPackedStructType;
@@ -491,6 +491,7 @@ fn buildSirWithContext(context: *SemaContext, path: []const u8, program: ast.Pro
     try checkStructs(context, path, program);
     try checkGenericDecls(context, path, program);
     try protocols.checkImpls(SemaContext, TypeParser.parseTypeDepth, typeIsOwnedForProtocol, context, path, program);
+    try checkSharedHandles(context, path, program);
     try checkCallableBoundaryDecls(context, path, program);
     try rejectUnsupportedAbstractionSurface(path, program);
     try checkStdModuleAvailability(context, path, program);

@@ -89,7 +89,6 @@ const ModuleBuilder = struct {
     f32_type: lir.TypeId = 0,
     f64_type: lir.TypeId = 0,
     string_type: lir.TypeId = 0,
-    tensor_type: lir.TypeId = 0,
 
     pub fn init(allocator: std.mem.Allocator, sir_mod: sir.Module, options: LowerOptions) ModuleBuilder {
         return .{ .allocator = allocator, .sir_mod = sir_mod, .options = options };
@@ -117,7 +116,6 @@ const ModuleBuilder = struct {
         self.f32_type = try self.appendType(.{ .float = .{ .bits = 32 } });
         self.f64_type = try self.appendType(.{ .float = .{ .bits = 64 } });
         self.string_type = try self.appendType(.string);
-        self.tensor_type = try self.appendType(.tensor);
     }
 
     pub fn buildExprMetadataIndex(self: *ModuleBuilder) LowerError!void {
@@ -274,7 +272,6 @@ const ModuleBuilder = struct {
                 .f32_type = self.f32_type,
                 .f64_type = self.f64_type,
                 .string_type = self.string_type,
-                .tensor_type = self.tensor_type,
             },
         };
     }
@@ -435,7 +432,6 @@ const ModuleBuilder = struct {
             .rune => self.lowerType(.rune, null),
             .bool => self.bool_type,
             .string => self.string_type,
-            .tensor => self.tensor_type,
             .interpolated_string => self.string_type,
             .none => error.LowerInvariantViolation,
             .enum_case => |case| self.lowerEnumTypeById(case.decl_id orelse return LowerError.InvalidIdentity),
@@ -849,7 +845,7 @@ const intCastBounds = type_policy.intCastBounds;
 const intCastBoundsForInfo = type_policy.intCastBoundsForInfo;
 const intTypeAlwaysFits = type_policy.intTypeAlwaysFits;
 const floatFiniteBounds = type_policy.floatFiniteBounds;
-const isArcSharedValueStruct = ownership_lowering.isArcSharedValueStruct;
+const isSharedHandleStruct = ownership_lowering.isSharedHandleStruct;
 
 const FunctionLowerer = struct {
     mb: *ModuleBuilder,
@@ -1466,27 +1462,29 @@ const ScopeRestore = struct {
     previous: ?LocalState,
 };
 
-test "Arc runtime behavior follows typed identity rather than display name" {
-    const arc_identity: lir.StructType = .{
-        .name = "renamed-shared-value",
+test "shared handle behavior follows the protocol contract rather than display name" {
+    const shared_identity: lir.StructType = .{
+        .name = "package-defined-handle",
         .is_c_layout = false,
         .is_packed = false,
-        .is_shared_value = true,
-        .shared_runtime = .arc,
+        .shared_handle = .{
+            .handle_type = 0,
+            .retain_function = @fromBackingInt(@intCast(10)),
+            .release_function = @fromBackingInt(@intCast(11)),
+        },
         .packed_bits = 0,
         .fields = &.{},
     };
-    const arc_looking_name: lir.StructType = .{
+    const plain_identity: lir.StructType = .{
         .name = "Arc<LooksLikeArc>",
         .is_c_layout = false,
         .is_packed = false,
-        .is_shared_value = true,
         .packed_bits = 0,
         .fields = &.{},
     };
 
-    try std.testing.expect(isArcSharedValueStruct(arc_identity));
-    try std.testing.expect(!isArcSharedValueStruct(arc_looking_name));
+    try std.testing.expect(isSharedHandleStruct(shared_identity));
+    try std.testing.expect(!isSharedHandleStruct(plain_identity));
 }
 
 test "capture and container-copy decisions follow cleanup responsibility" {

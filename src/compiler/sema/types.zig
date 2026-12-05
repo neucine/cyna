@@ -9,7 +9,6 @@ pub const Primitive = enum {
     bool,
     rune,
     string,
-    tensor,
     c_str,
 };
 

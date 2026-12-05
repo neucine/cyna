@@ -1155,15 +1155,6 @@ pub fn resolveConcreteImplTarget(
     decl: ast.ImplDecl,
 ) Error!ImplTarget {
     const context = contextFromSession(SemaContext, session_context);
-    if (!decl.type_name.is_ref and !decl.type_name.is_owned and
-        !decl.type_name.is_raw and !decl.type_name.is_volatile_raw and
-        !decl.type_name.is_optional and !decl.type_name.is_slice and
-        decl.type_name.array_len == null and decl.type_name.args.len == 0 and
-        decl.type_name.module_name == null and
-        std.mem.eql(u8, decl.type_name.name, "Tensor"))
-    {
-        return .{ .builtin = try type_resolution.Canonical(SemaContext).primitiveType(session_context, .tensor) };
-    }
     const module_info = declarations.resolution.moduleInfo(program, decl.module_name);
     if (module_info != null and module_info.?.compiler_owned) {
         const candidate = try parseTypeDepth(session_context, path, program, decl.module_name, decl.type_name, null, session_context.function_state.current_generic_params, session_context.function_state.current_generic_args, 0);

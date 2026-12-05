@@ -39,10 +39,11 @@ Use **plain value** for the class; “copy value” can describe an operation bu
 should not name a competing class. Avoid “resource value” as another name for
 the owned class; *resource* remains an ordinary word for external resources.
 
-`@ownership.owned` and `@ownership.shared` are trusted std/core declaration
-attributes that assign owned or shared behavior to particular structs. They
-do not add behavior classes or let ordinary user packages declare new cleanup
-contracts.
+`@ownership.owned` is a trusted std/core declaration attribute that assigns
+owned behavior to a struct. `@ownership.shared` marks a non-generic,
+single-field handle struct that implements `std.prelude.SharedHandle`; its
+`retain` and `release` functions supply the copy and cleanup behavior. Neither
+attribute adds a new behavior class.
 
 ## Access forms
 

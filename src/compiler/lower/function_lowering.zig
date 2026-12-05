@@ -15,6 +15,7 @@ pub fn lowerFunction(self: anytype, sir_fn: sir.Function) LowerError!lir.Functio
     const return_type = try lowerFunctionReturnType(self, sir_fn);
 
     self.func = .{
+        .decl_id = sir_fn.decl_id,
         .module_name = sir_fn.module_name,
         .name = try self.mb.emittedFunctionName(sir_fn.module_name, sir_fn.owner, sir_fn.name, sir_fn.abi_name, sir_fn.calling_convention == .c, sir_fn.is_test_entry),
         .abi_name = sir_fn.abi_name,

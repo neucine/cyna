@@ -1,5 +1,6 @@
 const std = @import("std");
 const target_info = @import("../target.zig");
+const identity = @import("../sema/identity.zig");
 
 pub const TypeId = u32;
 pub const ValueId = u32;
@@ -69,7 +70,7 @@ pub const Module = struct {
 
     fn verifyTypes(self: Module) VerifyError!void {
         for (self.types) |ty| switch (ty) {
-            .void, .bool, .string, .tensor => {},
+            .void, .bool, .string => {},
             .int => |int_ty| if (int_ty.bits == 0) return error.InvalidTypeDefinition,
             .float => |float_ty| if (float_ty.bits == 0) return error.InvalidTypeDefinition,
             .pointer, .slice, .dense_array, .sparse_array, .optional => |child| {
@@ -84,8 +85,13 @@ pub const Module = struct {
                 }
             },
             .@"struct" => |struct_ty| {
-                if (struct_ty.shared_runtime != .none and !struct_ty.is_shared_value) {
-                    return error.InvalidTypeDefinition;
+                if (struct_ty.shared_handle) |shared| {
+                    if (struct_ty.fields.len != 1 or
+                        shared.handle_type != struct_ty.fields[0].ty or
+                        !self.hasType(shared.handle_type))
+                    {
+                        return error.InvalidTypeDefinition;
+                    }
                 }
                 for (struct_ty.fields) |field| {
                     if (!self.hasType(field.ty)) return error.InvalidTypeReference;
@@ -369,7 +375,7 @@ pub fn typeIdsEqual(types: []const TypeDecl, a: TypeId, b: TypeId) bool {
     if (std.meta.activeTag(left) != std.meta.activeTag(right)) return false;
 
     return switch (left) {
-        .void, .bool, .string, .tensor => true,
+        .void, .bool, .string => true,
         .int => |lhs| lhs.bits == right.int.bits and lhs.signed == right.int.signed,
         .float => |lhs| lhs.bits == right.float.bits,
         .pointer => |lhs| typeIdsEqual(types, lhs, right.pointer),
@@ -384,11 +390,19 @@ pub fn typeIdsEqual(types: []const TypeDecl, a: TypeId, b: TypeId) bool {
             if (!std.mem.eql(u8, lhs.name, rhs.name)) break :blk false;
             if (lhs.is_c_layout != rhs.is_c_layout or
                 lhs.is_packed != rhs.is_packed or
-                lhs.is_shared_value != rhs.is_shared_value or
-                lhs.shared_runtime != rhs.shared_runtime or
                 lhs.packed_bits != rhs.packed_bits)
             {
                 break :blk false;
+            }
+            if ((lhs.shared_handle == null) != (rhs.shared_handle == null)) break :blk false;
+            if (lhs.shared_handle) |lhs_shared| {
+                const rhs_shared = rhs.shared_handle.?;
+                if (lhs_shared.handle_type != rhs_shared.handle_type or
+                    lhs_shared.retain_function != rhs_shared.retain_function or
+                    lhs_shared.release_function != rhs_shared.release_function)
+                {
+                    break :blk false;
+                }
             }
             if (lhs.fields.len != rhs.fields.len) break :blk false;
             for (lhs.fields, rhs.fields) |lhs_field, rhs_field| {
@@ -542,7 +556,6 @@ pub const TypeDecl = union(enum) {
     int: IntType,
     float: FloatType,
     string,
-    tensor,
     pointer: TypeId,
     array: ArrayType,
     slice: TypeId,
@@ -587,16 +600,16 @@ pub const StructType = struct {
     qualified_name: ?[]const u8 = null,
     is_c_layout: bool,
     is_packed: bool,
-    is_shared_value: bool = false,
-    shared_runtime: SharedRuntime = .none,
+    shared_handle: ?SharedHandle = null,
     drop_runtime: DropRuntime = .none,
     packed_bits: u32,
     fields: []const StructField,
 };
 
-pub const SharedRuntime = enum {
-    none,
-    arc,
+pub const SharedHandle = struct {
+    handle_type: TypeId,
+    retain_function: identity.DeclId,
+    release_function: identity.DeclId,
 };
 
 pub const DropRuntime = enum {
@@ -622,6 +635,7 @@ pub const UnionType = struct {
 };
 
 pub const Function = struct {
+    decl_id: ?identity.DeclId = null,
     module_name: []const u8 = "",
     name: []const u8,
     abi_name: ?[]const u8 = null,
@@ -1336,7 +1350,6 @@ pub fn dumpType(writer: anytype, module: Module, ty: TypeId) !void {
         },
         .float => |float_ty| try writer.print("f{}", .{float_ty.bits}),
         .string => try writer.writeAll("string"),
-        .tensor => try writer.writeAll("Tensor"),
         .pointer => |child| {
             try writer.writeByte('&');
             try dumpType(writer, module, child);

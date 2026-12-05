@@ -1626,9 +1626,13 @@ aliases/views     non-owning access; may be copied but cannot own source cleanup
 raw pointers      unchecked addresses outside the safe model
 ```
 
-`@ownership.owned` and `@ownership.shared` are restricted to trusted std/core
-struct declarations. They mark particular library types as owned or shared;
-they are not additional value behaviors or general user-package attributes.
+`@ownership.owned` is restricted to trusted std/core struct declarations.
+`@ownership.shared` is available to package-defined handle types. A shared
+handle struct must be non-generic, contain exactly one field, implement
+`std.prelude.SharedHandle`, and set its `Handle` associated type to that
+field's type. The compiler uses the implementation's `retain` and `release`
+functions when copying and dropping the handle. These attributes mark
+declaration behavior; they do not create new value classes.
 
 Raw pointers are for C interop, low-level code, allocators, intrusive data
 structures, and hardware work. `*volatile T` is the intended MMIO/device-memory
@@ -5744,10 +5748,13 @@ The concurrency attributes have distinct contracts:
 | `@concurrency.trusted_extern` | Imported extern function | The declaration author promises that the opaque call is safe to use from isolated or worker code. The compiler cannot inspect the foreign body. |
 
 `@ownership.owned` and `@ownership.shared` govern value handoff and backing
-storage. They do not grant either concurrency capability. Application code
-normally uses the `std.sync` types and inferred worker checks rather than these
-trusted declarations. The former `@sync_resource`, `@unchecked_thread_safe`,
-and `@isolated` spellings are no longer accepted.
+storage. They do not grant either concurrency capability. `@ownership.owned`
+is a trusted std/core declaration. `@ownership.shared` uses the explicit
+`std.prelude.SharedHandle` contract described above, so a package can define
+its own shared handle type. Application code normally uses the `std.sync`
+types and inferred worker checks rather than these ownership declarations. The
+former `@sync_resource`, `@unchecked_thread_safe`, and `@isolated` spellings
+are no longer accepted.
 `@concurrency.isolated` is a limited static check, not a proof that every
 runtime effect or foreign function body is safe.
 

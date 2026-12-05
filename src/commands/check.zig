@@ -40,7 +40,6 @@ pub fn checkCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         error.ProjectNotFound,
         error.FileNotFound,
         error.InvalidManifest,
-        error.IncompatibleTensorAbi,
         error.UnsupportedTarget,
         error.PermissionDenied,
         error.AccessDenied,
@@ -64,7 +63,6 @@ pub fn checkCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         .diagnostic_context = diagnostic_context,
     }) catch |err| switch (err) {
         error.ParseFailed => return captureFailure(allocator, &sink, &diagnostic_context, target.source_path, "parse failed", options.diagnostic_format),
-        error.IncompatibleTensorAbi => return captureFailure(allocator, &sink, &diagnostic_context, target.source_path, "incompatible tensor ABI", options.diagnostic_format),
         error.PermissionDenied => return captureFailure(allocator, &sink, &diagnostic_context, target.source_path, "access denied while loading source", options.diagnostic_format),
         error.AccessDenied => return captureFailure(allocator, &sink, &diagnostic_context, target.source_path, "access denied while loading source", options.diagnostic_format),
         else => return err,

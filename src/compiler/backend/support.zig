@@ -2,6 +2,7 @@ const std = @import("std");
 const common = @import("llvm/common.zig");
 const lir = @import("../lower/lir.zig");
 const package_manifest = @import("../package.zig");
+const identity = @import("../sema/identity.zig");
 pub const symbols = @import("../../runtime/symbols.zig");
 
 pub const Error = common.Error;
@@ -44,6 +45,17 @@ pub fn analyzeReachability(allocator: std.mem.Allocator, module: lir.Module) Err
             try markReachableGlobalInitSymbols(allocator, module, reachable, &worklist, init);
         }
     }
+    for (module.types) |ty| switch (ty) {
+        .@"struct" => |struct_ty| if (struct_ty.shared_handle) |shared| {
+            if (findFunctionIndexByDeclId(module, shared.retain_function)) |index| {
+                try markReachable(allocator, reachable, &worklist, index);
+            }
+            if (findFunctionIndexByDeclId(module, shared.release_function)) |index| {
+                try markReachable(allocator, reachable, &worklist, index);
+            }
+        },
+        else => {},
+    };
 
     while (worklist.pop()) |index| {
         const function = module.functions[index];
@@ -102,6 +114,13 @@ fn isRootFunction(function: lir.Function) bool {
     if (std.mem.eql(u8, function.name, "main")) return true;
     if (function.is_test_entry) return true;
     return false;
+}
+
+fn findFunctionIndexByDeclId(module: lir.Module, decl_id: identity.DeclId) ?usize {
+    for (module.functions, 0..) |function, index| {
+        if (function.decl_id != null and function.decl_id.? == decl_id) return index;
+    }
+    return null;
 }
 
 fn markReachable(

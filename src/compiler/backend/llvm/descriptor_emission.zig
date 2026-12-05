@@ -5,6 +5,7 @@ const backend_support = @import("../support.zig");
 const runtime_symbols = @import("../../../runtime/symbols.zig");
 const types = @import("types.zig");
 const lir = @import("../../lower/lir.zig");
+const identity = @import("../../sema/identity.zig");
 
 pub const Error = common.Error;
 
@@ -12,6 +13,13 @@ const dense_carrier_llvm_type = runtime_symbols.dense_carrier_llvm_type;
 const sparse_carrier_llvm_type = runtime_symbols.sparse_carrier_llvm_type;
 const type_desc_copy_field_index = @backingInt(runtime_symbols.TypeDescField.copy);
 const type_desc_drop_field_index = @backingInt(runtime_symbols.TypeDescField.drop);
+
+fn sharedFunctionSymbol(module: lir.Module, function_id: identity.DeclId) Error![]const u8 {
+    for (module.functions) |function| {
+        if (function.decl_id == function_id) return function.name;
+    }
+    return error.BackendInvariantViolation;
+}
 
 fn emitTypeDescriptorRecursive(
     allocator: std.mem.Allocator,
@@ -173,16 +181,6 @@ fn emitDescriptorHelperBody(
     is_copy: bool,
 ) Error!void {
     switch (module.types[ty]) {
-        .tensor => {
-            if (is_copy) {
-                try writer.writeAll("  %value = load ptr, ptr %src\n");
-                try writer.writeAll("  call void @compute_core_tensor_retain(ptr %value)\n");
-                try writer.writeAll("  store ptr %value, ptr %dst\n");
-            } else {
-                try writer.writeAll("  %tensor = load ptr, ptr %value\n");
-                try writer.writeAll("  call void @compute_core_tensor_release(ptr %tensor)\n");
-            }
-        },
         .int, .float, .pointer, .slice => {
             const scalar_ty = try types.llvmScalarType(allocator, module, ty);
             defer allocator.free(scalar_ty);
@@ -507,21 +505,26 @@ fn emitDescriptorHelperBody(
         .@"struct" => |struct_ty| {
             const struct_llvm = try types.llvmStructType(allocator, module, ty);
             defer allocator.free(struct_llvm);
-            if (struct_ty.is_shared_value and struct_ty.shared_runtime == .arc) {
+            if (struct_ty.shared_handle) |shared| {
                 if (struct_ty.fields.len != 1) return error.BackendInvariantViolation;
-                const handle_llvm = try types.llvmStructType(allocator, module, struct_ty.fields[0].ty);
+                const handle_llvm = try types.llvmScalarType(allocator, module, shared.handle_type);
                 defer allocator.free(handle_llvm);
                 const source = if (is_copy) "%src" else "%value";
-                try writer.print("  %arc_handle_ptr = getelementptr inbounds {s}, ptr {s}, i32 0, i32 0\n", .{ struct_llvm, source });
-                try writer.print("  %arc_raw_ptr = getelementptr inbounds {s}, ptr %arc_handle_ptr, i32 0, i32 0\n", .{handle_llvm});
-                try writer.writeAll("  %arc_raw = load i64, ptr %arc_raw_ptr\n");
+                try writer.print("  %shared_handle_ptr = getelementptr inbounds {s}, ptr {s}, i32 0, i32 0\n", .{ struct_llvm, source });
+                try writer.print("  %shared_handle = load {s}, ptr %shared_handle_ptr\n", .{handle_llvm});
                 if (is_copy) {
-                    try writer.print("  %arc_retained = call i64 @{s}(i64 %arc_raw)\n", .{runtime_symbols.name(.arc_retain)});
-                    try writer.print("  %arc_dst_handle_ptr = getelementptr inbounds {s}, ptr %dst, i32 0, i32 0\n", .{struct_llvm});
-                    try writer.print("  %arc_dst_raw_ptr = getelementptr inbounds {s}, ptr %arc_dst_handle_ptr, i32 0, i32 0\n", .{handle_llvm});
-                    try writer.writeAll("  store i64 %arc_retained, ptr %arc_dst_raw_ptr\n");
+                    try writer.print("  %shared_retained = call {s} @{s}({s} %shared_handle)\n", .{
+                        handle_llvm,
+                        try sharedFunctionSymbol(module, shared.retain_function),
+                        handle_llvm,
+                    });
+                    try writer.print("  %shared_dst_handle_ptr = getelementptr inbounds {s}, ptr %dst, i32 0, i32 0\n", .{struct_llvm});
+                    try writer.print("  store {s} %shared_retained, ptr %shared_dst_handle_ptr\n", .{handle_llvm});
                 } else {
-                    try writer.print("  %arc_release_status = call i64 @{s}(i64 %arc_raw)\n", .{runtime_symbols.name(.arc_release)});
+                    try writer.print("  call void @{s}({s} %shared_handle)\n", .{
+                        try sharedFunctionSymbol(module, shared.release_function),
+                        handle_llvm,
+                    });
                 }
                 return;
             }
