@@ -325,15 +325,23 @@ fn formatTokens(allocator: std.mem.Allocator, path: []const u8, source: []const 
                 var multiline = false;
                 while (j < tokens.len) : (j += 1) {
                     const candidate = tokens[j];
-                    if (nesting == 1 and std.mem.indexOfScalar(u8, source[end_offset..candidate.offset], '\n') != null) multiline = true;
+                    const depth = nesting;
+                    var closes_list = false;
                     switch (candidate.tag) {
                         .l_paren, .l_bracket, .l_brace => nesting += 1,
                         .r_paren, .r_bracket, .r_brace => {
                             nesting -= 1;
                             if (nesting == 0) break;
+                            closes_list = depth == 1;
                         },
                         else => {},
                     }
+                    // Only a break at this list's own depth counts. A nested
+                    // closer returns to this depth but belongs to the inner
+                    // list, and a break before this list's closer is not a
+                    // multiline layout.
+                    if (!closes_list and depth == 1 and
+                        std.mem.indexOfScalar(u8, source[end_offset..candidate.offset], '\n') != null) multiline = true;
                     end_offset = candidate.end_offset;
                 }
                 break :blk multiline;
