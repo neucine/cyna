@@ -77,12 +77,15 @@ fn makeStructuredSnapshot(allocator: std.mem.Allocator) !analysis.Snapshot {
     }
     const hover_facts = try allocator.alloc(compiler.sema.SemanticHoverFact, 0);
     errdefer allocator.free(hover_facts);
+    const symbol_facts = try allocator.alloc(compiler.sema.SemanticSymbolFact, 0);
+    errdefer allocator.free(symbol_facts);
     const dependencies = try allocator.alloc([]const u8, 0);
     errdefer allocator.free(dependencies);
     return .{
         .allocator = allocator,
         .diagnostics = records,
         .hover_facts = hover_facts,
+        .symbol_facts = symbol_facts,
         .dependencies = dependencies,
         .sources = sources,
         .loaded = null,

@@ -1,7 +1,9 @@
 # LSP
 
-Coverage target: diagnostics, symbols, document lifecycle, imports, partial
-source, and editor-facing responses.
+Coverage target: diagnostics, symbols, completion, signature help, formatting,
+folding, selection ranges, links, inlay hints, references, rename,
+implementation navigation, document lifecycle, imports, partial source, and
+editor-facing responses.
 
 Sufficient coverage includes valid and invalid source, incremental changes,
 multi-module workspaces, and stable JSON-RPC behavior.

@@ -1,6 +1,6 @@
 # Cyna VS Code Extension
 
-Initial VS Code language support for Cyna.
+VS Code language support for Cyna.
 
 ## Features
 
@@ -8,12 +8,20 @@ Initial VS Code language support for Cyna.
 - TextMate syntax highlighting for current Cyna syntax
 - Distinct highlighting for `///` declaration docs and `//!` module docs
 - Compiler-backed diagnostics on open and save
-- Go-to definition for same-file symbols plus imported module namespaces and selected imported public declarations
+- Go-to definition for compiler-resolved symbols across loaded modules
 - Hover for same-file declarations, declaration docs through the language server, simple inferred local types, imported module namespaces, and selected imported public declarations
-- Symbol completion for visible names, imported module namespaces, selected imported public declarations, and core language keywords
-- Same-file document highlights for symbol occurrences in scope
-- Same-file find references
-- Same-file rename for symbols tracked by the document index
+- Semantic completion from the language server for visible locals and parameters, current-module declarations, imported module namespaces, selected imported declarations, struct fields and methods, enum cases, and core language keywords
+- Completion after `.` for module members, struct fields, methods, enum cases, and protocol members
+- Document formatting through the Cyna formatter
+- Signature help with parameter names, types, return types, and active argument tracking
+- Inferred local type hints
+- AST-based folding ranges for multi-line blocks
+- Expand and shrink selection ranges for tokens, calls, blocks, and lines
+- Clickable links for import paths
+- Document highlights from compiler symbol references
+- Find references across loaded modules
+- Rename from verified compiler symbol identity, including cross-module edits
+- Go to implementation for protocol methods and protocol types
 - Document symbols for the outline view
 - Line comments with `//`
 - Bracket and quote auto-closing
@@ -42,6 +50,10 @@ For example, to use the local repo build in a workspace, configure:
 `cyna.compiler.cwd` supports absolute paths, workspace-relative paths,
 `${workspaceFolder}`, `${file}`, and `${fileDirname}`.
 
+Set `cyna.diagnostics.enabled` to `false` to hide compiler diagnostics without
+disabling language features. Set `cyna.lsp.enabled` to `false` to stop the
+language server itself.
+
 The current navigation is intentionally lightweight. Cross-file support follows
 the current import model:
 
@@ -58,8 +70,14 @@ to be rejected by the compiler.
 Non-builtin imports are resolved from the package root used by the current
 workspace, typically `src/` for a package directory.
 
-Highlights, references, rename, richer type inference, and deeper semantic
-hover are still same-file only and should move to a future language server.
+Completion uses the language server first and falls back to the extension's
+local symbol index if the server cannot answer. The fallback still covers only
+same-file symbols.
+
+Formatting, folding, selection ranges, import links, signature help, inlay
+hints, references, rename, and implementation navigation use the language
+server. The extension still keeps a same-file index as a fallback when the
+language server cannot answer.
 
 ## Local Development
 

@@ -1,7 +1,16 @@
 pub const analysis = @import("lsp/analysis.zig");
+pub const completion = @import("lsp/completion.zig");
 pub const diagnostics = @import("lsp/diagnostics.zig");
+pub const document_links = @import("lsp/document_links.zig");
+pub const folding = @import("lsp/folding.zig");
+pub const formatting = @import("lsp/formatting.zig");
+pub const implementation = @import("lsp/implementation.zig");
+pub const inlay_hints = @import("lsp/inlay_hints.zig");
 pub const jsonrpc = @import("lsp/jsonrpc.zig");
 pub const presentation = @import("lsp/presentation.zig");
+pub const references = @import("lsp/references.zig");
+pub const selection_range = @import("lsp/selection_range.zig");
 pub const server = @import("lsp/server.zig");
 pub const session = @import("lsp/session.zig");
+pub const signature_help = @import("lsp/signature_help.zig");
 pub const symbols = @import("lsp/symbols.zig");

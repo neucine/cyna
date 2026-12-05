@@ -17,6 +17,7 @@ pub const Snapshot = struct {
     allocator: std.mem.Allocator,
     diagnostics: []Diagnostic,
     hover_facts: []sema.SemanticHoverFact,
+    symbol_facts: []sema.SemanticSymbolFact,
     dependencies: [][]const u8,
     sources: diagnostic_sources.Registry,
     loaded: ?loader.LoadedProgram,
@@ -29,6 +30,7 @@ pub const Snapshot = struct {
         allocator.free(self.diagnostics);
         for (self.hover_facts) |fact| fact.deinit(allocator);
         allocator.free(self.hover_facts);
+        allocator.free(self.symbol_facts);
         for (self.dependencies) |path| allocator.free(path);
         allocator.free(self.dependencies);
         self.sources.deinit();
@@ -75,6 +77,7 @@ pub fn buildWithOptions(
                 options.matches_disk,
                 sink.records.items,
                 &.{},
+                &.{},
                 &dependencies,
                 null,
                 null,
@@ -106,6 +109,7 @@ pub fn buildWithOptions(
             options.matches_disk,
             sink.records.items,
             &.{},
+            &.{},
             &dependencies,
             null,
             null,
@@ -119,6 +123,7 @@ pub fn buildWithOptions(
                 allocator,
                 options.matches_disk,
                 sink.records.items,
+                &.{},
                 &.{},
                 &dependencies,
                 null,
@@ -134,7 +139,7 @@ pub fn buildWithOptions(
 
     const current_module_name = moduleNameForPath(loaded, path) orelse loaded.root_module_name;
     const friend_module = try loaded.testFriendModule(allocator, target.source_path);
-    const hover_facts = sema.collectSemanticHoverFactsWithOptions(
+    const semantic_facts = sema.collectSemanticFactsWithOptions(
         allocator,
         target.source_path,
         loaded.program,
@@ -148,19 +153,24 @@ pub fn buildWithOptions(
             } else null,
         },
     ) catch |err| switch (err) {
-        error.SemanticFailed => try allocator.alloc(sema.SemanticHoverFact, 0),
+        error.SemanticFailed => sema.SemanticFacts{
+            .hover_facts = try allocator.alloc(sema.SemanticHoverFact, 0),
+            .symbol_facts = try allocator.alloc(sema.SemanticSymbolFact, 0),
+        },
         else => return err,
     };
     errdefer {
-        for (hover_facts) |fact| fact.deinit(allocator);
-        allocator.free(hover_facts);
+        for (semantic_facts.hover_facts) |fact| fact.deinit(allocator);
+        allocator.free(semantic_facts.hover_facts);
+        allocator.free(semantic_facts.symbol_facts);
     }
 
     return snapshotFromRecords(
         allocator,
         options.matches_disk,
         sink.records.items,
-        hover_facts,
+        semantic_facts.hover_facts,
+        semantic_facts.symbol_facts,
         &dependencies,
         loaded,
         current_module_name,
@@ -189,6 +199,7 @@ fn buildStandalone(
             options.matches_disk,
             sink.records.items,
             &.{},
+            &.{},
             &dependencies,
             null,
             null,
@@ -205,6 +216,7 @@ fn buildStandalone(
             options.matches_disk,
             sink.records.items,
             &.{},
+            &.{},
             &dependencies,
             null,
             null,
@@ -216,21 +228,26 @@ fn buildStandalone(
     };
     defer program.deinit(allocator);
 
-    const hover_facts = sema.collectSemanticHoverFactsWithOptions(allocator, path, program, "", .{
+    const semantic_facts = sema.collectSemanticFactsWithOptions(allocator, path, program, "", .{
         .diagnostic_context = diagnostic_context.*,
     }) catch |err| switch (err) {
-        error.SemanticFailed => try allocator.alloc(sema.SemanticHoverFact, 0),
+        error.SemanticFailed => sema.SemanticFacts{
+            .hover_facts = try allocator.alloc(sema.SemanticHoverFact, 0),
+            .symbol_facts = try allocator.alloc(sema.SemanticSymbolFact, 0),
+        },
         else => return err,
     };
     errdefer {
-        for (hover_facts) |fact| fact.deinit(allocator);
-        allocator.free(hover_facts);
+        for (semantic_facts.hover_facts) |fact| fact.deinit(allocator);
+        allocator.free(semantic_facts.hover_facts);
+        allocator.free(semantic_facts.symbol_facts);
     }
     return snapshotFromRecords(
         allocator,
         options.matches_disk,
         sink.records.items,
-        hover_facts,
+        semantic_facts.hover_facts,
+        semantic_facts.symbol_facts,
         &dependencies,
         null,
         null,
@@ -245,6 +262,7 @@ fn snapshotFromRecords(
     matches_disk: bool,
     records: []const compiler_diagnostics.Record,
     hover_facts: []sema.SemanticHoverFact,
+    symbol_facts: []sema.SemanticSymbolFact,
     dependencies: *DependencyCollector,
     loaded: ?loader.LoadedProgram,
     current_module_name: ?[]const u8,
@@ -264,6 +282,7 @@ fn snapshotFromRecords(
         .allocator = allocator,
         .diagnostics = try recordsToDiagnostics(allocator, records),
         .hover_facts = hover_facts,
+        .symbol_facts = symbol_facts,
         .dependencies = owned_dependencies,
         .sources = sources,
         .loaded = loaded,

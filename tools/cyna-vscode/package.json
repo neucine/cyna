@@ -2,7 +2,7 @@
   "name": "cyna",
   "displayName": "Cyna",
   "description": "Syntax highlighting and editor support for the current Cyna language surface.",
-  "version": "0.0.12",
+  "version": "0.0.15",
   "publisher": "cyna",
   "icon": "icons/cyna-extension-icon.png",
   "license": "MPL-2.0",
@@ -55,6 +55,11 @@
           "type": "boolean",
           "default": true,
           "description": "Enable Cyna diagnostics by running the compiler on open and save."
+        },
+        "cyna.lsp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the Cyna language server for completion, hover, navigation, formatting, signature help, folding, links, and inlay hints."
         },
         "cyna.diagnostics.validateOnChange": {
           "type": "boolean",
