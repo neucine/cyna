@@ -59,6 +59,77 @@ test "fixed-buffer formatting shares width alignment and integer bases" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_layout", "native_bounded_fmt_layout.cy", source, 42);
 }
 
+test "interpolated formatting writes directly into caller storage" {
+    const source =
+        \\import std.fmt;
+        \\
+        \\fn main(): i32 {
+        \\    var buffer: [64]u8 = [];
+        \\    const name = "cyna";
+        \\    const ok = true;
+        \\    const ratio: f64 = 1.5;
+        \\    const count = fmt.format(buffer[..], $"{name:>5} {ok} {ratio:.2f}") catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    if count != 15 { return 2; }
+        \\    if buffer[0] != 32 or buffer[1] != 99 or buffer[5] != 32 { return 3; }
+        \\    if buffer[6] != 116 or buffer[14] != 48 { return 4; }
+        \\    var tiny: [2]u8 = [99, 98];
+        \\    const failed = fmt.format(tiny[..], $"abc") catch (problem) => 0;
+        \\    if failed != 0 or tiny[0] != 99 or tiny[1] != 98 { return 5; }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_interpolated", "native_bounded_fmt_interpolated.cy", source, 42);
+}
+
+test "interpolated formatting supports spec fallback and ToString values" {
+    const source =
+        \\import std.fmt;
+        \\import { Alignment, FormatSpec } from std.fmt;
+        \\
+        \\struct User {
+        \\    name: string;
+        \\}
+        \\
+        \\impl User: ToString {
+        \\    fn to_string(self: &const User): string {
+        \\        return self.name.clone();
+        \\    }
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var buffer: [32]u8 = [];
+        \\    const name = "cyna";
+        \\    const fallback_spec = FormatSpec {
+        \\        width: 6,
+        \\        alignment: Alignment.right
+        \\    };
+        \\    const fallback = fmt.format(buffer[..], $"{name}", fallback_spec) catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    if fallback != 6 { return 2; }
+        \\    if buffer[0] != 32 or buffer[1] != 32 or buffer[2] != 99 or buffer[5] != 97 { return 3; }
+        \\
+        \\    const user = User { name: "Chao" };
+        \\    const direct = fmt.format(buffer[..], $"[{user:>6}]") catch (problem) {
+        \\        return 4;
+        \\    };
+        \\    if direct != 8 { return 5; }
+        \\    if buffer[0] != 91 or buffer[1] != 32 or buffer[2] != 32 or buffer[3] != 67 or buffer[7] != 93 { return 6; }
+        \\
+        \\    var tiny: [3]u8 = [99, 98, 99];
+        \\    const number = 42;
+        \\    const partial = fmt.format(tiny[..], $"ab{number}") catch (problem) => 0;
+        \\    if partial != 0 or tiny[0] != 97 or tiny[1] != 98 or tiny[2] != 99 { return 7; }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_interpolated_fallback", "native_bounded_fmt_interpolated_fallback.cy", source, 42);
+}
+
 test "generic formatter rejects unsupported types at specialization" {
     const source =
         \\import std.fmt;

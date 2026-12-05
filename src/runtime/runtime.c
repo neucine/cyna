@@ -1451,6 +1451,88 @@ void cyna_runtime_fmt_append_float_into(CynaString *dst, const CynaString *acc, 
 }
 #endif
 
+static int64_t cyna_fmt_buffer_write_padded(
+    char *dest,
+    int64_t capacity,
+    int64_t offset,
+    const char *ptr,
+    int64_t len,
+    int64_t width,
+    int32_t alignment
+) {
+    if (offset < 0) return -1;
+    const int64_t content_width = cyna_fmt_scalar_count(ptr, len);
+    const int64_t padding = width > content_width ? width - content_width : 0;
+    int64_t left_padding = 0;
+    int64_t right_padding = padding;
+    if (alignment == 1) {
+        left_padding = padding;
+        right_padding = 0;
+    } else if (alignment == 2) {
+        left_padding = padding / 2;
+        right_padding = padding - left_padding;
+    }
+    if (offset > capacity || left_padding > capacity - offset) return -1;
+    const int64_t after_left = offset + left_padding;
+    if (len > capacity - after_left) return -1;
+    const int64_t after_value = after_left + len;
+    if (right_padding > capacity - after_value) return -1;
+
+    for (int64_t i = 0; i < left_padding; i += 1) dest[after_left - left_padding + i] = ' ';
+    cyna_fmt_copy(dest + after_left, ptr, len);
+    for (int64_t i = 0; i < right_padding; i += 1) dest[after_value + i] = ' ';
+    return after_value + right_padding;
+}
+
+int64_t cyna_runtime_fmt_buffer_string(
+    char *dest,
+    int64_t capacity,
+    int64_t offset,
+    const char *ptr,
+    int64_t len,
+    int64_t width,
+    int32_t alignment
+) {
+    return cyna_fmt_buffer_write_padded(dest, capacity, offset, ptr, len, width, alignment);
+}
+
+int64_t cyna_runtime_fmt_buffer_int(
+    char *dest,
+    int64_t capacity,
+    int64_t offset,
+    int64_t value,
+    int32_t is_signed,
+    int32_t format,
+    int64_t width,
+    int32_t alignment
+) {
+    char buf[66];
+    int64_t len;
+    if (format == 0 && is_signed) {
+        len = cyna_fmt_write_signed(buf, value);
+    } else {
+        const uint32_t base = format == 1 ? 2u : (format == 2 ? 8u : (format == 3 || format == 4 ? 16u : 10u));
+        len = cyna_fmt_write_unsigned(buf, (uint64_t)value, base, format == 4);
+    }
+    return cyna_fmt_buffer_write_padded(dest, capacity, offset, buf, len, width, alignment);
+}
+
+#ifndef CYNA_FREESTANDING_NO_FLOAT
+int64_t cyna_runtime_fmt_buffer_float(
+    char *dest,
+    int64_t capacity,
+    int64_t offset,
+    double value,
+    int64_t precision,
+    int64_t width,
+    int32_t alignment
+) {
+    char buf[512];
+    const int64_t len = cyna_fmt_write_float(buf, value, precision);
+    return cyna_fmt_buffer_write_padded(dest, capacity, offset, buf, len, width, alignment);
+}
+#endif
+
 uint8_t cyna_string_eq(const char *lhs_ptr, int64_t lhs_len, const char *rhs_ptr, int64_t rhs_len) {
     lhs_len = (int64_t)(((uint64_t)lhs_len) & ~cyna_string_owned_bit_u64());
     rhs_len = (int64_t)(((uint64_t)rhs_len) & ~cyna_string_owned_bit_u64());

@@ -212,6 +212,9 @@ void cyna_runtime_fmt_empty_into(CynaString *dst);
 void cyna_runtime_fmt_append_string_into(CynaString *dst, const CynaString *acc, const CynaString *value, int64_t width, int32_t alignment);
 void cyna_runtime_fmt_append_int_into(CynaString *dst, const CynaString *acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
 void cyna_runtime_fmt_append_float_into(CynaString *dst, const CynaString *acc, double value, int64_t precision, int64_t width, int32_t alignment);
+int64_t cyna_runtime_fmt_buffer_string(char *dest, int64_t capacity, int64_t offset, const char *ptr, int64_t len, int64_t width, int32_t alignment);
+int64_t cyna_runtime_fmt_buffer_int(char *dest, int64_t capacity, int64_t offset, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
+int64_t cyna_runtime_fmt_buffer_float(char *dest, int64_t capacity, int64_t offset, double value, int64_t precision, int64_t width, int32_t alignment);
 uint8_t cyna_sequence_eq(const void *lhs_ptr, int64_t lhs_len, const void *rhs_ptr, int64_t rhs_len, const CynaTypeDesc *elem_desc);
 uint8_t cyna_sparse_eq(const void *lhs_data, const unsigned char *lhs_occupied, int64_t lhs_len, int64_t lhs_cap, const void *rhs_data, const unsigned char *rhs_occupied, int64_t rhs_len, int64_t rhs_cap, const CynaTypeDesc *elem_desc);
 

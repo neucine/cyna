@@ -1,8 +1,8 @@
 # std.fmt
 
-`std.fmt` writes simple values into a buffer you provide. It does not allocate
-or choose an output device. A UART or another device can send the resulting
-bytes using its own write API.
+`std.fmt` writes values into a buffer you provide. It does not choose an output
+device. A UART or another device can send the resulting bytes using its own
+write API.
 
 Available on all bundled targets.
 
@@ -15,16 +15,40 @@ import std.fmt;
 | Function | Signature | Result |
 | --- | --- | --- |
 | `format<T>` | `fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError` | Writes a supported value with the requested layout and integer base. |
+| `format(dest, $"...")` | `fn format(dest: []u8, value: string): usize ! FormatError` | Writes an interpolated value directly into the buffer. |
+
+`fmt.format(dest, $"...")` uses the same format rules as `print` and
+interpolation, with the destination as the only difference:
+
+```cyna
+const name = "cyna";
+const count: u64 = 42;
+const written = fmt.format(buffer[..], $"{name:>5} {count:x}");
+```
+
+The compiler lowers this call directly into `buffer`. It does not build an
+intermediate `string`, and the interpolation format is checked at compile
+time. Strings, Booleans, integers, floats, width, alignment, integer bases,
+and float precision follow the same rules as ordinary interpolation.
+
+If the buffer is too small, the call returns
+`FormatError.buffer_too_small`. The interpolation sink writes parts in order,
+so a failed multi-part call may leave the successfully written prefix in the
+buffer. The single-value `format<T>` form keeps its all-or-nothing contract.
 
 The generic parameter is inferred from `value`. Omitting `spec` uses the
 default alignment, width, and decimal integer style. The supported types are
-byte slices, `bool`, `u64`, and `i64`. Byte slices are copied, Booleans become
+`string`, byte slices, `bool`, `u64`, and `i64`. Text is copied, Booleans become
 `true` or `false`, and integers default to decimal notation. Other types produce
 a compile-time error.
 
-`format` returns `FormatError.buffer_too_small` if the destination is too
-short. In that case it leaves the destination unchanged. Byte slices must be
-separate from the destination or safely nonoverlapping.
+The single-value form returns `FormatError.buffer_too_small` if the destination
+is too short. In that case it leaves the destination unchanged. Byte slices
+must be separate from the destination or safely nonoverlapping.
+
+Put layout and numeric formats in the interpolation holes. Passing an explicit
+`FormatSpec` with interpolation selects the generic string form, which applies
+only that spec's width and alignment.
 
 `FormatSpec` controls width, alignment, and integer style:
 
@@ -48,10 +72,9 @@ corresponding interpolation suffixes `d`, `x`, `X`, `b`, and `o`. A negative
 `i64` includes its minus sign in decimal output. In nondecimal output, it uses
 the same unsigned bit pattern as interpolation.
 
-This API writes into caller-owned storage without allocating. Interpolation
-uses the same layout rules, but supports fixed-point floats through `f` and
-`.Nf`. Float formatting in this fixed-buffer API is not yet part of the
-supported type set.
+The formatter writes into caller-owned storage without building an intermediate
+string. The generic form does not accept floats directly; use interpolation
+with `f` or `.Nf` for fixed-point float output.
 
 ## Example
 

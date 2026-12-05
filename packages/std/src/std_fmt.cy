@@ -26,6 +26,9 @@ pub struct FormatSpec {
     pub style: Style = .decimal;
 }
 
+/// Writes a value into `dest`. An interpolated string uses the same format
+/// grammar as `print` and is written directly into `dest` without creating an
+/// intermediate `string`. Returns the number of bytes written.
 pub fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError {
     var options = FormatSpec {};
     if spec is configured {
@@ -54,6 +57,12 @@ pub fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! Format
             alignment = configured;
         }
         return write_padded(dest, value, options.width, alignment);
+    } else if (T == string) {
+        var alignment = Alignment.left;
+        if options.alignment is configured {
+            alignment = configured;
+        }
+        return write_padded(dest, value.bytes(), options.width, alignment);
     } else {
         compile_error("unsupported std.fmt type");
     }

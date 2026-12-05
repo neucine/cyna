@@ -1128,6 +1128,10 @@ pub enum Style
 fn format<T>(dest: []u8, value: T, spec: ?FormatSpec): usize ! FormatError
 ```
 
+Writes a value into `dest`. An interpolated string uses the same format
+grammar as `print` and is written directly into `dest` without creating an
+intermediate `string`. Returns the number of bytes written.
+
 ## `std.parse`
 
 Generic text parsing through the `FromString` protocol.
