@@ -61,7 +61,7 @@ pub struct Task<R> {
             throw joined.status;
         }
         unchecked {
-            const value = *(joined.result as! *R);
+            const value = *(joined.result as~ *R);
             task_result_free_raw(joined.result);
             const present: ?R = value;
             return present;

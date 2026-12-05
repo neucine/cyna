@@ -76,7 +76,7 @@ test "packed structs support nested packed struct fields" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "packed_struct_nested_fields", "native_packed_struct_nested_fields.cy", source, 42);
 }
 
-test "packed structs support raw int bitcasts with as!" {
+test "packed structs support raw int reinterpretation with `as~`" {
     const source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -86,9 +86,9 @@ test "packed structs support raw int bitcasts with as!" {
         \\
         \\fn main(): i32 {
         \\    const raw0 = 53 as u8;
-        \\    const reg = raw0 as! StatusReg;
-        \\    const raw = reg as! u8;
-        \\    const reg2 = raw as! StatusReg;
+        \\    const reg = raw0 as~ StatusReg;
+        \\    const raw = reg as~ u8;
+        \\    const reg2 = raw as~ StatusReg;
         \\    return (raw as i32) + (reg2.mode as i32);
         \\}
     ;

@@ -1247,7 +1247,7 @@ test "LLVM emits integer to volatile raw pointer reinterpretation" {
         \\
         \\export c("uart0") fn uart0(): *volatile UartRegs {
         \\    unchecked {
-        \\        return 0x40001000 as! *volatile UartRegs;
+        \\        return 0x40001000 as~ *volatile UartRegs;
         \\    }
         \\}
     ;
@@ -1274,7 +1274,7 @@ test "LLVM emits volatile packed struct field reads through a volatile load" {
         \\
         \\fn main(): i32 {
         \\    unchecked {
-        \\        const regs = 0 as! *volatile StatusReg;
+        \\        const regs = 0 as~ *volatile StatusReg;
         \\        return read_error(regs) as i32;
         \\    }
         \\}
@@ -1304,7 +1304,7 @@ test "LLVM emits volatile packed struct field writes through volatile rebuilt ca
         \\
         \\fn main(): i32 {
         \\    unchecked {
-        \\        const regs = 0 as! *volatile StatusReg;
+        \\        const regs = 0 as~ *volatile StatusReg;
         \\        poke(regs);
         \\    }
         \\    return 0;
@@ -1328,7 +1328,7 @@ test "LLVM emits volatile raw pointer to integer reinterpretation" {
         \\
         \\export c("base") fn base(ptr: *volatile UartRegs): c_ulong {
         \\    unchecked {
-        \\        return ptr as! c_ulong;
+        \\        return ptr as~ c_ulong;
         \\    }
         \\}
     ;
@@ -1372,7 +1372,7 @@ test "LLVM emits unchecked cunion field reads" {
         \\
         \\fn main(): i32 {
         \\    unchecked {
-        \\        const ptr = 0 as! *Raw;
+        \\        const ptr = 0 as~ *Raw;
         \\        return (*ptr).int_value;
         \\    }
         \\}

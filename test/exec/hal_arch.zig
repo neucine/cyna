@@ -15,7 +15,7 @@ test "mmio register wrapper supports typed and raw volatile access" {
         \\    var status = new Status { ready: 0, mode: 0, error: 0 };
         \\    const ptr: *Status = status.ptr();
         \\    unchecked {
-        \\        const raw = ptr as! usize;
+        \\        const raw = ptr as~ usize;
         \\        const reg = mmio.reg<Status, u8>(raw);
         \\        reg.write(Status { ready: 1, mode: 2, error: 3 });
         \\        if reg.read().mode != 2 {

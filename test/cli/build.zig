@@ -541,7 +541,7 @@ test "explicit manifest entry build path keeps freestanding staticlib flow for r
             \\
             \\export c("uart0_base") fn uart0_base(): c_size_t {
             \\    unchecked {
-            \\        return (0x40001000 as! *volatile UartRegs) as! c_size_t;
+            \\        return (0x40001000 as~ *volatile UartRegs) as~ c_size_t;
             \\    }
             \\}
             \\

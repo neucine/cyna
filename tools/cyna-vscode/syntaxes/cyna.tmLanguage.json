@@ -197,6 +197,10 @@
         },
         {
           "name": "keyword.operator.word.cyna",
+          "match": "\\bas~"
+        },
+        {
+          "name": "keyword.operator.word.cyna",
           "match": "\\b(and|or|not|is|as)\\b"
         },
         {

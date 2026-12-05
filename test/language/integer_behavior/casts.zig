@@ -309,18 +309,18 @@ test "`as` converts enum to int" {
     try expectNamedNative("enum_as_int", source, 42);
 }
 
-test "`as!` reinterprets same-width signed and unsigned integers" {
+test "`as~` reinterprets same-width signed and unsigned integers" {
     const source =
         \\fn main(): i32 {
         \\    const neg32: i32 = 0 - 1;
-        \\    const bits32: u32 = neg32 as! u32;
+        \\    const bits32: u32 = neg32 as~ u32;
         \\    const shifted32 = bits32 >> 1;
-        \\    const back32: i32 = bits32 as! i32;
+        \\    const back32: i32 = bits32 as~ i32;
         \\
         \\    const neg64: i64 = 0 - 1;
-        \\    const bits64: u64 = neg64 as! u64;
+        \\    const bits64: u64 = neg64 as~ u64;
         \\    const shifted64 = bits64 >> 63;
-        \\    const back64: i64 = bits64 as! i64;
+        \\    const back64: i64 = bits64 as~ i64;
         \\
         \\    if shifted32 == 2147483647 {
         \\        if back32 == neg32 {
@@ -335,19 +335,19 @@ test "`as!` reinterprets same-width signed and unsigned integers" {
         \\}
     ;
 
-    try expectNamedNative("int_as_bang_same_width_reinterpret", source, 42);
+    try expectNamedNative("int_as_tilde_same_width_reinterpret", source, 42);
 }
 
-test "`as!` reinterprets same-width integers and floats" {
+test "`as~` reinterprets same-width integers and floats" {
     const source =
         \\fn main(): i32 {
         \\    const float_bits: u32 = 0x40400000;
-        \\    const float_value: f32 = float_bits as! f32;
-        \\    const float_back: u32 = float_value as! u32;
+        \\    const float_value: f32 = float_bits as~ f32;
+        \\    const float_back: u32 = float_value as~ u32;
         \\
         \\    const double_bits: u64 = 0x4008000000000000;
-        \\    const double_value: f64 = double_bits as! f64;
-        \\    const double_back: u64 = double_value as! u64;
+        \\    const double_value: f64 = double_bits as~ f64;
+        \\    const double_back: u64 = double_value as~ u64;
         \\
         \\    if float_value == 3.0 {
         \\        if float_back == float_bits {
@@ -362,7 +362,24 @@ test "`as!` reinterprets same-width integers and floats" {
         \\}
     ;
 
-    try expectNamedNative("int_float_as_bang_same_width_reinterpret", source, 42);
+    try expectNamedNative("int_float_as_tilde_same_width_reinterpret", source, 42);
+}
+
+test "`as!` is rejected with an as~ migration hint" {
+    const source =
+        \\fn main(): i32 {
+        \\    const raw: u8 = 53 as u8;
+        \\    const same = raw as! u8;
+        \\    return same as i32;
+        \\}
+    ;
+
+    try helpers.expectParseFailedMessage(
+        std.testing.allocator,
+        "as_bang_migration_hint",
+        source,
+        "`as!` is no longer supported; write `value as~ Type`",
+    );
 }
 
 test "`as?` validates flags bitsets" {

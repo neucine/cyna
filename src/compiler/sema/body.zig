@@ -6979,7 +6979,7 @@ pub fn Owner(comptime host: anytype) type {
             const target_node = canonicalTypeNode(context, target);
             if (target_node.* == .primitive and target_node.primitive == .c_str) {
                 if (cast.fallible or cast.reinterpret) {
-                    try context.diagnostic_context.emitToken(path, cast.token, "`c_str` literal adaptation uses ordinary `as`, not `as?` or `as!`", .{});
+                    try context.diagnostic_context.emitToken(path, cast.token, "`c_str` literal adaptation uses ordinary `as`, not `as?` or `as~`", .{});
                     return SemaError.SemanticFailed;
                 }
                 if (cast.subject.* != .string) {
@@ -7014,17 +7014,17 @@ pub fn Owner(comptime host: anytype) type {
             };
             if (cast.reinterpret) {
                 if (cast.fallible) {
-                    try context.diagnostic_context.emitToken(path, cast.token, "`as!` is not fallible", .{});
+                    try context.diagnostic_context.emitToken(path, cast.token, "`as~` is not fallible", .{});
                     return SemaError.SemanticFailed;
                 }
 
                 if (subject.kind(context) == .@"struct" and subject_name != null) {
                     if (!try isPackedStructType(context, program, try subject.canonicalTypeId(context))) {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` only supports packed struct/int bit reinterpretation; `{s}` is not packed", .{subject_name.?});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` only supports packed struct/int bit reinterpretation; `{s}` is not packed", .{subject_name.?});
                         return SemaError.SemanticFailed;
                     }
                     if (target_kind != .int or target_name == null) {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` from packed struct requires an explicit-width integer target", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` from packed struct requires an explicit-width integer target", .{});
                         return SemaError.SemanticFailed;
                     }
 
@@ -7041,7 +7041,7 @@ pub fn Owner(comptime host: anytype) type {
                         return makeTypedExprFromId(out, target);
                     }
 
-                    try context.diagnostic_context.emitToken(path, cast.token, "`as!` width mismatch: packed struct `{s}` is {d} bits but target `{s}` is {d} bits", .{
+                    try context.diagnostic_context.emitToken(path, cast.token, "`as~` width mismatch: packed struct `{s}` is {d} bits but target `{s}` is {d} bits", .{
                         subject_name.?,
                         packed_bits orelse 0,
                         target_name.?,
@@ -7063,7 +7063,7 @@ pub fn Owner(comptime host: anytype) type {
 
                 if (target_kind == .int and target_name != null and subject.kind(context) == .int) {
                     const source_name = subject_name orelse {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` integer sources must have an explicit width; cast to `uN`/`iN` first", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` integer sources must have an explicit width; cast to `uN`/`iN` first", .{});
                         return SemaError.SemanticFailed;
                     };
                     const source_bits = namedIntBitWidth(context, source_name);
@@ -7079,7 +7079,7 @@ pub fn Owner(comptime host: anytype) type {
                         return makeTypedExprFromId(out, target);
                     }
 
-                    try context.diagnostic_context.emitToken(path, cast.token, "`as!` width mismatch: source `{s}` is {d} bits but target `{s}` is {d} bits", .{
+                    try context.diagnostic_context.emitToken(path, cast.token, "`as~` width mismatch: source `{s}` is {d} bits but target `{s}` is {d} bits", .{
                         source_name,
                         source_bits orelse 0,
                         target_name.?,
@@ -7090,7 +7090,7 @@ pub fn Owner(comptime host: anytype) type {
 
                 if (target_kind == .float and target_name != null and subject.kind(context) == .int) {
                     const source_name = subject_name orelse {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` integer sources must have an explicit width; cast to `uN`/`iN` first", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` integer sources must have an explicit width; cast to `uN`/`iN` first", .{});
                         return SemaError.SemanticFailed;
                     };
                     const source_bits = namedIntBitWidth(context, source_name);
@@ -7106,7 +7106,7 @@ pub fn Owner(comptime host: anytype) type {
                         return makeTypedExprFromId(out, target);
                     }
 
-                    try context.diagnostic_context.emitToken(path, cast.token, "`as!` width mismatch: source `{s}` is {d} bits but target `{s}` is {d} bits", .{
+                    try context.diagnostic_context.emitToken(path, cast.token, "`as~` width mismatch: source `{s}` is {d} bits but target `{s}` is {d} bits", .{
                         source_name,
                         source_bits orelse 0,
                         target_name.?,
@@ -7117,7 +7117,7 @@ pub fn Owner(comptime host: anytype) type {
 
                 if (target_kind == .int and target_name != null and subject.kind(context) == .float) {
                     const source_name = subject_name orelse {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` floating-point sources must have an explicit width; cast to `f32`/`f64` first", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` floating-point sources must have an explicit width; cast to `f32`/`f64` first", .{});
                         return SemaError.SemanticFailed;
                     };
                     const source_bits = namedFloatBitWidth(source_name);
@@ -7133,7 +7133,7 @@ pub fn Owner(comptime host: anytype) type {
                         return makeTypedExprFromId(out, target);
                     }
 
-                    try context.diagnostic_context.emitToken(path, cast.token, "`as!` width mismatch: source `{s}` is {d} bits but target `{s}` is {d} bits", .{
+                    try context.diagnostic_context.emitToken(path, cast.token, "`as~` width mismatch: source `{s}` is {d} bits but target `{s}` is {d} bits", .{
                         source_name,
                         source_bits orelse 0,
                         target_name.?,
@@ -7144,15 +7144,15 @@ pub fn Owner(comptime host: anytype) type {
 
                 if (target_kind == .@"struct" and target_name != null) {
                     if (!try isPackedStructType(context, program, target)) {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` only supports packed struct/int bit reinterpretation; `{s}` is not packed", .{target_name.?});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` only supports packed struct/int bit reinterpretation; `{s}` is not packed", .{target_name.?});
                         return SemaError.SemanticFailed;
                     }
                     if (subject.kind(context) != .int) {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` to packed struct requires an explicit-width integer source", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` to packed struct requires an explicit-width integer source", .{});
                         return SemaError.SemanticFailed;
                     }
                     const source_name = subject_name orelse {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` integer sources must have an explicit width; cast to `uN`/`iN` first", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` integer sources must have an explicit width; cast to `uN`/`iN` first", .{});
                         return SemaError.SemanticFailed;
                     };
 
@@ -7169,7 +7169,7 @@ pub fn Owner(comptime host: anytype) type {
                         return makeTypedExprFromId(out, target);
                     }
 
-                    try context.diagnostic_context.emitToken(path, cast.token, "`as!` width mismatch: source `{s}` is {d} bits but packed struct `{s}` is {d} bits", .{
+                    try context.diagnostic_context.emitToken(path, cast.token, "`as~` width mismatch: source `{s}` is {d} bits but packed struct `{s}` is {d} bits", .{
                         source_name,
                         int_bits orelse 0,
                         target_name.?,
@@ -7180,7 +7180,7 @@ pub fn Owner(comptime host: anytype) type {
 
                 if (target_kind == .raw) {
                     if (subject.kind(context) != .int and subject.kind(context) != .raw) {
-                        try context.diagnostic_context.emitToken(path, cast.token, "`as!` to raw pointer requires an integer or raw pointer source", .{});
+                        try context.diagnostic_context.emitToken(path, cast.token, "`as~` to raw pointer requires an integer or raw pointer source", .{});
                         return SemaError.SemanticFailed;
                     }
                     out.* = .{ .cast = .{
@@ -7193,7 +7193,7 @@ pub fn Owner(comptime host: anytype) type {
                     return makeTypedExprFromId(out, target);
                 }
 
-                try context.diagnostic_context.emitToken(path, cast.token, "`as!` requires packed/integer bit reinterpretation or raw-address integer/pointer rebinding", .{});
+                try context.diagnostic_context.emitToken(path, cast.token, "`as~` requires packed/integer bit reinterpretation or raw-address integer/pointer rebinding", .{});
                 return SemaError.SemanticFailed;
             }
 

@@ -529,15 +529,15 @@ test "fmt keeps imports casts and asm specifiers conventional" {
         \\import { Value, Other } from .foo;
         \\export asm("VALUE") const exported: usize = 1;
         \\fn read(addr: usize): u8 {
-        \\    unchecked { const integer: usize = addr as! usize; return *(integer as! *u8); }
+        \\    unchecked { const integer: usize = addr as~ usize; return *(integer as~ *u8); }
         \\}
     ;
     const actual = try formatted(source);
     defer std.testing.allocator.free(actual);
     try std.testing.expect(std.mem.indexOf(u8, actual, "import { Value, Other } from .foo;") != null);
     try std.testing.expect(std.mem.indexOf(u8, actual, "export asm(\"VALUE\")") != null);
-    try std.testing.expect(std.mem.indexOf(u8, actual, "as! *u8") != null);
-    try std.testing.expect(std.mem.indexOf(u8, actual, "as! usize") != null);
+    try std.testing.expect(std.mem.indexOf(u8, actual, "as~ *u8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, actual, "as~ usize") != null);
     const twice = try formatted(actual);
     defer std.testing.allocator.free(twice);
     try std.testing.expectEqualStrings(actual, twice);

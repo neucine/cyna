@@ -124,7 +124,7 @@ test "task group spawn rejects raw pointer result" {
         \\import { TaskGroup, TaskStatus, Task } from std.thread;
         \\fn worker(value: i32): *c_void {
         \\    const ignored = value;
-        \\    unchecked { return 0 as! *c_void; }
+        \\    unchecked { return 0 as~ *c_void; }
         \\}
         \\fn launch(group: &TaskGroup): Task<*c_void>!TaskStatus {
         \\    return group.spawn(worker, 41);

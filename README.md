@@ -126,8 +126,8 @@ whose best practices solve most real work without needing extra machinery.
 - Declarative top-level bindings:
   imports do not run arbitrary module code.
 - Checked conversions:
-  `as` and `as?` are semantic conversions; `as!` is the explicit exact-width
-  bit reinterpretation form.
+  `as` and `as?` are semantic conversions; `as~` is the explicit representation
+  reinterpretation form.
   That includes `c_*` integer names: `c_short -> c_int` still requires `as`,
   widening succeeds, and narrowing stays checked.
 - Static protocols and monomorphized generics:

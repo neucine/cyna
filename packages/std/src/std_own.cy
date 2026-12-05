@@ -35,7 +35,7 @@ pub struct Arc<T> {
 
     fn ptr(self: Arc<T>): *T {
         unchecked {
-            return arc_ptr(self.handle) as! *T;
+            return arc_ptr(self.handle) as~ *T;
         }
     }
 

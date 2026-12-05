@@ -637,7 +637,7 @@ packed struct UartRegs {
 
 fn uart0(): *volatile UartRegs {
     unchecked {
-        return 0x4000_1000 as! *volatile UartRegs;
+        return 0x4000_1000 as~ *volatile UartRegs;
     }
 }
 ```

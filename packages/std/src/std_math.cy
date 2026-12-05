@@ -28,7 +28,7 @@ pub fn sqrt_f64(value: f64): f64 {
     return native_sqrt_f64(value as c_double) as f64;
 }
 pub fn pow_f64(base: f64, exponent: f64): f64 {
-    return native_pow_f64_bits(base as c_double, exponent as c_double) as! f64;
+    return native_pow_f64_bits(base as c_double, exponent as c_double) as~ f64;
 }
 pub fn round_f64(value: f64): f64 {
     return native_round_f64(value as c_double) as f64;
@@ -50,7 +50,7 @@ pub fn floor_f32(value: f32): f32 {
 pub fn to_f32_rounded(value: f64): ?f32 {
     const zero: c_float = 0.0;
     var output: [1]c_float = [zero];
-    if native_to_f32(value as c_double, output[0..].ptr as! *c_float) == 0 {
+    if native_to_f32(value as c_double, output[0..].ptr as~ *c_float) == 0 {
         return none;
     }
     return output[0] as f32;

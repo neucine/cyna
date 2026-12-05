@@ -243,11 +243,11 @@ test "raw pointer addition advances by pointee elements" {
         \\
         \\fn main(): i32 {
         \\    unchecked {
-        \\        const ptr = malloc(8 as c_size_t) as! *i32;
+        \\        const ptr = malloc(8 as c_size_t) as~ *i32;
         \\        *ptr = 1;
         \\        *(ptr + 1) = 42;
         \\        const value = *(ptr + 1);
-        \\        free(ptr as! *c_void);
+        \\        free(ptr as~ *c_void);
         \\        return value;
         \\    }
         \\}
@@ -357,7 +357,7 @@ test "integer can reinterpret as volatile raw pointer" {
         \\
         \\fn uart0(): *volatile UartRegs {
         \\    unchecked {
-        \\        return 0x40001000 as! *volatile UartRegs;
+        \\        return 0x40001000 as~ *volatile UartRegs;
         \\    }
         \\}
         \\
@@ -399,7 +399,7 @@ test "volatile raw pointer can reinterpret back to integer" {
         \\
         \\fn base(ptr: *volatile UartRegs): usize {
         \\    unchecked {
-        \\        return ptr as! usize;
+        \\        return ptr as~ usize;
         \\    }
         \\}
         \\

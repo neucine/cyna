@@ -280,7 +280,7 @@ test "native std.thread spawn_boxed copies payload and joins hosted worker" {
         \\
         \\export c("boxed_i32_worker") fn boxed_i32_worker(ctx: *c_void): void {
         \\    unchecked {
-        \\        const payload = ctx as! *i32;
+        \\        const payload = ctx as~ *i32;
         \\        set_spawn_boxed_seen(*payload as c_int);
         \\    }
         \\}

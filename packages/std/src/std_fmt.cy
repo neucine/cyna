@@ -47,7 +47,7 @@ pub fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! Format
         if options.style == Style.decimal {
             return write_signed(dest, value);
         }
-        return write_integer(dest, value as! u64, false, options);
+        return write_integer(dest, value as~ u64, false, options);
     } else if T == (ByteSlice) {
         var alignment = Alignment.left;
         if options.alignment is configured {

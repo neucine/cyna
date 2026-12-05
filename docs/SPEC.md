@@ -867,7 +867,7 @@ packed struct UartRegs {
 ```cyna
 fn uart0(): *volatile UartRegs {
     unchecked {
-        return 0x4000_1000 as! *volatile UartRegs;
+        return 0x4000_1000 as~ *volatile UartRegs;
     }
 }
 ```
@@ -2117,7 +2117,7 @@ packed struct UartRegs {
 
 fn uart0(): *volatile UartRegs {
     unchecked {
-        return 0x4000_1000 as! *volatile UartRegs;
+        return 0x4000_1000 as~ *volatile UartRegs;
     }
 }
 ```
@@ -2152,7 +2152,7 @@ byte offset is needed:
 ```cyna
 unchecked {
     const byte_offset: usize = index * 4; // for a four-byte pointee
-    const element = *((((pointer as! usize) + byte_offset) as! *const c_float));
+    const element = *((((pointer as~ usize) + byte_offset) as~ *const c_float));
 }
 ```
 
@@ -4711,24 +4711,24 @@ const color = raw as? Color; // ?Color; none when invalid
 `as?` follows the same conversion rules as `as`, but returns `?T` instead of
 trapping.
 
-`as!` is the explicit bit reinterpretation form:
+`as~` is the explicit representation reinterpretation form:
 
 ```cyna
 const raw: u8 = 53 as u8;
-const reg = raw as! StatusReg;
-const raw2 = reg as! u8;
+const reg = raw as~ StatusReg;
+const raw2 = reg as~ u8;
 const float_bits: u32 = 0x40400000;
-const value = float_bits as! f32;
-const back = value as! u32;
+const value = float_bits as~ f32;
+const back = value as~ u32;
 ```
 
-The safety contract for `as!` is:
+The safety contract for `as~` is:
 
-1. it preserves the source bit pattern exactly
+1. it preserves the source representation
 2. it changes interpretation, not value semantics
-3. it requires compile-time proof that the source and target have the same bit width
-4. it is never fallible; there is no `as!?`
-5. it does not forge pointers, aliases, tags, or ownership states
+3. packed-struct, integer, and float forms require the same bit width
+4. it is never fallible
+5. it does not create safe references, aliases, tags, or ownership states
 
 There is no broad implicit coercion system. Inference is allowed, but implicit
 conversion is deliberately narrow and predictable.
@@ -4779,7 +4779,7 @@ The following are rejected rather than implicitly coerced:
 5. optional-to-payload conversion without `as` / `as?`
 6. union-to-payload conversion without `as` / `as?`
 7. pointer reinterpretation, union punning, and raw layout rebinding
-8. packed/int representation rebinding without `as!`
+8. packed/int representation rebinding without `as~`
 
 ### 20.1.1 Checked Cast Rules
 
@@ -4852,11 +4852,11 @@ Conversions rejected at compile time are:
 4. raw layout rebinding through `as` / `as?`
 5. ownership or ownership-category changes through `as` / `as?`
 
-### 20.1.2 Bitcast Rules
+### 20.1.2 `as~` Rules
 
-`as!` is the explicit bit reinterpretation operator.
+`as~` is the explicit representation reinterpretation operator.
 
-Current allowed `as!` conversions are:
+Current allowed `as~` conversions are:
 
 1. `int -> packed struct`
    Rule: the source integer type must have an explicit semantic width, the
@@ -4869,7 +4869,11 @@ Current allowed `as!` conversions are:
    low-level code such as MMIO register bases. `*volatile T` is allowed here.
 4. `raw pointer -> int`
    Rule: this is the explicit inverse address extraction form. The target
-   integer type must be explicit.
+   integer type must be explicit. Use a pointer-width integer when the address
+   must round-trip.
+5. `raw pointer -> raw pointer`
+   Rule: the address is preserved and only the pointee type changes. Both
+   pointer types must be raw pointers.
 
 Examples:
 
@@ -4881,23 +4885,23 @@ packed struct StatusReg {
 }
 
 const raw: u8 = 53 as u8;
-const reg = raw as! StatusReg;
-const roundtrip = reg as! u8;
+const reg = raw as~ StatusReg;
+const roundtrip = reg as~ u8;
 ```
 
 Notes:
 
-1. integer literals do not by themselves supply a bit width for `as!`
+1. integer literals do not by themselves supply a bit width for numeric or
+   packed-struct `as~` targets
 2. write an explicit integer type first when needed, such as `53 as u8`
-3. `as!` is intentionally narrower than `as`; it is for representation-only
+3. `as~` never performs a value conversion; it is for representation-only
    rebinding
 
-Current rejected `as!` conversions are:
+Current rejected `as~` conversions are:
 
-1. pointer-to-pointer reinterpretation
-2. alias pointer or owned pointer rebinding
-3. string, container, error-return, optional, union, or owned-value bitcasts
-4. any source/target pair whose semantic bit widths do not match exactly for
+1. alias pointer, owned pointer, or safe reference rebinding
+2. string, container, error-return, optional, union, or owned-value reinterpretation
+3. any source/target pair whose semantic bit widths do not match exactly for
    packed-struct/int rebinding
 
 Principle:
@@ -4905,7 +4909,7 @@ Principle:
 ```text
 implicit conversion only for safe views/aliases
 explicit checked conversion for value changes
-separate builtin intrinsics for exact-bit reinterpretation
+`as~` for representation reinterpretation
 unchecked for representation tricks beyond the safe model
 ```
 
@@ -5615,7 +5619,7 @@ struct RootAllocator {
 }
 
 std.alloc.install_root_allocator(RootAllocator {
-    ctx: 0 as! *c_void,
+    ctx: 0 as~ *c_void,
     alloc_fn: my_alloc,
     realloc_fn: my_realloc,
     free_fn: my_free,

@@ -19,7 +19,7 @@ export c("host_free") fn host_free(_ctx: *c_void, ptr: *c_void): void {
 
 fn main(): i32 {
     const allocator = RootAllocator {
-        ctx: 0 as! *c_void,
+        ctx: 0 as~ *c_void,
         alloc_fn: host_alloc,
         realloc_fn: host_realloc,
         free_fn: host_free,

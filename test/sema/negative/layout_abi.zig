@@ -3,7 +3,7 @@ pub const negatives = [_]struct {
     source: []const u8,
 }{
     .{
-        .name = "packed_bitcast_requires_explicit_width_source",
+        .name = "packed_as_tilde_requires_explicit_width_source",
         .source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -12,13 +12,13 @@ pub const negatives = [_]struct {
         \\}
         \\
         \\fn main(): i32 {
-        \\    const reg = 53 as! StatusReg;
+        \\    const reg = 53 as~ StatusReg;
         \\    return reg.mode as i32;
         \\}
         ,
     },
     .{
-        .name = "packed_bitcast_rejects_width_mismatch_int_to_packed",
+        .name = "packed_as_tilde_rejects_width_mismatch_int_to_packed",
         .source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -28,13 +28,13 @@ pub const negatives = [_]struct {
         \\
         \\fn main(): i32 {
         \\    const raw: u16 = 53;
-        \\    const reg = raw as! StatusReg;
+        \\    const reg = raw as~ StatusReg;
         \\    return reg.mode as i32;
         \\}
         ,
     },
     .{
-        .name = "packed_bitcast_rejects_width_mismatch_packed_to_int",
+        .name = "packed_as_tilde_rejects_width_mismatch_packed_to_int",
         .source =
         \\packed struct StatusReg {
         \\    ready: u1;
@@ -44,14 +44,14 @@ pub const negatives = [_]struct {
         \\
         \\fn main(): i32 {
         \\    const raw: u8 = 53 as u8;
-        \\    const reg = raw as! StatusReg;
-        \\    const wide = reg as! u16;
+        \\    const reg = raw as~ StatusReg;
+        \\    const wide = reg as~ u16;
         \\    return wide as i32;
         \\}
         ,
     },
     .{
-        .name = "packed_bitcast_rejects_normal_struct_target",
+        .name = "packed_as_tilde_rejects_normal_struct_target",
         .source =
         \\struct StatusReg {
         \\    raw: u8;
@@ -59,7 +59,7 @@ pub const negatives = [_]struct {
         \\
         \\fn main(): i32 {
         \\    const raw: u8 = 53 as u8;
-        \\    const reg = raw as! StatusReg;
+        \\    const reg = raw as~ StatusReg;
         \\    return reg.raw as i32;
         \\}
         ,

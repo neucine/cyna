@@ -3640,11 +3640,23 @@ const Parser = struct {
         var expr = try self.parseUnary();
         errdefer expr.destroy(self.allocator);
 
-        while (self.match(.keyword_as)) {
-            const token = self.previous();
-            const reinterpret = self.match(.bang);
-            const fallible = if (reinterpret) false else self.match(.question);
-            const target = try self.parseTypeName("expected cast target type");
+        while (true) {
+            var token: lexer.Token = undefined;
+            var fallible = false;
+            var reinterpret = false;
+            if (self.match(.keyword_as)) {
+                token = self.previous();
+                if (self.check(.bang)) {
+                    try self.diagnostic_context.emitToken(self.path, self.peek(), "`as!` is no longer supported; write `value as~ Type`", .{});
+                    return ParseError.ParseFailed;
+                }
+                if (self.match(.tilde)) {
+                    reinterpret = true;
+                } else {
+                    fallible = self.match(.question);
+                }
+            } else break;
+            const target = try self.parseTypeName(if (reinterpret) "expected `as~` target type" else "expected cast target type");
             const parent = try self.allocator.create(ast.Expr);
             parent.* = .{ .cast = .{
                 .subject = expr,
