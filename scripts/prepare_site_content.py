@@ -13,6 +13,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from typing import List, Optional
 
 
 DOC_PAGES = {
@@ -80,7 +81,7 @@ def expected_pages(version: str) -> set[str]:
     )
 
 
-def prepare(source: Path, version: str, site: Path | None = None) -> None:
+def prepare(source: Path, version: str, site: Optional[Path] = None) -> None:
     site = site or source / "docs" / "site"
     docs = site / "docs"
     docs.mkdir(parents=True, exist_ok=True)
@@ -138,7 +139,7 @@ def check(source: Path, version: str) -> int:
         prepare(source, version, candidate)
 
         expected = expected_pages(version) | {"site.json"}
-        problems: list[str] = []
+        problems: List[str] = []
         for name in sorted(expected):
             relative = Path("site.json") if name == "site.json" else Path("docs") / name
             current = site / relative
