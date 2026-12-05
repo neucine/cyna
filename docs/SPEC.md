@@ -2807,6 +2807,12 @@ io.println(a); // "Hello, Chao!"
 io.println(b); // "Hello, Chao"
 ```
 
+`std.fmt.format(dest, $"...")` uses the same interpolation grammar and writes
+directly into caller-provided `[]u8` storage. It does not create an
+intermediate string. A buffer that is too small reports
+`FormatError.buffer_too_small`; a failed multi-part interpolation may leave the
+successfully written prefix in the buffer.
+
 Required rules:
 
 1. interpolation never mutates existing string contents in place

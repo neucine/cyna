@@ -63,6 +63,7 @@ pub const Id = enum {
     syntax_iter_item,
     std_own_arc_type,
     std_shared_handle_protocol,
+    std_fmt_format,
 };
 
 pub const Category = enum {
@@ -151,6 +152,7 @@ pub const definitions = [_]Definition{
     .{ .id = .syntax_iter_item, .category = .language_syntax, .name = "iter_item" },
     .{ .id = .std_own_arc_type, .category = .standard_type, .module_name = "std.own", .name = "Arc" },
     .{ .id = .std_shared_handle_protocol, .category = .standard_type, .module_name = "std.prelude", .name = "SharedHandle" },
+    .{ .id = .std_fmt_format, .category = .standard_library, .module_name = "std.fmt", .name = "format" },
 };
 
 comptime {

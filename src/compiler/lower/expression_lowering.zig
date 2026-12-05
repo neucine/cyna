@@ -1969,6 +1969,231 @@ pub fn lowerInterpolatedBoolAppend(self: anytype, acc: lir.ValueId, condition: l
     return self.emit(.{ .load = result_ptr }, self.mb.string_type);
 }
 
+pub fn lowerInterpolatedStringToBuffer(
+    self: anytype,
+    dest: lir.ValueId,
+    parts: []const sir.BuiltinPrintPart,
+    result_ty: lir.TypeId,
+) LowerError!lir.ValueId {
+    const byte_ty = try self.mb.lowerExactNamedIntType("u8");
+    const ptr_ty = try self.mb.appendType(.{ .pointer = byte_ty });
+    const dest_ptr = try self.emit(.{ .extract_slice_ptr = dest }, ptr_ty);
+    const dest_len = try self.emit(.{ .extract_slice_len = dest }, self.mb.i64_type);
+    var offset = try self.emit(.{ .const_int = 0 }, self.mb.i64_type);
+
+    for (parts) |part| {
+        offset = switch (part) {
+            .literal => |text| blk: {
+                if (text.len == 0) break :blk offset;
+                const value = try self.emit(.{ .const_string = try self.mb.allocator.dupe(u8, text) }, self.mb.string_type);
+                const value_parts = try @TypeOf(self.*).stringRuntimeParts(self, value);
+                break :blk try @TypeOf(self.*).lowerBufferStringAppend(
+                    self,
+                    dest_ptr,
+                    dest_len,
+                    offset,
+                    value_parts.ptr,
+                    value_parts.len,
+                    .{},
+                );
+            },
+            .value => |value| try @TypeOf(self.*).lowerInterpolatedBufferValue(
+                self,
+                dest_ptr,
+                dest_len,
+                offset,
+                value,
+            ),
+        };
+    }
+
+    const result_ptr = try self.emit(.{ .stack_alloc = result_ty }, result_ty);
+    const result_decl = switch (self.mb.types.items[result_ty]) {
+        .result => |decl| decl,
+        else => return error.LowerInvariantViolation,
+    };
+    const zero = try self.emit(.{ .const_int = 0 }, self.mb.i64_type);
+    const failed = try self.emit(.{ .int_cmp = .{ .op = .lt, .lhs = offset, .rhs = zero } }, self.mb.bool_type);
+    const err_blk = try self.beginBlock("fmt_buffer_err");
+    const ok_blk = try self.beginBlock("fmt_buffer_ok");
+    const cont_blk = try self.beginBlock("fmt_buffer_cont");
+    try self.endBlock(.{ .cond_br = .{
+        .condition = failed,
+        .then_block = err_blk,
+        .else_block = ok_blk,
+    } });
+
+    self.current_block = err_blk;
+    const error_value = try self.emit(.{ .const_int = 0 }, result_decl.err);
+    const error_result = try self.emit(.{ .make_result = .{
+        .is_err = true,
+        .payload = error_value,
+    } }, result_ty);
+    try self.emitVoid(.{ .store = .{ .ptr = result_ptr, .value = error_result } });
+    try self.endBlock(.{ .br = cont_blk });
+
+    self.current_block = ok_blk;
+    const ok_value = try self.emit(.{ .int_to_int = offset }, result_decl.ok);
+    const ok_result = try self.emit(.{ .make_result = .{
+        .is_err = false,
+        .payload = ok_value,
+    } }, result_ty);
+    try self.emitVoid(.{ .store = .{ .ptr = result_ptr, .value = ok_result } });
+    try self.endBlock(.{ .br = cont_blk });
+
+    self.current_block = cont_blk;
+    return self.emit(.{ .load = result_ptr }, result_ty);
+}
+
+pub fn lowerInterpolatedBufferValue(
+    self: anytype,
+    dest_ptr: lir.ValueId,
+    dest_len: lir.ValueId,
+    offset: lir.ValueId,
+    value: sir.BuiltinPrintValue,
+) LowerError!lir.ValueId {
+    const value_ty = try @TypeOf(self.*).lowerExprType(self, value.expr);
+    return switch (self.mb.types.items[value_ty]) {
+        .string => blk: {
+            const lowered = try self.lowerExpr(value.expr);
+            const value_parts = try @TypeOf(self.*).stringRuntimeParts(self, lowered);
+            break :blk try @TypeOf(self.*).lowerBufferStringAppend(
+                self,
+                dest_ptr,
+                dest_len,
+                offset,
+                value_parts.ptr,
+                value_parts.len,
+                value.format,
+            );
+        },
+        .bool => blk: {
+            const lowered = try self.lowerExpr(value.expr);
+            break :blk try @TypeOf(self.*).lowerBufferBoolAppend(
+                self,
+                dest_ptr,
+                dest_len,
+                offset,
+                lowered,
+                value.format,
+            );
+        },
+        .int => |int_ty| blk: {
+            const lowered = try self.lowerExpr(value.expr);
+            const widened = if (int_ty.bits == 64)
+                lowered
+            else
+                try self.emit(.{ .int_to_int = lowered }, self.mb.i64_type);
+            const c_i32_ty = try self.mb.lowerExactNamedIntType("i32");
+            const signed_flag = try self.emit(.{ .const_int = if (int_ty.signed) 1 else 0 }, c_i32_ty);
+            const kind = try self.emit(.{ .const_int = switch (value.format.style) {
+                .direct, .decimal => 0,
+                .binary => 1,
+                .octal => 2,
+                .hex_lower => 3,
+                .hex_upper => 4,
+                .fixed => return error.LowerInvariantViolation,
+            } }, c_i32_ty);
+            const width = try self.emit(.{ .const_int = @intCast(value.format.width) }, self.mb.i64_type);
+            const alignment_value = value.format.alignment orelse sir.DebugFormatAlignment.right;
+            const alignment = try self.emit(.{ .const_int = @backingInt(alignment_value) }, c_i32_ty);
+            break :blk try @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.fmt_buffer_int), &.{
+                dest_ptr,
+                dest_len,
+                offset,
+                widened,
+                signed_flag,
+                kind,
+                width,
+                alignment,
+            }, self.mb.i64_type);
+        },
+        .float => |float_ty| blk: {
+            const lowered = try self.lowerExpr(value.expr);
+            const widened = if (float_ty.bits == 64)
+                lowered
+            else
+                try self.emit(.{ .float_to_float = lowered }, self.mb.f64_type);
+            const precision_value = value.format.precision orelse 6;
+            const precision = try self.emit(.{ .const_int = @intCast(precision_value) }, self.mb.i64_type);
+            const width = try self.emit(.{ .const_int = @intCast(value.format.width) }, self.mb.i64_type);
+            const c_i32_ty = try self.mb.lowerExactNamedIntType("i32");
+            const alignment_value = value.format.alignment orelse sir.DebugFormatAlignment.right;
+            const alignment = try self.emit(.{ .const_int = @backingInt(alignment_value) }, c_i32_ty);
+            break :blk try @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.fmt_buffer_float), &.{
+                dest_ptr,
+                dest_len,
+                offset,
+                widened,
+                precision,
+                width,
+                alignment,
+            }, self.mb.i64_type);
+        },
+        else => return error.LowerInvariantViolation,
+    };
+}
+
+pub fn lowerBufferStringAppend(
+    self: anytype,
+    dest_ptr: lir.ValueId,
+    dest_len: lir.ValueId,
+    offset: lir.ValueId,
+    value_ptr: lir.ValueId,
+    value_len: lir.ValueId,
+    format: sir.DebugFormat,
+) LowerError!lir.ValueId {
+    const width = try self.emit(.{ .const_int = @intCast(format.width) }, self.mb.i64_type);
+    const c_i32_ty = try self.mb.lowerExactNamedIntType("i32");
+    const alignment_value = format.alignment orelse sir.DebugFormatAlignment.left;
+    const alignment = try self.emit(.{ .const_int = @backingInt(alignment_value) }, c_i32_ty);
+    return @TypeOf(self.*).emitRuntimeCall(self, runtime_symbols.name(.fmt_buffer_string), &.{
+        dest_ptr,
+        dest_len,
+        offset,
+        value_ptr,
+        value_len,
+        width,
+        alignment,
+    }, self.mb.i64_type);
+}
+
+pub fn lowerBufferBoolAppend(
+    self: anytype,
+    dest_ptr: lir.ValueId,
+    dest_len: lir.ValueId,
+    offset: lir.ValueId,
+    condition: lir.ValueId,
+    format: sir.DebugFormat,
+) LowerError!lir.ValueId {
+    const result_ptr = try self.emit(.{ .stack_alloc = self.mb.i64_type }, try self.mb.appendType(.{ .pointer = self.mb.i64_type }));
+    const true_blk = try self.beginBlock("fmt_buffer_bool_true");
+    const false_blk = try self.beginBlock("fmt_buffer_bool_false");
+    const cont_blk = try self.beginBlock("fmt_buffer_bool_cont");
+    try self.endBlock(.{ .cond_br = .{
+        .condition = condition,
+        .then_block = true_blk,
+        .else_block = false_blk,
+    } });
+
+    self.current_block = true_blk;
+    const true_text = try self.emit(.{ .const_string = try self.mb.allocator.dupe(u8, "true") }, self.mb.string_type);
+    const true_parts = try @TypeOf(self.*).stringRuntimeParts(self, true_text);
+    const true_value = try @TypeOf(self.*).lowerBufferStringAppend(self, dest_ptr, dest_len, offset, true_parts.ptr, true_parts.len, format);
+    try self.emitVoid(.{ .store = .{ .ptr = result_ptr, .value = true_value } });
+    try self.endBlock(.{ .br = cont_blk });
+
+    self.current_block = false_blk;
+    const false_text = try self.emit(.{ .const_string = try self.mb.allocator.dupe(u8, "false") }, self.mb.string_type);
+    const false_parts = try @TypeOf(self.*).stringRuntimeParts(self, false_text);
+    const false_value = try @TypeOf(self.*).lowerBufferStringAppend(self, dest_ptr, dest_len, offset, false_parts.ptr, false_parts.len, format);
+    try self.emitVoid(.{ .store = .{ .ptr = result_ptr, .value = false_value } });
+    try self.endBlock(.{ .br = cont_blk });
+
+    self.current_block = cont_blk;
+    return self.emit(.{ .load = result_ptr }, self.mb.i64_type);
+}
+
 /// Emit a builtin print call from the checked declaration identity sema
 /// recorded for the prelude helper the part reaches.
 pub fn emitPrintHelperCall(
