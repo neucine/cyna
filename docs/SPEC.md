@@ -303,6 +303,58 @@ pub fn panic(): void {
 }
 ```
 
+A module-qualified type can also name members of that type's namespace:
+
+```cyna
+import std.time;
+
+fn current_time(): time.WallTime ! time.TimeError {
+    return time.WallTime.now()!;
+}
+```
+
+`time.WallTime` resolves `WallTime` as a public type in the imported module,
+and `.now()` then resolves that type's public namespace function. This is the
+same lookup as importing `WallTime` by name and writing `WallTime.now()`. It
+does not turn a module or a type into a runtime value. The leftmost segment
+must be an imported module alias; the remaining segments name a type and then a
+member of that type. Type paths may be nested, as in
+`module.Outer.Inner.make()`, and may instantiate a generic type explicitly, as
+in `module.Box<i32>.make(1)`. When an inherent namespace function's arguments
+determine the type arguments, the subject may omit them: `Box.make(42)` and
+`module.Box.make(42)` resolve `Box<i32>` from the argument type.
+
+The same qualified type spelling works everywhere a type path is accepted in
+an expression, not only in calls. Enum cases, struct literals, owned
+construction, and nested enum type paths all accept the module namespace:
+
+```cyna
+import .model;
+
+const color = model.Color.red;
+const point = model.Point { x: 1, y: 2 };
+const box = model.Box<i32> { value: 1 };
+const owned = new model.Point { x: 3, y: 4 };
+const kind: model.Outer.Inner.Kind = model.Outer.Inner.Kind.first;
+```
+
+These forms resolve the same declarations as importing `Color`, `Point`,
+`Box`, or `Outer` by name and using the short spelling.
+
+Protocol-qualified type subjects use `::` between the subject type and the
+protocol name:
+
+```cyna
+import model;
+import { FromInt } from model;
+
+const counter = model.Counter::FromInt.from_int(3);
+```
+
+The module path qualifies the subject type. The protocol name is resolved as a
+visible protocol in the current module, so it must be imported or otherwise in
+scope.
+
 Exports are explicit:
 
 ```cyna
@@ -920,6 +972,35 @@ Functions without `self` are namespace functions:
 ```cyna
 var buf = Buffer.init(memory, 4096);
 ```
+
+An imported module can qualify the type namespace:
+
+```cyna
+import std.time;
+
+fn current_time(): time.WallTime ! time.TimeError {
+    return time.WallTime.now()!;
+}
+
+const epoch = time.UNIX_EPOCH;
+```
+
+The qualified form resolves the same type declaration and namespace function
+as the unqualified form after importing the type by name. The module segment
+only selects `WallTime`; it is not a value. Module constants remain module
+members, so `time.UNIX_EPOCH` is a constant access rather than a type member.
+
+Type aliases do not create a new type namespace. An alias can be used as a
+type, but namespace functions stay on the declaring nominal type.
+
+A type subject in a call may be a bare type name, a module-qualified type path,
+a nested type, a type alias, or an explicitly instantiated generic type. The
+same rule applies to inherent namespace calls and protocol type-subject calls.
+For an inherent namespace call, explicit type arguments may be omitted when
+the argument types determine them, as in `Box.make(42)` or
+`module.Box.make(42)`.
+For protocol qualification, write `Subject::Protocol.method(...)`, where
+`Subject` uses the same type spelling accepted in type position.
 
 Functions with an explicit first parameter named `self` can use dot-call sugar:
 
@@ -3489,6 +3570,11 @@ referents, and raw-pointer pointees inside `unchecked`. Projection steps include
 ordinary fields and indexes. A temporary value is not a place merely because
 field or index syntax can read from it.
 
+A borrowed inherent method receiver is the one exception: the compiler may
+materialize a temporary receiver in a hidden stack slot for the duration of
+that call. The borrow cannot escape the call, and this does not make the value
+a general addressable place.
+
 The value type answers what the place contains. Access capability separately
 answers whether the place is read-only or writable. Mutability is therefore
 not a general nominal qualifier on values such as `List<i32>`: a `const` binding
@@ -5311,9 +5397,13 @@ must have an accessible conformance to that protocol.
 `Subject::Protocol.method(args)` names the protocol explicitly. The left side
 is a type or type parameter, not a value. `::` is only a conformance qualifier;
 module and type paths continue to use `.`, as in `std.io` and `Type.member`.
-The current parser accepts a direct type name or type parameter as the subject;
-instantiated subjects such as `Box<i32>` and namespaced type expressions are
-not part of this form yet.
+The subject may be a bare type name or type parameter, a module-qualified type
+path, a nested type, a type alias, or an explicitly instantiated generic type
+such as `Box<i32>`. In `module.Type::Protocol.method(...)`, the module path
+selects the subject type, while `Protocol` is resolved as a visible protocol in
+the current module. Import or otherwise bring that protocol into scope before
+using it. An alias resolves as the same subject type as the nominal type it
+names.
 The formatter writes `::` without surrounding spaces. The older
 `Protocol.method(receiver, ...)` spelling remains available for compatibility,
 but it does not replace the type-subject form. Type-subject protocol calls take

@@ -321,6 +321,325 @@ test "module-qualified imported type names resolve in signatures" {
     try std.testing.expect(resolved_region);
 }
 
+test "module-qualified type namespace calls resolve through aliased imports" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "model.cy",
+        .data =
+        \\pub struct Counter {
+        \\    pub value: i32;
+        \\
+        \\    pub fn zero(): Counter {
+        \\        return Counter { value: 0 };
+        \\    }
+        \\
+        \\    pub fn init(value: i32): Counter {
+        \\        return Counter { value: value };
+        \\    }
+        \\
+        \\    pub fn get(self: &const Counter): i32 {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\pub struct Outer {
+        \\    pub struct Inner {
+        \\        pub value: i32;
+        \\
+        \\        pub fn make(value: i32): Inner {
+        \\            return Inner { value: value };
+        \\        }
+        \\    }
+        \\}
+        \\
+        \\pub protocol FromInt {
+        \\    fn from_int(value: i32): Self;
+        \\}
+        \\
+        \\impl Counter: FromInt {
+        \\    fn from_int(value: i32): Counter {
+        \\        return Counter.init(value);
+        \\    }
+        \\}
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "main.cy",
+        .data =
+        \\import .model as data;
+        \\
+        \\fn main(): i32 {
+        \\    const zero = data.Counter.zero();
+        \\    const protocol_value = data.Counter.from_int(2);
+        \\    const nested = data.Outer.Inner.make(40);
+        \\    return zero.get() + protocol_value.get() + nested.value;
+        \\}
+        \\
+        ,
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+    var loaded = try compiler.loader.loadProgram(std.testing.allocator, source_path);
+    defer loaded.deinit(std.testing.allocator);
+    const module = try sema.buildSir(std.testing.allocator, source_path, loaded.program);
+    defer module.deinit(std.testing.allocator);
+
+    try std.testing.expect(sema.findFunction(module, "main") != null);
+}
+
+test "module-qualified generic type subjects resolve inherent and protocol members" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "model.cy",
+        .data =
+        \\pub struct Box<T> {
+        \\    pub value: T;
+        \\
+        \\    pub fn make(value: T): Box<T> {
+        \\        return Box<T> { value: value };
+        \\    }
+        \\
+        \\    pub fn get(self: &const Box<T>): T {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\pub struct Counter {
+        \\    pub value: i32;
+        \\
+        \\    pub fn init(value: i32): Counter {
+        \\        return Counter { value: value };
+        \\    }
+        \\}
+        \\
+        \\pub protocol Make {
+        \\    type Item;
+        \\    fn build(value: Self.Item): Self;
+        \\}
+        \\
+        \\pub protocol FromInt {
+        \\    fn from_int(value: i32): Self;
+        \\}
+        \\
+        \\impl<T> Box<T>: Make {
+        \\    type Item = T;
+        \\
+        \\    fn build(value: T): Box<T> {
+        \\        return Box<T> { value: value };
+        \\    }
+        \\}
+        \\
+        \\impl Counter: FromInt {
+        \\    fn from_int(value: i32): Counter {
+        \\        return Counter.init(value);
+        \\    }
+        \\}
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "main.cy",
+        .data =
+        \\import .model;
+        \\import { Make, FromInt } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    const box = model.Box<i32>.make(1);
+        \\    const protocol_box = model.Box<i32>::Make.build(2);
+        \\    const counter = model.Counter::FromInt.from_int(3);
+        \\    return box.get() + protocol_box.get() + counter.value;
+        \\}
+        \\
+        ,
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+    var loaded = try compiler.loader.loadProgram(std.testing.allocator, source_path);
+    defer loaded.deinit(std.testing.allocator);
+    const module = try sema.buildSir(std.testing.allocator, source_path, loaded.program);
+    defer module.deinit(std.testing.allocator);
+
+    try std.testing.expect(sema.findFunction(module, "main") != null);
+}
+
+test "protocol-qualified calls share the type-subject path for lowercase generic names" {
+    const source =
+        \\protocol Readable {
+        \\    fn read(value: &const Self): i32;
+        \\}
+        \\
+        \\struct Number {
+        \\    value: i32;
+        \\}
+        \\
+        \\impl Number: Readable {
+        \\    fn read(value: &const Number): i32 {
+        \\        return value.value;
+        \\    }
+        \\}
+        \\
+        \\fn through<t: Readable>(value: &const t): i32 {
+        \\    return t::Readable.read(value);
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const number = Number { value: 1 };
+        \\    return through<Number>(&number);
+        \\}
+    ;
+    try helpers.expectSemanticSuccess(std.testing.allocator, "lowercase_generic_protocol_subject.cy", source);
+}
+
+test "module-qualified type calls follow aliases and local shadowing" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "model.cy",
+        .data =
+        \\pub struct Point {
+        \\    pub value: i32;
+        \\
+        \\    pub fn now(self: &const Point): i32 {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\pub struct Holder {
+        \\    pub WallTime: Point;
+        \\}
+        \\
+        \\pub fn holder(): Holder {
+        \\    return Holder { WallTime: Point { value: 5 } };
+        \\}
+        \\
+        \\pub struct Counter {
+        \\    pub value: i32;
+        \\
+        \\    pub fn init(value: i32): Counter {
+        \\        return Counter { value: value };
+        \\    }
+        \\}
+        \\
+        \\pub type CounterAlias = Counter;
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "main.cy",
+        .data =
+        \\import .model as time;
+        \\
+        \\fn main(): i32 {
+        \\    const counter = time.CounterAlias.init(2);
+        \\    const time = time.holder();
+        \\    return counter.value + time.WallTime.now();
+        \\}
+        \\
+        ,
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+    var loaded = try compiler.loader.loadProgram(std.testing.allocator, source_path);
+    defer loaded.deinit(std.testing.allocator);
+    const module = try sema.buildSir(std.testing.allocator, source_path, loaded.program);
+    defer module.deinit(std.testing.allocator);
+
+    try std.testing.expect(sema.findFunction(module, "main") != null);
+}
+
+test "module-qualified type namespace calls reject private types" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "model.cy",
+        .data =
+        \\struct Hidden {
+        \\    pub fn make(): Hidden {
+        \\        return Hidden {};
+        \\    }
+        \\}
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "main.cy",
+        .data =
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const hidden = model.Hidden.make();
+        \\    const ignored = hidden;
+        \\    return 0;
+        \\}
+        \\
+        ,
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+    var loaded = try compiler.loader.loadProgram(std.testing.allocator, source_path);
+    defer loaded.deinit(std.testing.allocator);
+
+    var sink = diagnostics.Sink.init(std.testing.allocator);
+    defer sink.deinit();
+    try std.testing.expectError(error.SemanticFailed, sema.buildSirWithOptions(std.testing.allocator, source_path, loaded.program, .{
+        .diagnostic_context = diagnostics.Context.structured(&sink),
+    }));
+    try helpers.expectDiagnosticContains(&sink, "type `Hidden` is not public in imported module");
+}
+
+test "module-qualified type namespace calls reject private members" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "model.cy",
+        .data =
+        \\pub struct Counter {
+        \\    fn make(): Counter {
+        \\        return Counter {};
+        \\    }
+        \\}
+        \\
+        ,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "main.cy",
+        .data =
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const counter = model.Counter.make();
+        \\    const ignored = counter;
+        \\    return 0;
+        \\}
+        \\
+        ,
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+    var loaded = try compiler.loader.loadProgram(std.testing.allocator, source_path);
+    defer loaded.deinit(std.testing.allocator);
+
+    var sink = diagnostics.Sink.init(std.testing.allocator);
+    defer sink.deinit();
+    try std.testing.expectError(error.SemanticFailed, sema.buildSirWithOptions(std.testing.allocator, source_path, loaded.program, .{
+        .diagnostic_context = diagnostics.Context.structured(&sink),
+    }));
+    try helpers.expectDiagnosticContains(&sink, "namespace function `make` of struct `Counter` is not public");
+}
+
 test "private module-qualified generic struct reports access diagnostic" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -961,4 +1280,122 @@ test "local optional type alias keeps its module identity across imports" {
     defer loaded.deinit(std.testing.allocator);
     const module = try sema.buildSir(std.testing.allocator, source_path, loaded.program);
     defer module.deinit(std.testing.allocator);
+}
+
+fn expectImportSpellingParity(
+    allocator: std.mem.Allocator,
+    model_source: []const u8,
+    direct_source: []const u8,
+    module_source: []const u8,
+) !void {
+    try expectImportParitySource(allocator, model_source, direct_source);
+    try expectImportParitySource(allocator, model_source, module_source);
+}
+
+fn expectImportParitySource(
+    allocator: std.mem.Allocator,
+    model_source: []const u8,
+    source: []const u8,
+) !void {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "model.cy",
+        .data = model_source,
+    });
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "main.cy",
+        .data = source,
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(source_path);
+    var loaded = try compiler.loader.loadProgram(allocator, source_path);
+    defer loaded.deinit(allocator);
+    const module = try sema.buildSir(allocator, source_path, loaded.program);
+    defer module.deinit(allocator);
+
+    try std.testing.expect(sema.findFunction(module, "main") != null);
+}
+
+test "module-qualified type expressions match named-import spellings" {
+    const model_source =
+        \\pub enum Color { red, blue }
+        \\
+        \\pub struct Point {
+        \\    pub x: i32;
+        \\    pub y: i32;
+        \\
+        \\    pub const ORIGIN: Point = Point { x: 0, y: 0 };
+        \\}
+        \\
+        \\pub struct Outer {
+        \\    pub struct Inner {
+        \\        pub enum Kind { first, second }
+        \\    }
+        \\}
+        \\
+        \\pub struct Box<T> {
+        \\    pub value: T;
+        \\
+        \\    pub fn make(value: T): Box<T> {
+        \\        return Box<T> { value: value };
+        \\    }
+        \\}
+        \\
+        \\pub type ColorAlias = Color;
+        \\pub type PointAlias = Point;
+        \\pub type IntBox = Box<i32>;
+        \\
+    ;
+    const direct_source =
+        \\import { Box, Color, ColorAlias, IntBox, Outer, Point, PointAlias } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    const origin = Point.ORIGIN;
+        \\    const color = Color.red;
+        \\    const point = Point { x: 1, y: 2 };
+        \\    const box = Box<i32> { value: 3 };
+        \\    const owned = new Point { x: 4, y: 5 };
+        \\    const kind: Outer.Inner.Kind = Outer.Inner.Kind.first;
+        \\    const inferred = Box.make(6);
+        \\    const alias_origin = PointAlias.ORIGIN;
+        \\    const alias_color = ColorAlias.red;
+        \\    const alias_point = PointAlias { x: 7, y: 8 };
+        \\    const alias_box = IntBox { value: 9 };
+        \\    const alias_owned = new PointAlias { x: 10, y: 11 };
+        \\    const alias_made = IntBox.make(12);
+        \\    if color != Color.red or kind != Outer.Inner.Kind.first { return 1; }
+        \\    if alias_color != ColorAlias.red { return 2; }
+        \\    return origin.x + point.x + box.value + owned.x + inferred.value +
+        \\        alias_origin.x + alias_point.x + alias_box.value + alias_owned.x + alias_made.value;
+        \\}
+        \\
+    ;
+    const module_source =
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const origin = model.Point.ORIGIN;
+        \\    const color = model.Color.red;
+        \\    const point = model.Point { x: 1, y: 2 };
+        \\    const box = model.Box<i32> { value: 3 };
+        \\    const owned = new model.Point { x: 4, y: 5 };
+        \\    const kind: model.Outer.Inner.Kind = model.Outer.Inner.Kind.first;
+        \\    const inferred = model.Box.make(6);
+        \\    const alias_origin = model.PointAlias.ORIGIN;
+        \\    const alias_color = model.ColorAlias.red;
+        \\    const alias_point = model.PointAlias { x: 7, y: 8 };
+        \\    const alias_box = model.IntBox { value: 9 };
+        \\    const alias_owned = new model.PointAlias { x: 10, y: 11 };
+        \\    const alias_made = model.IntBox.make(12);
+        \\    if color != model.Color.red or kind != model.Outer.Inner.Kind.first { return 1; }
+        \\    if alias_color != model.ColorAlias.red { return 2; }
+        \\    return origin.x + point.x + box.value + owned.x + inferred.value +
+        \\        alias_origin.x + alias_point.x + alias_box.value + alias_owned.x + alias_made.value;
+        \\}
+        \\
+    ;
+
+    try expectImportSpellingParity(std.testing.allocator, model_source, direct_source, module_source);
 }

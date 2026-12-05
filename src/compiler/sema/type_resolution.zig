@@ -1122,6 +1122,55 @@ pub fn findNestedStructInTypeScope(context: SourceContext, program: ast.Program,
     return null;
 }
 
+fn findModuleQualifiedNestedStruct(
+    context: SourceContext,
+    program: ast.Program,
+    current_module: []const u8,
+    qualifier: []const u8,
+    nested_name: []const u8,
+) ?ast.StructDecl {
+    const alias_end = std.mem.indexOfScalar(u8, qualifier, '.') orelse return null;
+    const module_name = declarations.resolution.importedModulePath(program, current_module, qualifier[0..alias_end]) orelse return null;
+    var path = std.mem.splitScalar(u8, qualifier[alias_end + 1 ..], '.');
+    const first = path.next() orelse return null;
+    var owner = declarations.resolution.structInModule(program, module_name, first) orelse return null;
+    if (!declarations.resolution.canAccess(context.policy, current_module, owner.module_name, owner.is_pub)) return null;
+    while (path.next()) |segment| {
+        owner = declarations.resolution.nestedStructInModule(program, module_name, owner.name, segment) orelse return null;
+        if (!declarations.resolution.canAccess(context.policy, current_module, owner.module_name, owner.is_pub)) return null;
+    }
+    const decl = declarations.resolution.nestedStructInModule(program, module_name, owner.name, nested_name) orelse return null;
+    if (!declarations.resolution.canAccess(context.policy, current_module, decl.module_name, decl.is_pub)) return null;
+    return decl;
+}
+
+fn findModuleQualifiedNestedEnum(
+    context: SourceContext,
+    program: ast.Program,
+    current_module: []const u8,
+    qualifier: []const u8,
+    nested_name: []const u8,
+) ?ast.EnumDecl {
+    const alias_end = std.mem.indexOfScalar(u8, qualifier, '.') orelse return null;
+    const module_name = declarations.resolution.importedModulePath(program, current_module, qualifier[0..alias_end]) orelse return null;
+    var path = std.mem.splitScalar(u8, qualifier[alias_end + 1 ..], '.');
+    const first = path.next() orelse return null;
+    var owner = declarations.resolution.structInModule(program, module_name, first) orelse return null;
+    if (!declarations.resolution.canAccess(context.policy, current_module, owner.module_name, owner.is_pub)) return null;
+    while (path.next()) |segment| {
+        owner = declarations.resolution.nestedStructInModule(program, module_name, owner.name, segment) orelse return null;
+        if (!declarations.resolution.canAccess(context.policy, current_module, owner.module_name, owner.is_pub)) return null;
+    }
+    // Nested enum names keep the dotted namespace spelling (for example
+    // `Outer.Inner$Kind`), while nested struct names use underscores. Try the
+    // source spelling first, then the resolved owner name for declarations
+    // whose storage follows the struct form.
+    const decl = declarations.resolution.nestedEnumInModule(program, module_name, qualifier[alias_end + 1 ..], nested_name) orelse
+        declarations.resolution.nestedEnumInModule(program, module_name, owner.name, nested_name) orelse return null;
+    if (!declarations.resolution.canAccess(context.policy, current_module, decl.module_name, decl.is_pub)) return null;
+    return decl;
+}
+
 pub fn findNestedEnumInTypeScope(context: SourceContext, program: ast.Program, current_module: []const u8, owner_name: []const u8, nested_name: []const u8) ?ast.EnumDecl {
     if (declarations.resolution.nestedEnumInModule(program, current_module, owner_name, nested_name)) |decl| return decl;
     for (program.enums) |decl| {
@@ -1700,6 +1749,7 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
             }
             const nested_enum = if (type_name.module_name) |owner_name| blk: {
                 if (declarations.resolution.importedModulePath(program, current_module, owner_name) == null) {
+                    if (findModuleQualifiedNestedEnum(sourceContext(context), program, current_module, owner_name, type_name.name)) |decl| break :blk decl;
                     break :blk findNestedEnumInTypeScope(sourceContext(context), program, current_module, owner_name, type_name.name);
                 }
                 break :blk null;
@@ -1707,6 +1757,7 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
             const nested_struct = if (nested_enum == null and type_name.module_name != null) blk: {
                 const owner_name = type_name.module_name.?;
                 if (declarations.resolution.importedModulePath(program, current_module, owner_name) == null) {
+                    if (findModuleQualifiedNestedStruct(sourceContext(context), program, current_module, owner_name, type_name.name)) |decl| break :blk decl;
                     break :blk findNestedStructInTypeScope(sourceContext(context), program, current_module, owner_name, type_name.name);
                 }
                 break :blk null;

@@ -189,7 +189,7 @@ test "only literal-shaped defaults are accepted" {
     try std.testing.expect(defaultExpressionSupported(&literal));
     try std.testing.expect(defaultExpressionSupported(&negative));
     var enum_case: ast.Expr = .{ .enum_case = .{
-        .type_name = "Mode",
+        .type_path = .{ .name = "Mode", .args = &.{}, .token = undefined },
         .case_name = "read",
         .token = undefined,
     } };

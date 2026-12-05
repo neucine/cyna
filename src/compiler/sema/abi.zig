@@ -507,16 +507,16 @@ pub fn Owner(comptime host: anytype) type {
                     const root = field_expr.object.enum_case;
                     if (!std.mem.eql(u8, root.case_name, "field")) return null;
                     return .{
-                        .type_name = simpleMetadataTypeName(root.type_name, root.token),
+                        .type_name = simpleMetadataTypeName(root.type_path.name, root.token),
                         .kind = .{ .field_offset = field_expr.field },
                     };
                 },
                 .enum_case => |case| {
                     if (std.mem.eql(u8, case.case_name, "size")) {
-                        return .{ .type_name = simpleMetadataTypeName(case.type_name, case.token), .kind = .size };
+                        return .{ .type_name = simpleMetadataTypeName(case.type_path.name, case.token), .kind = .size };
                     }
                     if (std.mem.eql(u8, case.case_name, "align")) {
-                        return .{ .type_name = simpleMetadataTypeName(case.type_name, case.token), .kind = .alignment };
+                        return .{ .type_name = simpleMetadataTypeName(case.type_path.name, case.token), .kind = .alignment };
                     }
                     return null;
                 },

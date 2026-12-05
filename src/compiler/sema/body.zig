@@ -6022,7 +6022,7 @@ pub fn Owner(comptime host: anytype) type {
             switch (expr.*) {
                 // A constructor the body names is a use of the binders its type
                 // arguments supply; the lowered shape already carries them.
-                .struct_literal, .new_owned => |literal| if (literal.type_name != null) {
+                .struct_literal, .new_owned => |literal| if (literal.type_path != null) {
                     try recordLoweredOperationUse(context, "construct", literal.type_token, lowered);
                 },
                 else => {},
@@ -6348,7 +6348,7 @@ pub fn Owner(comptime host: anytype) type {
                     } };
                     return makeTypedExprFromId(out, raw.target);
                 },
-                .enum_case => |case| return lowerEnumCase(context, path, program, current_module, out, case),
+                .enum_case => |case| return lowerEnumCase(context, path, program, current_module, globals, out, case),
                 .union_case => |case| return lowerUnionCase(context, allocator, path, program, current_module, globals, locals, out, case, expected_type_id),
                 .asm_expr => |asm_expr| {
                     const target = try parseType(context, path, program, current_module, asm_expr.result_type);
@@ -8001,9 +8001,8 @@ pub fn Owner(comptime host: anytype) type {
             current_module: []const u8,
             call: ast.Call,
         ) SemaError!?semantic_types.TypeId {
-            const owner = call.owner orelse return null;
-            const type_name = ast.TypeName{
-                .name = owner,
+            const type_name = call.subject orelse ast.TypeName{
+                .name = call.owner orelse return null,
                 .args = &.{},
                 .token = call.callee_token,
             };
@@ -8108,7 +8107,7 @@ pub fn Owner(comptime host: anytype) type {
                 };
                 return try lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, method_call, selected.protocol.id);
             }
-            return try lowerConcreteReceiverlessProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, selected);
+            return try lowerConcreteReceiverlessProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, subject, selected);
         }
 
         fn resolveProtocolMethodForReceiverCall(
@@ -8257,6 +8256,7 @@ pub fn Owner(comptime host: anytype) type {
             locals: []const LocalBinding,
             out: *sir.Expr,
             call: ast.Call,
+            subject: semantic_types.TypeId,
             selected: protocols.MethodCandidate,
         ) SemaError!TypedExpr {
             if (hasNamedCallArguments(call.args)) {
@@ -8269,6 +8269,29 @@ pub fn Owner(comptime host: anytype) type {
             }
             const method = selected.resolved.decl;
             try rejectIsolatedCallToFunction(context, allocator, path, program, current_module, globals, call.callee_token, method);
+            var lowered_owner = method.owner;
+            var lowered_name = method.name;
+            var lowered_decl_id = selected.resolved.id;
+            if (selected.resolved.generic_params) |params| {
+                const impl_decl = selected.resolved.impl_decl orelse return error.SemanticFailed;
+                const struct_name = canonicalNominalDeclName(context, program, subject) orelse return error.SemanticFailed;
+                const concrete_owner = try concreteGenericImplOwner(context, impl_decl.method_owner, struct_name);
+                const concrete = try instantiateGenericStructMethodForCall(
+                    context,
+                    allocator,
+                    path,
+                    program,
+                    globals,
+                    concrete_owner,
+                    call.callee_token,
+                    method,
+                    params,
+                    selected.resolved.generic_args orelse return error.SemanticFailed,
+                );
+                lowered_owner = concrete.owner;
+                lowered_name = concrete.name;
+                lowered_decl_id = concrete.decl_id orelse return error.SemanticFailed;
+            }
             var args: std.ArrayListUnmanaged(sir.CallArg) = .empty;
             errdefer {
                 for (args.items) |arg| arg.deinit(allocator);
@@ -8295,19 +8318,20 @@ pub fn Owner(comptime host: anytype) type {
             );
             const owned_args = try args.toOwnedSlice(allocator);
             out.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, method.owner, method.name),
-                .decl_id = selected.resolved.id,
+                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, lowered_owner, lowered_name),
+                .decl_id = lowered_decl_id,
                 .module_name = method.module_name,
-                .owner = method.owner,
-                .callee = method.name,
+                .owner = lowered_owner,
+                .callee = lowered_name,
                 .args = owned_args,
             } };
             try attachCheckedCallUse(context, out, return_type, context.function_state.active_source_decl_id, call.callee_token.offset);
+            const provenance = try inferredCallReturnProvenance(context, path, program, current_module, globals, locals, return_type, call.args, method, selected.resolved.generic_params, selected.resolved.generic_args);
             return try makeTypedExprWithProvenance(
                 context,
                 out,
                 return_type,
-                try inferredCallReturnProvenance(context, path, program, current_module, globals, locals, return_type, call.args, method, selected.resolved.generic_params, selected.resolved.generic_args),
+                provenance,
             );
         }
 
@@ -8452,6 +8476,253 @@ pub fn Owner(comptime host: anytype) type {
             };
         }
 
+        fn subjectLeadingName(subject: ast.TypeName) ?[]const u8 {
+            if (subject.module_name) |module_name| {
+                if (module_name.len == 0) return null;
+                return module_name[0 .. std.mem.indexOfScalar(u8, module_name, '.') orelse module_name.len];
+            }
+            if (subject.name.len == 0) return null;
+            return subject.name;
+        }
+
+        fn genericSubjectDecl(
+            context: *SemaContext,
+            program: ast.Program,
+            current_module: []const u8,
+            subject: ast.TypeName,
+        ) ?ast.StructDecl {
+            if (subject.module_name) |qualifier| {
+                const module_name = findImportedModulePath(program, current_module, qualifier) orelse return null;
+                return findStructInModule(program, module_name, subject.name);
+            }
+            return findAccessibleStruct(context, program, current_module, subject.name);
+        }
+
+        fn inferGenericSubjectType(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            subject: ast.TypeName,
+            call: ast.Call,
+        ) SemaError!?semantic_types.TypeId {
+            if (subject.args.len != 0) return null;
+            const decl = genericSubjectDecl(context, program, current_module, subject) orelse return null;
+            if (decl.type_params.len == 0) return null;
+
+            var method: ?ast.Function = null;
+            for (decl.methods) |candidate| {
+                if (std.mem.eql(u8, candidate.name, call.callee)) {
+                    method = candidate;
+                    break;
+                }
+            }
+            const selected_method = method orelse return null;
+
+            const inferred = try allocator.alloc(?semantic_types.GenericArgument, decl.type_params.len);
+            defer allocator.free(inferred);
+            @memset(inferred, null);
+            for (call.args, selected_method.params) |arg, param| {
+                const actual = try lowerMethodInferenceArg(context, allocator, path, program, current_module, globals, locals, arg.value, param.type_name);
+                defer actual.expr.destroy(allocator);
+                try unifyGenericBinding(context, path, program, selected_method.module_name, param.type_name, actual.type_id, decl.type_params, inferred);
+            }
+
+            const args = try allocator.alloc(semantic_types.GenericArgument, decl.type_params.len);
+            defer allocator.free(args);
+            for (decl.type_params, inferred, 0..) |param, maybe_arg, index| {
+                const arg = maybe_arg orelse {
+                    try generics.emitGenericInferenceFailure(&context.diagnostic_context, path, program, decl.module_name, param, .method);
+                    return SemaError.SemanticFailed;
+                };
+                if (!param.is_const_value) {
+                    try protocols.expectGenericParamProtocolConformance(
+                        SemaContext,
+                        typeIsOwnedForProtocol,
+                        context,
+                        path,
+                        program,
+                        decl.module_name,
+                        param,
+                        param.name_token,
+                        arg.type,
+                    );
+                }
+                args[index] = arg;
+            }
+            return try instantiateGenericStructWithTypeArgs(context, path, program, decl, args);
+        }
+
+        fn lowerStaticTypeSubjectCall(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            subject: ast.TypeName,
+            expected_type_id: ?semantic_types.TypeId,
+        ) SemaError!TypedExpr {
+            _ = expected_type_id;
+            var static_call = call;
+            const inferred_subject = try inferGenericSubjectType(context, allocator, path, program, current_module, globals, locals, subject, call);
+            const subject_type = if (inferred_subject) |inferred| inferred else parseType(context, path, program, current_module, subject) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.SemanticFailed => {
+                    if (try lowerTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, static_call, null)) |result| return result;
+                    return error.SemanticFailed;
+                },
+            };
+
+            const base_decl = canonicalBaseStructDecl(context, program, subject_type) orelse {
+                if (try lowerTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, static_call, null)) |result| return result;
+                try context.diagnostic_context.emitToken(path, subject.token, "type `{s}` has no namespace function `{s}`", .{ subject.name, static_call.callee });
+                return SemaError.SemanticFailed;
+            };
+
+            var exact_method: ?ast.Function = null;
+            for (base_decl.methods) |method| {
+                if (std.mem.eql(u8, method.name, static_call.callee)) {
+                    exact_method = method;
+                    break;
+                }
+            }
+            if (exact_method) |method| {
+                if (!canAccessDecl(context, current_module, method.module_name, method.is_pub)) {
+                    try context.diagnostic_context.emitToken(path, static_call.callee_token, "namespace function `{s}` of struct `{s}` is not public", .{ method.name, base_decl.name });
+                    return SemaError.SemanticFailed;
+                }
+            }
+            const method = exact_method orelse {
+                if (try lowerTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, static_call, null)) |result| return result;
+                try context.diagnostic_context.emitToken(path, static_call.callee_token, "struct `{s}` has no namespace function `{s}`", .{ base_decl.name, static_call.callee });
+                return SemaError.SemanticFailed;
+            };
+            try rejectIsolatedCallToFunction(context, allocator, path, program, current_module, globals, static_call.callee_token, method);
+
+            var normalized: ?call_normalization.NormalizedCall = null;
+            defer if (normalized) |result| result.deinit(allocator);
+            if (callNeedsNormalization(method.params, static_call.args)) {
+                const result = call_normalization.normalizeCall(allocator, method.params, static_call.args) catch |err| {
+                    const message = switch (err) {
+                        error.UnknownName => "call uses an unknown named argument",
+                        error.DuplicateArgument => "call supplies the same parameter more than once",
+                        error.MissingArgument => "call is missing a required argument",
+                        error.PositionalAfterNamed => "positional arguments must precede named arguments",
+                        error.TooManyArguments => "call supplies too many arguments",
+                        error.NonTrailingDefault => "parameters with defaults must form a trailing suffix",
+                        error.UnsupportedDefault => "method parameter defaults must be literal values or enum/flags members",
+                        error.OutOfMemory => return SemaError.OutOfMemory,
+                    };
+                    try context.diagnostic_context.emitToken(path, static_call.callee_token, "{s}", .{message});
+                    return SemaError.SemanticFailed;
+                };
+                normalized = result;
+                static_call.args = result.args;
+            }
+
+            if (method.params.len != static_call.args.len) {
+                try context.diagnostic_context.emitToken(path, static_call.callee_token, "namespace function `{s}` expects {d} arguments, got {d}", .{ method.name, method.params.len, static_call.args.len });
+                return SemaError.SemanticFailed;
+            }
+            if (method.type_params.len == 0 and static_call.type_args.len != 0) {
+                try context.diagnostic_context.emitToken(path, static_call.callee_token, "function `{s}` does not accept explicit type arguments", .{method.name});
+                return SemaError.SemanticFailed;
+            }
+
+            var inferred_type_args: std.ArrayListUnmanaged(TypedExpr) = .empty;
+            defer {
+                for (inferred_type_args.items) |arg| arg.expr.destroy(allocator);
+                inferred_type_args.deinit(allocator);
+            }
+            if (method.type_params.len != 0 and static_call.type_args.len == 0) {
+                const inference_locals = try allocator.dupe(LocalBinding, locals);
+                defer allocator.free(inference_locals);
+                for (static_call.args, method.params) |arg, param| {
+                    try appendOwnedLowered(allocator, &inferred_type_args, try lowerMethodInferenceArg(context, allocator, path, program, current_module, globals, inference_locals, arg.value, param.type_name));
+                }
+            }
+
+            const instantiated = findInstantiatedStructForCanonicalType(context, subject_type);
+            const base_params = if (instantiated != null) base_decl.type_params else &.{};
+            const base_args = if (instantiated) |instance| instance.type_args else &.{};
+            const lowered_owner = canonicalNominalDeclName(context, program, subject_type) orelse base_decl.name;
+            const concrete = try instantiateMethodCall(
+                context,
+                allocator,
+                path,
+                program,
+                globals,
+                current_module,
+                lowered_owner,
+                static_call.callee_token,
+                method,
+                base_params,
+                base_args,
+                static_call.type_args,
+                if (inferred_type_args.items.len != 0) inferred_type_args.items else null,
+            );
+
+            var args: std.ArrayListUnmanaged(sir.CallArg) = .empty;
+            errdefer {
+                for (args.items) |arg| arg.deinit(allocator);
+                args.deinit(allocator);
+            }
+            for (static_call.args, method.params) |arg, param| {
+                const expected = try parseTypeWithBindings(context, path, program, method.module_name, param.type_name, null, concrete.params, concrete.args);
+                try appendOwnedLowered(allocator, &args, try lowerCallArg(context, allocator, path, program, current_module, globals, locals, arg, expected, .{
+                    .path = moduleSourcePath(program, method.module_name, path),
+                    .token = param.type_name.token,
+                    .message = "namespace function parameter type declared here",
+                }));
+            }
+            try rejectBorrowedCallStateEscapes(context, path, program, current_module, globals, locals, static_call.args, method, concrete.params, concrete.args);
+            try rejectProjectedTaskGroupConsumption(context, path, method, static_call);
+
+            const return_type = if (method.return_type) |return_type_name|
+                try parseTypeWithBindings(context, path, program, method.module_name, return_type_name, null, concrete.params, concrete.args)
+            else
+                try canonicalPrimitiveTypeId(context, .void);
+            const owned_args = try args.toOwnedSlice(allocator);
+            out.* = .{ .call = .{
+                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, concrete.owner, concrete.name),
+                .decl_id = concrete.decl_id,
+                .module_name = method.module_name,
+                .owner = concrete.owner,
+                .callee = concrete.name,
+                .args = owned_args,
+            } };
+            try attachCheckedCallUse(context, out, return_type, context.function_state.active_source_decl_id, static_call.callee_token.offset);
+            return try makeTypedExprWithProvenance(
+                context,
+                out,
+                return_type,
+                try inferredCallReturnProvenance(context, path, program, current_module, globals, locals, return_type, static_call.args, method, concrete.params, concrete.args),
+            );
+        }
+
+        fn rejectProjectedTaskGroupConsumption(
+            context: *SemaContext,
+            path: []const u8,
+            method: ast.Function,
+            call: ast.Call,
+        ) SemaError!void {
+            if (!std.mem.eql(u8, method.module_name, "std.thread") or
+                method.owner == null or !std.mem.eql(u8, method.owner.?, "TaskGroup") or
+                (!std.mem.eql(u8, method.name, "finish") and !std.mem.eql(u8, method.name, "cancel_and_wait")) or
+                call.args.len == 0) return;
+            const receiver = call.args[0].value;
+            if (receiver.* != .field and receiver.* != .index) return;
+            try context.diagnostic_context.emitToken(path, firstExprToken(receiver), "cannot consume concurrency handle through a projected place; keep the handle in a local and pass data or IDs through the aggregate", .{});
+            return SemaError.SemanticFailed;
+        }
+
         pub fn lowerCall(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -8483,6 +8754,33 @@ pub fn Owner(comptime host: anytype) type {
                         try context.diagnostic_context.emitToken(path, call.protocol_token orelse call.callee_token, "protocol qualification requires a type subject before `::`", .{});
                         break :blk SemaError.SemanticFailed;
                     };
+            }
+            if (call.subject) |subject| {
+                if (call.protocol_qualifier == null and subject.module_name == null and subject.args.len == 0 and
+                    findProtocol(context, program, current_module, subject.name) != null)
+                {
+                    var protocol_call = call;
+                    protocol_call.subject = null;
+                    protocol_call.subject_fallback = null;
+                    protocol_call.owner = subject.name;
+                    return lowerCall(context, allocator, path, program, current_module, globals, locals, out, protocol_call, expected_type_id);
+                }
+                if (subjectLeadingName(subject)) |leading_name| {
+                    if (subject.module_name != null and findLocal(locals, leading_name) != null) {
+                        const fallback = call.subject_fallback orelse {
+                            try context.diagnostic_context.emitToken(path, subject.token, "type-qualified call is shadowed by local `{s}`", .{leading_name});
+                            return SemaError.SemanticFailed;
+                        };
+                        return lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, .{
+                            .object = fallback,
+                            .method = call.callee,
+                            .method_token = call.callee_token,
+                            .type_args = call.type_args,
+                            .args = call.args,
+                        }, null);
+                    }
+                }
+                return lowerStaticTypeSubjectCall(context, allocator, path, program, current_module, globals, locals, out, call, subject, expected_type_id);
             }
             if (call.owner) |owner| {
                 if (findProtocol(context, program, current_module, owner)) |protocol_decl| {
@@ -8628,17 +8926,7 @@ pub fn Owner(comptime host: anytype) type {
                     args.appendAssumeCapacity(slot.*.?);
                     slot.* = null;
                 }
-                if (std.mem.eql(u8, callee.module_name, "std.thread") and
-                    callee.owner != null and std.mem.eql(u8, callee.owner.?, "TaskGroup") and
-                    (std.mem.eql(u8, call.callee, "finish") or std.mem.eql(u8, call.callee, "cancel_and_wait")) and
-                    call.args.len != 0)
-                {
-                    const receiver = call.args[0].value;
-                    if (receiver.* == .field or receiver.* == .index) {
-                        try context.diagnostic_context.emitToken(path, firstExprToken(receiver), "cannot consume concurrency handle through a projected place; keep the handle in a local and pass data or IDs through the aggregate", .{});
-                        return error.SemanticFailed;
-                    }
-                }
+                try rejectProjectedTaskGroupConsumption(context, path, callee, call);
                 const return_type = try resolvedFunctionReturnType(context, path, program, callee, context.function_state.current_generic_params, context.function_state.current_generic_args);
                 const owned_args = try args.toOwnedSlice(allocator);
                 out.* = .{ .call = .{
@@ -9646,15 +9934,17 @@ pub fn Owner(comptime host: anytype) type {
                         return makeTypedExprWithProvenance(context, out, site_type, .none());
                     }
                 }
-                if (findImportedModulePath(program, current_module, object_name)) |module_name| {
-                    const module_call = ast.Call{
-                        .owner = module_name,
-                        .callee = call.method,
-                        .callee_token = call.method_token,
-                        .type_args = call.type_args,
-                        .args = call.args,
-                    };
-                    return lowerCall(context, allocator, path, program, current_module, globals, locals, out, module_call, null);
+                if (findLocal(locals, object_name) == null) {
+                    if (findImportedModulePath(program, current_module, object_name)) |module_name| {
+                        const module_call = ast.Call{
+                            .owner = module_name,
+                            .callee = call.method,
+                            .callee_token = call.method_token,
+                            .type_args = call.type_args,
+                            .args = call.args,
+                        };
+                        return lowerCall(context, allocator, path, program, current_module, globals, locals, out, module_call, null);
+                    }
                 }
             }
             if (hasNamedCallArguments(call.args)) {
@@ -12207,23 +12497,12 @@ pub fn Owner(comptime host: anytype) type {
             out: *sir.Expr,
             literal: ast.StructLiteral,
         ) SemaError!TypedExpr {
-            const type_name = literal.type_name orelse {
+            const type_path = literal.type_path orelse {
                 try context.diagnostic_context.emitToken(path, literal.type_token, "`new` requires an explicit type name", .{});
                 return SemaError.SemanticFailed;
             };
 
-            const struct_type = try parseType(context, path, program, current_module, .{
-                .is_ref = false,
-                .is_owned = false,
-                .is_raw = false,
-                .is_volatile_raw = false,
-                .is_optional = false,
-                .is_slice = false,
-                .array_len = null,
-                .name = type_name,
-                .args = literal.type_args,
-                .token = literal.type_token,
-            });
+            const struct_type = try parseType(context, path, program, current_module, type_path);
             if (canonicalTypeKind(context, struct_type) != .@"struct") {
                 // At the definition site a binder has no struct layout yet. The body's
                 // constructor use is recorded from the lowered literal, and every
@@ -12242,7 +12521,7 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     out.* = .{ .new_owned = .{
                         .decl_id = null,
-                        .type_name = type_name,
+                        .type_name = type_path.name,
                         .type_module_name = current_module,
                         .fields = try deferred_fields.toOwnedSlice(allocator),
                     } };
@@ -12706,26 +12985,15 @@ pub fn Owner(comptime host: anytype) type {
         ) SemaError!TypedExpr {
             var resolved_type_name: ?[]const u8 = null;
             var resolved_type_id: ?semantic_types.TypeId = null;
-            if (literal.type_name) |explicit_name| {
-                const explicit_type = try parseType(context, path, program, current_module, .{
-                    .is_ref = false,
-                    .is_owned = false,
-                    .is_raw = false,
-                    .is_volatile_raw = false,
-                    .is_optional = false,
-                    .is_slice = false,
-                    .array_len = null,
-                    .name = explicit_name,
-                    .args = literal.type_args,
-                    .token = literal.type_token,
-                });
+            if (literal.type_path) |explicit_path| {
+                const explicit_type = try parseType(context, path, program, current_module, explicit_path);
                 if (canonicalTypeKind(context, explicit_type) == .@"struct") {
                     resolved_type_name = canonicalNominalDeclName(context, program, explicit_type) orelse return error.SemanticFailed;
                     resolved_type_id = explicit_type;
                 }
             }
 
-            const type_name = resolved_type_name orelse literal.type_name orelse blk: {
+            const type_name = resolved_type_name orelse if (literal.type_path) |type_path| type_path.name else blk: {
                 if (expected_type_id) |expected| {
                     if (canonicalTypeKind(context, expected) == .@"struct") break :blk canonicalNominalDeclName(context, program, expected) orelse return error.SemanticFailed;
                 }
@@ -12881,63 +13149,64 @@ pub fn Owner(comptime host: anytype) type {
                         return try makeTypedExprWithProvenance(context, out, detail_type, .none());
                     }
                 }
-                if (findImportedModulePath(program, current_module, object_name)) |module_name| {
-                    if (findGlobalInModule(globals, module_name, field.field)) |global| {
-                        if (!global.is_pub) {
-                            try context.diagnostic_context.emitToken(path, field.field_token, "global `{s}` in module `{s}` is not public", .{ field.field, module_name });
-                            return SemaError.SemanticFailed;
+                if (findLocal(locals, object_name) == null) {
+                    if (findImportedModulePath(program, current_module, object_name)) |module_name| {
+                        if (findGlobalInModule(globals, module_name, field.field)) |global| {
+                            if (!global.is_pub) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "global `{s}` in module `{s}` is not public", .{ field.field, module_name });
+                                return SemaError.SemanticFailed;
+                            }
+                            if (global.is_mutable or global.is_extern) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "module-qualified value access only supports public compile-time constants", .{});
+                                return SemaError.SemanticFailed;
+                            }
+                            out.* = .{ .global_ref = .{
+                                .decl_id = global.id,
+                                .module_name = module_name,
+                                .name = global.name,
+                            } };
+                            return try makeTypedExprWithProvenance(
+                                context,
+                                out,
+                                global.type_id,
+                                try rootedBorrowProvenanceForType(context, path, program, module_name, global.type_id, .global, global.name),
+                            );
                         }
-                        if (global.is_mutable or global.is_extern) {
-                            try context.diagnostic_context.emitToken(path, field.field_token, "module-qualified value access only supports public compile-time constants", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        out.* = .{ .global_ref = .{
-                            .decl_id = global.id,
-                            .module_name = module_name,
-                            .name = global.name,
-                        } };
-                        return try makeTypedExprWithProvenance(
-                            context,
-                            out,
-                            global.type_id,
-                            try rootedBorrowProvenanceForType(context, path, program, module_name, global.type_id, .global, global.name),
-                        );
+
+                        try context.diagnostic_context.emitToken(path, field.field_token, "module namespace `{s}` cannot be used as a value; module `{s}` has no public compile-time constant `{s}`\nhelp: access a public `pub const {s}` in module `{s}`; type declarations are not values, and their members use `{s}.Type.member(...)`", .{
+                            object_name,
+                            module_name,
+                            field.field,
+                            field.field,
+                            module_name,
+                            object_name,
+                        });
+                        return SemaError.SemanticFailed;
                     }
 
-                    try context.diagnostic_context.emitToken(path, field.field_token, "module namespace `{s}` cannot be used as a value; module `{s}` has no public compile-time constant `{s}`\nhelp: call public functions as `{s}.{s}(...)`, or define `pub const {s}` in module `{s}`", .{
-                        object_name,
-                        module_name,
-                        field.field,
-                        object_name,
-                        field.field,
-                        field.field,
-                        module_name,
-                    });
-                    return SemaError.SemanticFailed;
-                }
-
-                if (findAccessibleStruct(context, program, current_module, object_name)) |decl| {
-                    if (findGlobalMemberInModule(globals, decl.module_name, decl.name, field.field)) |global| {
-                        if (!canAccessDecl(context, current_module, decl.module_name, global.is_pub)) {
-                            try context.diagnostic_context.emitToken(path, field.field_token, "constant `{s}` of struct `{s}` is not public", .{ field.field, decl.name });
-                            return SemaError.SemanticFailed;
+                    if (findAccessibleStruct(context, program, current_module, object_name)) |decl| {
+                        if (findGlobalMemberInModule(globals, decl.module_name, decl.name, field.field)) |global| {
+                            if (!canAccessDecl(context, current_module, decl.module_name, global.is_pub)) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "constant `{s}` of struct `{s}` is not public", .{ field.field, decl.name });
+                                return SemaError.SemanticFailed;
+                            }
+                            if (global.is_mutable or global.is_extern) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "struct-qualified value access only supports compile-time constants", .{});
+                                return SemaError.SemanticFailed;
+                            }
+                            out.* = .{ .global_ref = .{
+                                .decl_id = global.id,
+                                .module_name = global.module_name,
+                                .owner = global.owner,
+                                .name = global.name,
+                            } };
+                            return try makeTypedExprWithProvenance(
+                                context,
+                                out,
+                                global.type_id,
+                                try rootedBorrowProvenanceForType(context, path, program, global.module_name, global.type_id, .global, global.name),
+                            );
                         }
-                        if (global.is_mutable or global.is_extern) {
-                            try context.diagnostic_context.emitToken(path, field.field_token, "struct-qualified value access only supports compile-time constants", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        out.* = .{ .global_ref = .{
-                            .decl_id = global.id,
-                            .module_name = global.module_name,
-                            .owner = global.owner,
-                            .name = global.name,
-                        } };
-                        return try makeTypedExprWithProvenance(
-                            context,
-                            out,
-                            global.type_id,
-                            try rootedBorrowProvenanceForType(context, path, program, global.module_name, global.type_id, .global, global.name),
-                        );
                     }
                 }
             } else if (field.object.* == .field) {
@@ -13099,26 +13368,52 @@ pub fn Owner(comptime host: anytype) type {
             return SemaError.SemanticFailed;
         }
 
-        pub fn lowerEnumCase(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, out: *sir.Expr, case: ast.EnumCaseExpr) SemaError!TypedExpr {
-            const decl = findEnum(context, program, current_module, case.type_name) orelse resolved: {
-                if (lookup.findTypeAlias(context, program, current_module, case.type_name) != null) {
-                    const alias_type = try parseCanonicalType(context, path, program, current_module, .{
-                        .name = case.type_name,
-                        .args = &.{},
-                        .token = case.token,
-                    });
-                    // Resolve through the ordinary type path so aliases retain the
-                    // underlying enum identity and declaration-site import scope.
-                    if (canonicalTypeKind(context, alias_type) == .@"enum") {
-                        const enum_id = canonicalNominalDeclId(context, alias_type) orelse return error.SemanticFailed;
-                        break :resolved lookupEnumDeclById(context, program, enum_id) orelse return error.SemanticFailed;
+        pub fn lowerEnumCase(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            out: *sir.Expr,
+            case: ast.EnumCaseExpr,
+        ) SemaError!TypedExpr {
+            const type_id = try parseType(context, path, program, current_module, case.type_path);
+            const type_name = case.type_path.name;
+            if (canonicalTypeKind(context, type_id) == .@"enum") {
+                const enum_id = canonicalNominalDeclId(context, type_id) orelse return error.SemanticFailed;
+                const decl = lookupEnumDeclById(context, program, enum_id) orelse return error.SemanticFailed;
+                return lowerEnumCaseDecl(context, path, out, decl, type_name, case.case_name, case.token);
+            }
+            if (canonicalTypeKind(context, type_id) == .@"struct") {
+                const decl = canonicalStructLookup(context, program, type_id) orelse return error.SemanticFailed;
+                const base_decl = canonicalBaseStructDecl(context, program, type_id) orelse return error.SemanticFailed;
+                if (findGlobalMemberInModule(globals, decl.module_name, base_decl.name, case.case_name)) |global| {
+                    if (!canAccessDecl(context, current_module, decl.module_name, global.is_pub)) {
+                        try context.diagnostic_context.emitToken(path, case.token, "constant `{s}` of struct `{s}` is not public", .{ case.case_name, type_name });
+                        return SemaError.SemanticFailed;
                     }
+                    if (global.is_mutable or global.is_extern) {
+                        try context.diagnostic_context.emitToken(path, case.token, "struct-qualified value access only supports compile-time constants", .{});
+                        return SemaError.SemanticFailed;
+                    }
+                    out.* = .{ .global_ref = .{
+                        .decl_id = global.id,
+                        .module_name = global.module_name,
+                        .owner = global.owner,
+                        .name = global.name,
+                    } };
+                    return try makeTypedExprWithProvenance(
+                        context,
+                        out,
+                        global.type_id,
+                        try rootedBorrowProvenanceForType(context, path, program, global.module_name, global.type_id, .global, global.name),
+                    );
                 }
-                try context.diagnostic_context.emitToken(path, case.token, "unknown enum `{s}`", .{case.type_name});
+                try context.diagnostic_context.emitToken(path, case.token, "type `{s}` has no associated constant `{s}`", .{ type_name, case.case_name });
                 return SemaError.SemanticFailed;
-            };
-
-            return lowerEnumCaseDecl(context, path, out, decl, case.type_name, case.case_name, case.token);
+            }
+            try context.diagnostic_context.emitToken(path, case.token, "unknown enum `{s}`", .{type_name});
+            return SemaError.SemanticFailed;
         }
 
         /// Lower an enum case whose enum type has already been resolved. The
@@ -16357,19 +16652,8 @@ pub fn Owner(comptime host: anytype) type {
             literal: ast.StructLiteral,
             expected: semantic_types.TypeId,
         ) SemaError!Provenance {
-            const layout_type_id: ?semantic_types.TypeId = if (literal.type_name) |explicit_name| blk: {
-                const explicit_type = try parseCanonicalType(context, path, program, current_module, .{
-                    .is_ref = false,
-                    .is_owned = false,
-                    .is_raw = false,
-                    .is_volatile_raw = false,
-                    .is_optional = false,
-                    .is_slice = false,
-                    .array_len = null,
-                    .name = explicit_name,
-                    .args = literal.type_args,
-                    .token = literal.type_token,
-                });
+            const layout_type_id: ?semantic_types.TypeId = if (literal.type_path) |explicit_path| blk: {
+                const explicit_type = try parseCanonicalType(context, path, program, current_module, explicit_path);
                 break :blk if (canonicalTypeKind(context, explicit_type) == .@"struct") explicit_type else null;
             } else blk: {
                 var candidate = expected;
@@ -16384,8 +16668,8 @@ pub fn Owner(comptime host: anytype) type {
             };
             const decl = (if (layout_type_id) |type_id|
                 canonicalStructLookup(context, program, type_id)
-            else if (literal.type_name) |struct_name|
-                lookupStructDecl(context, program, current_module, struct_name)
+            else if (literal.type_path) |struct_path|
+                lookupStructDecl(context, program, current_module, struct_path.name)
             else
                 null) orelse return .none();
             var combined = Provenance.none();
@@ -16833,7 +17117,7 @@ pub fn Owner(comptime host: anytype) type {
                             try context.diagnostic_context.emitToken(path, ret.token, "inferred `T!` throw requires a qualified `Enum.case` error", .{});
                             return SemaError.SemanticFailed;
                         }
-                        const error_name = ast.TypeName{ .name = code.enum_case.type_name, .args = &.{}, .token = code.enum_case.token };
+                        const error_name = code.enum_case.type_path;
                         const error_type = try parseTypeWithBindings(context, path, program, function.module_name, error_name, null, params, args);
                         if (canonicalTypeKind(context, error_type) != .@"enum") {
                             try context.diagnostic_context.emitToken(path, ret.token, "inferred `T!` throw requires an error enum", .{});

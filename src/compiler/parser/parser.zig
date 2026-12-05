@@ -3812,44 +3812,6 @@ const Parser = struct {
                 expr = parent;
                 continue;
             }
-
-            if (self.match(.colon_colon)) {
-                const qualifier_token = self.previous();
-                if (expr.* != .name) {
-                    try self.diagnostic_context.emitToken(self.path, qualifier_token, "protocol qualification requires a type subject before `::`", .{});
-                    return ParseError.ParseFailed;
-                }
-                const subject = expr.name.text;
-                const protocol_name = try self.expectPathSegment("expected protocol name after `::`");
-                _ = try self.expect(.dot, "expected `.` and method name after protocol qualification");
-                const field = try self.expectPathSegment("expected method name after protocol qualification");
-                const call_type_args = try self.parseCallTypeArgsIfPresent();
-                if (!self.match(.l_paren)) {
-                    try self.diagnostic_context.emitToken(self.path, field, "expected a method call after protocol qualification", .{});
-                    return ParseError.ParseFailed;
-                }
-                var args: std.ArrayListUnmanaged(ast.CallArg) = .empty;
-                errdefer {
-                    for (args.items) |arg| arg.deinit(self.allocator);
-                    args.deinit(self.allocator);
-                }
-                try self.parseCallArgs(&args);
-                _ = try self.expect(.r_paren, "expected `)` after method call arguments");
-                const parent = try self.allocator.create(ast.Expr);
-                parent.* = .{ .call = .{
-                    .owner = subject,
-                    .callee = field.lexeme,
-                    .callee_token = field,
-                    .type_args = call_type_args,
-                    .args = try args.toOwnedSlice(self.allocator),
-                    .protocol_qualifier = protocol_name.lexeme,
-                    .protocol_token = qualifier_token,
-                } };
-                expr.destroy(self.allocator);
-                expr = parent;
-                continue;
-            }
-
             if (self.match(.l_bracket)) {
                 const token = self.previous();
                 const parent = try self.allocator.create(ast.Expr);
@@ -3932,7 +3894,12 @@ const Parser = struct {
                     const owner = expr.name.text;
                     expr.destroy(self.allocator);
                     parent.* = .{ .enum_case = .{
-                        .type_name = owner,
+                        .type_path = .{
+                            .module_name = null,
+                            .name = owner,
+                            .args = try self.allocator.alloc(ast.TypeName, 0),
+                            .token = field,
+                        },
                         .case_name = field.lexeme,
                         .token = field,
                     } };
@@ -3947,6 +3914,323 @@ const Parser = struct {
             expr = parent;
         }
 
+        return expr;
+    }
+
+    const TypePathExpressionKind = enum {
+        member,
+        struct_literal,
+        typed_sequence,
+    };
+
+    const TypePathSegment = struct {
+        token: lexer.Token,
+        after_args: usize,
+    };
+
+    const TypePathChain = struct {
+        segments: [64]TypePathSegment,
+        count: usize,
+        end: usize,
+    };
+
+    const TypePathExpressionShape = struct {
+        chain: TypePathChain,
+        type_segment_count: usize,
+        kind: TypePathExpressionKind,
+    };
+
+    fn typeNameFromSegments(
+        self: *Parser,
+        segments: []const lexer.Token,
+        args: []ast.TypeName,
+    ) ParseError!ast.TypeName {
+        if (segments.len == 0) return ParseError.ParseFailed;
+        const module_name: ?[]const u8 = if (segments.len > 1) blk: {
+            if (segments.len == 2) break :blk segments[0].lexeme;
+            var joined: std.ArrayListUnmanaged(u8) = .empty;
+            errdefer joined.deinit(self.allocator);
+            for (segments[0 .. segments.len - 1], 0..) |segment, index| {
+                if (index != 0) try joined.append(self.allocator, '.');
+                try joined.appendSlice(self.allocator, segment.lexeme);
+            }
+            break :blk try joined.toOwnedSlice(self.allocator);
+        } else null;
+        return .{
+            .module_name = module_name,
+            .owns_module_name = segments.len > 2,
+            .name = segments[segments.len - 1].lexeme,
+            .args = args,
+            .token = segments[segments.len - 1],
+        };
+    }
+
+    /// Scan a dotted identifier chain with optional type arguments. This is the
+    /// one syntax scanner shared by calls, type members, literals, and `new`.
+    /// Classifiers below decide what the path is being used for; they do not
+    /// re-read the dotted path grammar.
+    fn scanTypePathChain(self: *const Parser) ?TypePathChain {
+        var chain: TypePathChain = .{
+            .segments = undefined,
+            .count = 0,
+            .end = self.index,
+        };
+        var index = self.index;
+        while (chain.count < chain.segments.len) {
+            if (self.tokens[index].tag != .identifier) return null;
+            const token = self.tokens[index];
+            index += 1;
+            if (self.tokens[index].tag == .less) {
+                index = self.skipTypeArgumentTokens(index) orelse return null;
+            }
+            chain.segments[chain.count] = .{
+                .token = token,
+                .after_args = index,
+            };
+            chain.count += 1;
+            if (self.tokens[index].tag != .dot or self.tokens[index + 1].tag != .identifier) {
+                chain.end = index;
+                return chain;
+            }
+            index += 1;
+        }
+        return null;
+    }
+
+    fn parseTypePathPrefix(self: *Parser, chain: TypePathChain, count: usize) ParseError!ast.TypeName {
+        if (count == 0 or count > chain.count) return ParseError.ParseFailed;
+        var tokens: [64]lexer.Token = undefined;
+        var last_segment: lexer.Token = undefined;
+        for (0..count) |segment_index| {
+            last_segment = try self.expect(.identifier, "expected type path segment");
+            tokens[segment_index] = last_segment;
+            if (segment_index + 1 != count) {
+                _ = try self.expect(.dot, "expected `.` in type path");
+            }
+        }
+
+        const args = try self.parseTypeArgsForName(last_segment);
+        var args_owned = true;
+        errdefer if (args_owned) {
+            for (args) |arg| arg.deinit(self.allocator);
+            self.allocator.free(args);
+        };
+        if (self.index != chain.segments[count - 1].after_args) {
+            try self.diagnostic_context.emitToken(self.path, self.peek(), "expected a type path after type arguments", .{});
+            return ParseError.ParseFailed;
+        }
+
+        const type_path = try self.typeNameFromSegments(tokens[0..count], args);
+        args_owned = false;
+        return type_path;
+    }
+
+    fn scanTypePathExpression(self: *const Parser) ?TypePathExpressionShape {
+        const chain = self.scanTypePathChain() orelse return null;
+        const terminator = self.tokens[chain.end].tag;
+        if ((terminator == .l_brace or terminator == .l_bracket) and isTypeLikeName(chain.segments[chain.count - 1].token.lexeme)) {
+            return .{
+                .chain = chain,
+                .type_segment_count = chain.count,
+                .kind = if (terminator == .l_brace) .struct_literal else .typed_sequence,
+            };
+        }
+
+        if (chain.count < 2) return null;
+        if (!isTypeLikeName(chain.segments[chain.count - 2].token.lexeme)) return null;
+        return .{
+            .chain = chain,
+            .type_segment_count = chain.count - 1,
+            .kind = .member,
+        };
+    }
+
+    fn parseTypePathExpressionIfPresent(self: *Parser) ParseError!?*ast.Expr {
+        const shape = self.scanTypePathExpression() orelse return null;
+        const type_path = try self.parseTypePathPrefix(shape.chain, shape.type_segment_count);
+        var path_owned = true;
+        errdefer if (path_owned) type_path.deinit(self.allocator);
+
+        switch (shape.kind) {
+            .member => {
+                const member = shape.chain.segments[shape.chain.count - 1].token;
+                _ = try self.expect(.dot, "expected `.` before type member");
+                const actual_member = try self.expectPathSegment("expected type member name");
+                if (actual_member.offset != member.offset) return ParseError.ParseFailed;
+                const expr = try self.allocator.create(ast.Expr);
+                expr.* = .{ .enum_case = .{
+                    .type_path = type_path,
+                    .case_name = actual_member.lexeme,
+                    .token = actual_member,
+                } };
+                path_owned = false;
+                return expr;
+            },
+            .struct_literal => {
+                _ = try self.expect(.l_brace, "expected `{` after struct literal type");
+                const fields = try self.parseStructLiteralFields();
+                const expr = try self.allocator.create(ast.Expr);
+                expr.* = .{ .struct_literal = .{
+                    .type_path = type_path,
+                    .type_token = type_path.token,
+                    .fields = fields,
+                } };
+                path_owned = false;
+                return expr;
+            },
+            .typed_sequence => {
+                _ = try self.expect(.l_bracket, "expected `[` after sequence type");
+                const items = try self.parseBracketSequenceItems();
+                const expr = try self.allocator.create(ast.Expr);
+                expr.* = .{ .typed_sequence_literal = .{
+                    .token = type_path.token,
+                    .target = type_path,
+                    .items = items,
+                } };
+                path_owned = false;
+                return expr;
+            },
+        }
+    }
+
+    const TypeSubjectCallShape = struct {
+        chain: TypePathChain,
+        subject_count: usize,
+        subject_end: usize,
+        protocol_start: ?usize = null,
+    };
+
+    fn scanTypeSubjectCall(self: *const Parser) ?TypeSubjectCallShape {
+        const chain = self.scanTypePathChain() orelse return null;
+        for (0..chain.count) |segment_index| {
+            const after_args = chain.segments[segment_index].after_args;
+            if (self.tokens[after_args].tag == .colon_colon) {
+                return .{
+                    .chain = chain,
+                    .subject_count = segment_index + 1,
+                    .subject_end = after_args,
+                    .protocol_start = after_args,
+                };
+            }
+            if (segment_index + 1 >= chain.count) continue;
+            const member = chain.segments[segment_index + 1];
+            if (self.tokens[member.after_args].tag != .l_paren) continue;
+            if (!isTypeLikeName(chain.segments[segment_index].token.lexeme)) return null;
+            return .{
+                .chain = chain,
+                .subject_count = segment_index + 1,
+                .subject_end = after_args,
+            };
+        }
+        return null;
+    }
+
+    fn skipTypeArgumentTokens(self: *const Parser, start: usize) ?usize {
+        if (self.tokens[start].tag != .less) return null;
+        var depth: usize = 0;
+        var index = start;
+        while (index < self.tokens.len) : (index += 1) {
+            switch (self.tokens[index].tag) {
+                .less => depth += 1,
+                .greater => {
+                    if (depth == 0) return null;
+                    depth -= 1;
+                    if (depth == 0) return index + 1;
+                },
+                .eof, .semicolon, .l_brace, .r_brace => return null,
+                else => {},
+            }
+        }
+        return null;
+    }
+
+    /// Parse a type-qualified namespace or protocol call as one expression.
+    /// The subject is a `TypeName`, so generic subjects, nested types, module
+    /// qualification, aliases, and `::` all share the ordinary type resolver.
+    fn parseTypeSubjectCallIfPresent(self: *Parser) ParseError!?*ast.Expr {
+        const shape = self.scanTypeSubjectCall() orelse return null;
+
+        const subject = try self.parseTypePathPrefix(shape.chain, shape.subject_count);
+        var owns_subject = true;
+        errdefer if (owns_subject) subject.deinit(self.allocator);
+        if (self.index != shape.subject_end) {
+            try self.diagnostic_context.emitToken(self.path, self.peek(), "expected a type-qualified call after type subject", .{});
+            return ParseError.ParseFailed;
+        }
+
+        var subject_tokens: [64]lexer.Token = undefined;
+        for (0..shape.subject_count) |segment_index| {
+            subject_tokens[segment_index] = shape.chain.segments[segment_index].token;
+        }
+        const fallback = try self.typeSubjectFallback(subject_tokens[0..shape.subject_count]);
+        var owns_fallback = true;
+        errdefer if (owns_fallback) fallback.destroy(self.allocator);
+
+        var protocol_name: ?[]const u8 = null;
+        var protocol_token: ?lexer.Token = null;
+        if (shape.protocol_start != null) {
+            const qualifier = try self.expect(.colon_colon, "expected `::` after type subject");
+            protocol_token = qualifier;
+            const protocol = try self.expectPathSegment("expected protocol name after `::`");
+            protocol_name = protocol.lexeme;
+            _ = try self.expect(.dot, "expected `.` and method name after protocol qualification");
+        } else {
+            _ = try self.expect(.dot, "expected `.` after type subject");
+        }
+
+        const field = try self.expectPathSegment("expected namespace member name after type subject");
+        const call_type_args = try self.parseCallTypeArgsIfPresent();
+        errdefer {
+            for (call_type_args) |arg| arg.deinit(self.allocator);
+            self.allocator.free(call_type_args);
+        }
+        if (!self.match(.l_paren)) {
+            try self.diagnostic_context.emitToken(self.path, field, "expected a call after type-qualified member", .{});
+            return ParseError.ParseFailed;
+        }
+
+        var args: std.ArrayListUnmanaged(ast.CallArg) = .empty;
+        errdefer {
+            for (args.items) |arg| arg.deinit(self.allocator);
+            args.deinit(self.allocator);
+        }
+        try self.parseCallArgs(&args);
+        _ = try self.expect(.r_paren, "expected `)` after type-qualified call arguments");
+
+        const expr = try self.allocator.create(ast.Expr);
+        expr.* = .{ .call = .{
+            .owner = subject.name,
+            .subject = subject,
+            .subject_fallback = fallback,
+            .callee = field.lexeme,
+            .callee_token = field,
+            .type_args = call_type_args,
+            .args = try args.toOwnedSlice(self.allocator),
+            .protocol_qualifier = protocol_name,
+            .protocol_token = protocol_token,
+        } };
+        owns_subject = false;
+        owns_fallback = false;
+        return expr;
+    }
+
+    fn typeSubjectFallback(self: *Parser, segments: []const lexer.Token) ParseError!*ast.Expr {
+        var expr = try self.allocator.create(ast.Expr);
+        expr.* = .{ .name = .{
+            .text = segments[0].lexeme,
+            .token = segments[0],
+        } };
+        errdefer expr.destroy(self.allocator);
+        for (segments[1..]) |segment| {
+            const field = try self.allocator.create(ast.Expr);
+            errdefer self.allocator.destroy(field);
+            field.* = .{ .field = .{
+                .object = expr,
+                .field = segment.lexeme,
+                .field_token = segment,
+            } };
+            expr = field;
+        }
         return expr;
     }
 
@@ -4069,7 +4353,10 @@ const Parser = struct {
             return expr;
         }
 
-        if (self.match(.identifier)) {
+        if (self.check(.identifier)) {
+            if (try self.parseTypeSubjectCallIfPresent()) |subject_call| return subject_call;
+            if (try self.parseTypePathExpressionIfPresent()) |type_path_expr| return type_path_expr;
+            _ = self.advance();
             const name = self.previous();
 
             if (isTypeLikeName(name.lexeme) and (self.check(.less) or self.check(.l_brace) or self.check(.l_bracket))) {
@@ -4082,8 +4369,11 @@ const Parser = struct {
                     const fields = try self.parseStructLiteralFields();
                     const expr = try self.allocator.create(ast.Expr);
                     expr.* = .{ .struct_literal = .{
-                        .type_name = name.lexeme,
-                        .type_args = type_args,
+                        .type_path = .{
+                            .name = name.lexeme,
+                            .args = type_args,
+                            .token = name,
+                        },
                         .type_token = name,
                         .fields = fields,
                     } };
@@ -4987,21 +5277,22 @@ const Parser = struct {
 
     fn parseNewExpr(self: *Parser, token: lexer.Token) ParseError!*ast.Expr {
         if (!self.match(.l_bracket)) {
-            const type_token = try self.expect(.identifier, "expected type name after `new`");
-            const type_args = try self.parseTypeArgsForName(type_token);
-            errdefer {
-                for (type_args) |arg| arg.deinit(self.allocator);
-                self.allocator.free(type_args);
-            }
+            const chain = self.scanTypePathChain() orelse {
+                _ = try self.expect(.identifier, "expected type name after `new`");
+                return ParseError.ParseFailed;
+            };
+            const type_path = try self.parseTypePathPrefix(chain, chain.count);
+            var path_owned = true;
+            errdefer if (path_owned) type_path.deinit(self.allocator);
             _ = try self.expect(.l_brace, "expected `{` after `new` type");
             const fields = try self.parseStructLiteralFields();
             const expr = try self.allocator.create(ast.Expr);
             expr.* = .{ .new_owned = .{
-                .type_name = type_token.lexeme,
-                .type_args = type_args,
+                .type_path = type_path,
                 .type_token = token,
                 .fields = fields,
             } };
+            path_owned = false;
             return expr;
         }
 
