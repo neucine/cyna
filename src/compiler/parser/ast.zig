@@ -876,6 +876,8 @@ pub const Expr = union(enum) {
                 binary.right.destroy(allocator);
             },
             .call => |call| {
+                if (call.subject) |subject| subject.deinit(allocator);
+                if (call.subject_fallback) |fallback| fallback.destroy(allocator);
                 for (call.type_args) |arg| arg.deinit(allocator);
                 allocator.free(call.type_args);
                 for (call.args) |arg| arg.deinit(allocator);
@@ -889,7 +891,7 @@ pub const Expr = union(enum) {
                 allocator.free(call.args);
             },
             .function_expr => |function_expr| function_expr.deinit(allocator),
-            .enum_case => {},
+            .enum_case => |case| case.type_path.deinit(allocator),
             .union_case => |case| {
                 if (case.value) |value| value.destroy(allocator);
                 if (case.throw_message) |message| if (message.owns_text) allocator.free(message.text);
@@ -939,14 +941,12 @@ pub const Expr = union(enum) {
                 new_sparse.item_type.deinit(allocator);
             },
             .new_owned => |literal| {
-                for (literal.type_args) |arg| arg.deinit(allocator);
-                allocator.free(literal.type_args);
+                if (literal.type_path) |type_path| type_path.deinit(allocator);
                 for (literal.fields) |field| field.value.destroy(allocator);
                 allocator.free(literal.fields);
             },
             .struct_literal => |literal| {
-                for (literal.type_args) |arg| arg.deinit(allocator);
-                allocator.free(literal.type_args);
+                if (literal.type_path) |type_path| type_path.deinit(allocator);
                 for (literal.fields) |field| field.value.destroy(allocator);
                 allocator.free(literal.fields);
             },
@@ -1139,6 +1139,14 @@ pub const ComptimeExpr = struct {
 
 pub const Call = struct {
     owner: ?[]const u8,
+    /// A type subject for namespace and type-qualified protocol calls, such as
+    /// `WallTime.now()`, `time.WallTime.now()`, or `Box<i32>.make()`.
+    /// The subject is a type, never a runtime value.
+    subject: ?TypeName = null,
+    /// The value expression with the same spelling as `subject` but without
+    /// subject type arguments. It is used only when the leading name is a local
+    /// that shadows a module alias.
+    subject_fallback: ?*Expr = null,
     callee: []const u8,
     callee_token: lexer.Token,
     type_args: []TypeName,
@@ -1166,7 +1174,7 @@ pub const CallArg = struct {
 };
 
 pub const EnumCaseExpr = struct {
-    type_name: []const u8,
+    type_path: TypeName,
     case_name: []const u8,
     token: lexer.Token,
 };
@@ -1242,8 +1250,7 @@ pub const NewSparse = struct {
 };
 
 pub const StructLiteral = struct {
-    type_name: ?[]const u8,
-    type_args: []TypeName,
+    type_path: ?TypeName,
     type_token: lexer.Token,
     fields: []StructLiteralField,
 };
