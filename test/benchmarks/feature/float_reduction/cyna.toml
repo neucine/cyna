@@ -1,0 +1,6 @@
+name = "feature-float-reduction"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

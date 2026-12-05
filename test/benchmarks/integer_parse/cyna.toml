@@ -1,0 +1,6 @@
+name = "benchmark-integer-parse"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

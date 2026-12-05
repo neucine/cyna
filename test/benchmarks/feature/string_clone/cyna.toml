@@ -1,0 +1,6 @@
+name = "feature-string-clone"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

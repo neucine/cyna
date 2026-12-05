@@ -1,0 +1,6 @@
+name = "feature-dense-linear-lookup"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

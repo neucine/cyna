@@ -1,0 +1,6 @@
+name = "feature-result-narrowing"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

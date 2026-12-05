@@ -1,0 +1,6 @@
+name = "feature-map-linear-control"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

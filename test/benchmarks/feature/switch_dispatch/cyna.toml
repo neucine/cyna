@@ -1,0 +1,6 @@
+name = "feature-switch-dispatch"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

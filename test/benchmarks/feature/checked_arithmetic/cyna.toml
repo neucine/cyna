@@ -1,0 +1,6 @@
+name = "feature-checked_arithmetic"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

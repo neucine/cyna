@@ -1,0 +1,6 @@
+name = "feature-cast-narrowing"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"
