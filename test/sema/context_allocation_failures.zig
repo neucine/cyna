@@ -162,6 +162,64 @@ fn checkAllocationFailuresAtTail(
     }
 }
 
+/// Like `std.testing.checkAllAllocationFailures`, but grows the sweep when a
+/// run allocates more than the initial count. Process-wide caches can change
+/// the number of allocations after an earlier induced failure, so a fixed
+/// count would leave later allocation points untested.
+fn checkAllAllocationFailuresExhaustively(
+    backing_allocator: std.mem.Allocator,
+    comptime test_fn: anytype,
+    extra_args: anytype,
+) !void {
+    var total = x: {
+        var counting = std.testing.FailingAllocator.init(backing_allocator, .{});
+        try @call(.auto, test_fn, .{counting.allocator()} ++ extra_args);
+        break :x counting.alloc_index;
+    };
+    var fail_index: usize = 0;
+    while (fail_index < total) : (fail_index += 1) {
+        var failing = std.testing.FailingAllocator.init(backing_allocator, .{ .fail_index = fail_index });
+        const completed = @call(.auto, test_fn, .{failing.allocator()} ++ extra_args);
+        if (completed) |_| {
+            if (failing.allocated_bytes != failing.freed_bytes) {
+                std.debug.print(
+                    "leak at fail_index {d}: allocated {d} freed {d}\nallocation that was made to fail: {f}\n",
+                    .{
+                        fail_index,
+                        failing.allocated_bytes,
+                        failing.freed_bytes,
+                        std.debug.FormatStackTrace{
+                            .stack_trace = failing.getStackTrace(),
+                        },
+                    },
+                );
+                return error.MemoryLeakDetected;
+            }
+            if (failing.has_induced_failure) return error.SwallowedOutOfMemoryError;
+            total = @max(total, failing.alloc_index);
+        } else |err| switch (err) {
+            error.OutOfMemory => {
+                if (failing.allocated_bytes != failing.freed_bytes) {
+                    std.debug.print(
+                        "fail_index: {d}/{d}\nallocated bytes: {d}\nfreed bytes: {d}\nallocation that was made to fail: {f}\n",
+                        .{
+                            fail_index,
+                            total,
+                            failing.allocated_bytes,
+                            failing.freed_bytes,
+                            std.debug.FormatStackTrace{
+                                .stack_trace = failing.getStackTrace(),
+                            },
+                        },
+                    );
+                    return error.MemoryLeakDetected;
+                }
+            },
+            else => return err,
+        }
+    }
+}
+
 test "scalar string switch allocation failures release pattern text" {
     const source =
         \\fn classify(value: string): i32 {
@@ -189,7 +247,7 @@ test "projected global alias allocation failures release checked place paths" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "generic_shape_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "projected local reference allocation failures release checked field paths" {
@@ -1046,7 +1104,7 @@ test "catch resource alias inference releases allocation failures" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "catch_resource_alias_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "alias success return allocation failures release contextual carriers" {
