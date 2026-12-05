@@ -8685,10 +8685,7 @@ pub fn Owner(comptime host: anytype) type {
             try rejectBorrowedCallStateEscapes(context, path, program, current_module, globals, locals, static_call.args, method, concrete.params, concrete.args);
             try rejectProjectedTaskGroupConsumption(context, path, method, static_call);
 
-            const return_type = if (method.return_type) |return_type_name|
-                try parseTypeWithBindings(context, path, program, method.module_name, return_type_name, null, concrete.params, concrete.args)
-            else
-                try canonicalPrimitiveTypeId(context, .void);
+            const return_type = try resolvedFunctionReturnType(context, path, program, method, concrete.params, concrete.args);
             const owned_args = try args.toOwnedSlice(allocator);
             out.* = .{ .call = .{
                 .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, concrete.owner, concrete.name),
@@ -10509,6 +10506,7 @@ pub fn Owner(comptime host: anytype) type {
             }
             var generic_method_params: ?[]const ast.GenericParam = null;
             var generic_method_args: ?[]const semantic_types.GenericArgument = null;
+            var generic_method_return_type: ?semantic_types.TypeId = null;
             var owns_generic_method_bindings = false;
             var lowered_method_owner: ?[]const u8 = struct_name;
             var lowered_method_name: []const u8 = call.method;
@@ -10539,6 +10537,7 @@ pub fn Owner(comptime host: anytype) type {
                     lowered_method_name = concrete.name;
                     generic_method_params = concrete.params;
                     generic_method_args = concrete.args;
+                    generic_method_return_type = concrete.return_type_id;
                     owns_generic_method_bindings = concrete.owns_bindings;
                     break :blk resolved;
                 }
@@ -10606,6 +10605,7 @@ pub fn Owner(comptime host: anytype) type {
                 lowered_method_name = concrete.name;
                 generic_method_params = concrete.params;
                 generic_method_args = concrete.args;
+                generic_method_return_type = concrete.return_type_id;
                 owns_generic_method_bindings = concrete.owns_bindings;
             }
 
@@ -10645,13 +10645,10 @@ pub fn Owner(comptime host: anytype) type {
             else
                 try parseTypeWithBindings(context, path, program, method.module_name, method.params[0].type_name, null, &.{}, &.{});
             const hook_id = intrinsics.resolveSyntaxRole(method.syntax_role);
-            const return_type = if (method.return_type) |type_name|
-                if (generic_method_params) |params|
-                    try parseTypeWithBindings(context, path, program, method.module_name, type_name, null, params, generic_method_args.?)
-                else
-                    try parseTypeWithBindings(context, path, program, method.module_name, type_name, null, &.{}, &.{})
+            const return_type = generic_method_return_type orelse if (generic_method_params) |params|
+                try resolvedFunctionReturnType(context, path, program, method, params, generic_method_args.?)
             else
-                try canonicalPrimitiveTypeId(context, .void);
+                try resolvedFunctionReturnType(context, path, program, method, &.{}, &.{});
             if (concurrency.isOwnedSpawnMethod(method.module_name, method.owner, method.name)) {
                 const boundary_args = [_]ast.CallArg{ .{ .value = call.object }, call.args[0], call.args[1] };
                 try validateBoundaryArguments(context, allocator, path, program, current_module, globals, "TaskGroup", call.method, call.method_token, &boundary_args, method, generic_method_params, generic_method_args, .{
@@ -16985,7 +16982,7 @@ pub fn Owner(comptime host: anytype) type {
             // declarations keep a resolved value: generic return types depend on
             // active bindings and concrete calls publish checked SIR types.
             const key = maybeRegisteredDeclId(context, function.module_name, function.owner, function.name, .function);
-            const cacheable = function.type_params.len == 0;
+            const cacheable = function.type_params.len == 0 and params.len == 0;
             if (key) |id| {
                 if (context.return_resolutions.get(id)) |cached| return switch (cached) {
                     .resolved => |resolved| resolved,
@@ -17138,7 +17135,7 @@ pub fn Owner(comptime host: anytype) type {
                     const type_id = if (local.type_name) |type_name|
                         try parseTypeWithBindings(context, path, program, function.module_name, type_name, null, params, args)
                     else
-                        try inferredDirectCallType(context, path, program, function, params, args, locals.items, local.init);
+                        try inferredExprType(context, path, program, function, params, args, locals.items, local.init);
                     try locals.append(context.allocator, .{ .name = local.name, .type_id = type_id });
                 },
                 .discard => |value| try collectInferredErrorsInExpr(context, path, program, function, params, args, locals.items, value, errors),
@@ -17237,7 +17234,7 @@ pub fn Owner(comptime host: anytype) type {
                         const arm_expr = outer_case.body[0].yield.value orelse continue;
                         if (arm_expr.* != .@"switch" or !arm_expr.@"switch".catch_propagate_unmatched) continue;
                         const handler = arm_expr.@"switch";
-                        const source_type = (try inferredDirectCallType(context, path, program, function, params, args, locals, branch.value)) orelse blk: {
+                        const source_type = (try inferredExprType(context, path, program, function, params, args, locals, branch.value)) orelse blk: {
                             if (branch.value.* == .name) {
                                 const name = branch.value.name.text;
                                 var index = locals.len;
@@ -17324,42 +17321,7 @@ pub fn Owner(comptime host: anytype) type {
             }
         }
 
-        fn inferredDirectCallType(
-            context: *SemaContext,
-            path: []const u8,
-            program: ast.Program,
-            function: ast.Function,
-            params: []const ast.GenericParam,
-            args: []const semantic_types.GenericArgument,
-            locals: []const InferredLocalType,
-            expr: *ast.Expr,
-        ) SemaError!?semantic_types.TypeId {
-            if (expr.* != .call or expr.call.owner != null) return null;
-            const call = expr.call;
-            const callee = (try resolveAstFunction(context, program, function.module_name, call.owner, call.callee)) orelse return null;
-            if (callee.decl.type_params.len == 0) return try resolvedFunctionReturnType(context, path, program, callee.decl, &.{}, &.{});
-            const resolved_args = if (call.type_args.len != 0) blk: {
-                if (call.type_args.len != callee.decl.type_params.len) return null;
-                const explicit = try context.allocator.alloc(semantic_types.GenericArgument, call.type_args.len);
-                errdefer context.allocator.free(explicit);
-                for (call.type_args, callee.decl.type_params, 0..) |arg, param, i| {
-                    explicit[i] = try resolveGenericArgument(context, path, program, function.module_name, arg, param, null, params, args, 0);
-                }
-                break :blk explicit;
-            } else blk: {
-                if (call.args.len != callee.decl.params.len) return null;
-                const actual = try context.allocator.alloc(struct { type_id: semantic_types.TypeId }, call.args.len);
-                defer context.allocator.free(actual);
-                for (call.args, actual) |arg, *slot| {
-                    slot.type_id = (try inferredAstArgumentType(context, path, program, function, params, args, locals, arg.value)) orelse return null;
-                }
-                break :blk try inferGenericArgsFromCall(context, path, program, function.module_name, callee.decl, actual, null);
-            };
-            defer context.allocator.free(resolved_args);
-            return try resolvedFunctionReturnType(context, path, program, callee.decl, callee.decl.type_params, resolved_args);
-        }
-
-        fn inferredAstArgumentType(
+        fn inferredExprType(
             context: *SemaContext,
             path: []const u8,
             program: ast.Program,
@@ -17374,22 +17336,529 @@ pub fn Owner(comptime host: anytype) type {
                 .bool => try canonicalPrimitiveTypeId(context, .bool),
                 .string => try canonicalPrimitiveTypeId(context, .string),
                 .float => try canonicalFloatTypeId(context, "f64"),
-                .cast => |cast| if (cast.fallible) null else try parseTypeWithBindings(context, path, program, function.module_name, cast.target, null, params, args),
-                .name => |name| blk: {
-                    var i = locals.len;
-                    while (i > 0) {
-                        i -= 1;
-                        if (std.mem.eql(u8, locals[i].name, name.text)) break :blk locals[i].type_id;
-                    }
-                    for (function.params) |param| {
-                        if (std.mem.eql(u8, param.name, name.text))
-                            break :blk try parseTypeWithBindings(context, path, program, function.module_name, param.type_name, null, params, args);
-                    }
-                    break :blk null;
+                .name => try inferredNameType(context, path, program, function, params, args, locals, expr.name),
+                .unary => |unary| switch (unary.op) {
+                    .not => try canonicalPrimitiveTypeId(context, .bool),
+                    .bit_not, .negate, .take => try inferredExprType(context, path, program, function, params, args, locals, unary.expr),
                 },
-                .call => try inferredDirectCallType(context, path, program, function, params, args, locals, expr),
+                .deref => |deref| blk: {
+                    const operand_type = (try inferredExprType(context, path, program, function, params, args, locals, deref.expr)) orelse break :blk null;
+                    break :blk switch (canonicalTypeNode(context, operand_type).*) {
+                        .ref_ => |reference| reference.target,
+                        .raw => |raw| raw.target,
+                        .owned => |target| target,
+                        else => null,
+                    };
+                },
+                .address_of => |address| blk: {
+                    const operand_type = (try inferredExprType(context, path, program, function, params, args, locals, address.expr)) orelse break :blk null;
+                    break :blk try canonicalRefTypeId(context, operand_type);
+                },
+                .is_test => try canonicalPrimitiveTypeId(context, .bool),
+                .cast => |cast| if (cast.fallible)
+                    null
+                else
+                    try parseTypeWithBindings(context, path, program, function.module_name, cast.target, null, params, args),
+                .@"comptime" => |comptime_expr| try inferredExprType(context, path, program, function, params, args, locals, comptime_expr.expr),
+                .@"try" => |try_expr| blk: {
+                    const operand_type = (try inferredExprType(context, path, program, function, params, args, locals, try_expr.expr)) orelse break :blk null;
+                    const node = canonicalTypeNode(context, operand_type);
+                    break :blk if (node.* == .result) node.result.ok else null;
+                },
+                .field => |field| blk: {
+                    const object_type = (try inferredExprType(context, path, program, function, params, args, locals, field.object)) orelse break :blk null;
+                    const unwrapped_ref = if (canonicalTypeKind(context, object_type) == .ref)
+                        canonicalRefTarget(context, object_type)
+                    else
+                        object_type;
+                    const base_type = canonicalUnwrapOwned(context, unwrapped_ref);
+                    if (canonicalTypeKind(context, base_type) != .@"struct") break :blk null;
+                    const resolved = (try typeStructFieldOrNull(context, path, program, function.module_name, base_type, field.field)) orelse break :blk null;
+                    break :blk resolved.field_type_id;
+                },
+                .index => |index| blk: {
+                    const object_type = (try inferredExprType(context, path, program, function, params, args, locals, index.object)) orelse break :blk null;
+                    const item_type = if (canonicalTypeKind(context, object_type) == .slice)
+                        canonicalTypeNode(context, object_type).slice.item
+                    else if (try type_resolution.typeIndexAccessRole(typeConstructionContext(context), object_type)) |role|
+                        role.value_type_id
+                    else
+                        break :blk null;
+                    break :blk item_type;
+                },
+                .call => |call| try inferredCallType(context, path, program, function, params, args, locals, call),
+                .method_call => |call| try inferredMethodCallType(context, path, program, function, params, args, locals, call),
+                .enum_case => |case| try parseTypeWithBindings(context, path, program, function.module_name, case.type_path, null, params, args),
+                .struct_literal, .new_owned => |literal| if (literal.type_path) |type_path|
+                    try parseTypeWithBindings(context, path, program, function.module_name, type_path, null, params, args)
+                else
+                    null,
                 else => null,
             };
+        }
+
+        fn inferredNameType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            name: ast.Name,
+        ) SemaError!?semantic_types.TypeId {
+            var i = locals.len;
+            while (i > 0) {
+                i -= 1;
+                if (std.mem.eql(u8, locals[i].name, name.text)) return locals[i].type_id;
+            }
+            for (function.params) |param| {
+                if (!std.mem.eql(u8, param.name, name.text)) continue;
+                return try parseTypeWithBindings(context, path, program, function.module_name, param.type_name, null, params, args);
+            }
+            return null;
+        }
+
+        fn inferredCallType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            call: ast.Call,
+        ) SemaError!?semantic_types.TypeId {
+            if (call.subject) |subject| {
+                if (call.subject_fallback) |fallback| {
+                    if (subject.module_name != null) {
+                        const leading_name = subjectLeadingName(subject);
+                        if (leading_name) |name| {
+                            if (hasInferredValue(locals, function, name)) {
+                                return inferredMethodCallType(context, path, program, function, params, args, locals, .{
+                                    .object = fallback,
+                                    .method = call.callee,
+                                    .method_token = call.callee_token,
+                                    .type_args = call.type_args,
+                                    .args = call.args,
+                                });
+                            }
+                        }
+                    }
+                }
+                return inferredStaticTypeSubjectCallType(context, path, program, function, params, args, locals, call, subject);
+            }
+            const callee = (try resolveAstFunction(context, program, function.module_name, call.owner, call.callee)) orelse return null;
+            return inferredResolvedCallType(context, path, program, function, params, args, locals, call, callee);
+        }
+
+        fn inferredResolvedCallType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            call: ast.Call,
+            callee: ResolvedAstFunction,
+        ) SemaError!?semantic_types.TypeId {
+            return inferredParameterizedCallType(
+                context,
+                path,
+                program,
+                function,
+                params,
+                args,
+                locals,
+                call,
+                callee.decl,
+                callee.decl.params,
+                callee.generic_params,
+                callee.generic_args,
+            );
+        }
+
+        fn inferredMethodCallType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            call: ast.MethodCall,
+        ) SemaError!?semantic_types.TypeId {
+            if (call.object.* == .name and !hasInferredValue(locals, function, call.object.name.text)) {
+                if (findImportedModulePath(program, function.module_name, call.object.name.text)) |module_name| {
+                    return inferredResolvedCallType(context, path, program, function, params, args, locals, .{
+                        .owner = module_name,
+                        .callee = call.method,
+                        .callee_token = call.method_token,
+                        .type_args = call.type_args,
+                        .args = call.args,
+                    }, (try resolveAstFunction(context, program, function.module_name, module_name, call.method)) orelse return null);
+                }
+            }
+
+            const object_type = (try inferredExprType(context, path, program, function, params, args, locals, call.object)) orelse return null;
+            const nominal_receiver = normalizedStructReceiverType(context, object_type);
+            const protocol_receiver = if (canonicalTypeKind(context, object_type) == .ref)
+                canonicalRefTarget(context, object_type)
+            else
+                object_type;
+
+            if (nominal_receiver) |receiver_type| {
+                if (findCanonicalStructMethod(context, program, function.module_name, receiver_type, call.method)) |method| {
+                    const bindings = inferredReceiverGenericBindings(context, program, receiver_type);
+                    return inferredParameterizedCallType(
+                        context,
+                        path,
+                        program,
+                        function,
+                        params,
+                        args,
+                        locals,
+                        .{
+                            .owner = null,
+                            .callee = call.method,
+                            .callee_token = call.method_token,
+                            .type_args = call.type_args,
+                            .args = call.args,
+                        },
+                        method,
+                        method.params[1..],
+                        if (bindings) |value| value.params else null,
+                        if (bindings) |value| value.args else null,
+                    );
+                }
+            }
+
+            const resolved = (try protocols.resolveProtocolMethodForType(
+                SemaContext,
+                context,
+                path,
+                program,
+                nominal_receiver orelse protocol_receiver,
+                call.method,
+                call.method_token,
+                null,
+                null,
+            )) orelse return null;
+            return inferredParameterizedCallType(
+                context,
+                path,
+                program,
+                function,
+                params,
+                args,
+                locals,
+                .{
+                    .owner = null,
+                    .callee = call.method,
+                    .callee_token = call.method_token,
+                    .type_args = call.type_args,
+                    .args = call.args,
+                },
+                resolved.decl,
+                resolved.decl.params[1..],
+                resolved.generic_params,
+                resolved.generic_args,
+            );
+        }
+
+        fn inferredStaticTypeSubjectCallType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            call: ast.Call,
+            subject: ast.TypeName,
+        ) SemaError!?semantic_types.TypeId {
+            var base_params: ?[]const ast.GenericParam = null;
+            var base_args: ?[]const semantic_types.GenericArgument = null;
+            var parsed_subject: ?semantic_types.TypeId = null;
+
+            parsed_subject = try inferredTypeNameType(context, path, program, function, params, args, subject);
+            if (parsed_subject) |subject_type| {
+                const bindings = inferredReceiverGenericBindings(context, program, subject_type);
+                if (bindings) |value| {
+                    base_params = value.params;
+                    base_args = value.args;
+                }
+            }
+
+            const base_decl = if (parsed_subject) |subject_type|
+                canonicalBaseStructDecl(context, program, subject_type)
+            else
+                genericSubjectDecl(context, program, function.module_name, subject);
+            if (base_decl) |decl| {
+                var method: ?ast.Function = null;
+                for (decl.methods) |candidate| {
+                    if (!std.mem.eql(u8, candidate.name, call.callee)) continue;
+                    if (!canAccessDecl(context, function.module_name, candidate.module_name, candidate.is_pub)) return null;
+                    method = candidate;
+                    break;
+                }
+                if (method) |decl_method| {
+                    if (base_params == null and decl.type_params.len != 0 and subject.args.len == 0) {
+                        const inferred_base_args = try inferredGenericArguments(
+                            context,
+                            path,
+                            program,
+                            function,
+                            params,
+                            args,
+                            locals,
+                            decl.type_params,
+                            decl_method.params,
+                            &.{},
+                            call.args,
+                        ) orelse return null;
+                        defer context.allocator.free(inferred_base_args);
+                        return inferredParameterizedCallTypeUsingOwnedBase(
+                            context,
+                            path,
+                            program,
+                            function,
+                            params,
+                            args,
+                            locals,
+                            call,
+                            decl_method,
+                            decl_method.params,
+                            decl.type_params,
+                            inferred_base_args,
+                        );
+                    }
+                    return inferredParameterizedCallType(
+                        context,
+                        path,
+                        program,
+                        function,
+                        params,
+                        args,
+                        locals,
+                        call,
+                        decl_method,
+                        decl_method.params,
+                        base_params,
+                        base_args,
+                    );
+                }
+            }
+
+            if (parsed_subject) |subject_type| {
+                const resolved = (try protocols.resolveProtocolMethodForType(
+                    SemaContext,
+                    context,
+                    path,
+                    program,
+                    subject_type,
+                    call.callee,
+                    call.callee_token,
+                    null,
+                    null,
+                )) orelse return null;
+                return inferredParameterizedCallType(
+                    context,
+                    path,
+                    program,
+                    function,
+                    params,
+                    args,
+                    locals,
+                    call,
+                    resolved.decl,
+                    resolved.decl.params,
+                    resolved.generic_params,
+                    resolved.generic_args,
+                );
+            }
+            return null;
+        }
+
+        fn inferredTypeNameType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            type_name: ast.TypeName,
+        ) SemaError!?semantic_types.TypeId {
+            const saved_diagnostics = context.diagnostic_context;
+            context.diagnostic_context = diagnostics.Context.discarded();
+            defer context.diagnostic_context = saved_diagnostics;
+            return parseTypeWithBindings(context, path, program, function.module_name, type_name, null, params, args) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => null,
+            };
+        }
+
+        const InferredGenericBindings = struct {
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+        };
+
+        fn inferredReceiverGenericBindings(
+            context: *SemaContext,
+            program: ast.Program,
+            receiver_type: semantic_types.TypeId,
+        ) ?InferredGenericBindings {
+            const node = canonicalTypeNode(context, receiver_type);
+            if (node.* != .generic_instance) return null;
+            const decl = canonicalBaseStructDecl(context, program, receiver_type) orelse return null;
+            if (decl.type_params.len != node.generic_instance.args.len) return null;
+            return .{
+                .params = decl.type_params,
+                .args = node.generic_instance.args,
+            };
+        }
+
+        fn inferredParameterizedCallType(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            call: ast.Call,
+            callee: ast.Function,
+            pattern_params: []const ast.Param,
+            base_params: ?[]const ast.GenericParam,
+            base_args: ?[]const semantic_types.GenericArgument,
+        ) SemaError!?semantic_types.TypeId {
+            var owned_base_args: ?[]semantic_types.GenericArgument = null;
+            if (base_args) |bindings| owned_base_args = context.allocator.dupe(semantic_types.GenericArgument, bindings) catch return error.OutOfMemory;
+            defer if (owned_base_args) |bindings| context.allocator.free(bindings);
+            return inferredParameterizedCallTypeUsingOwnedBase(
+                context,
+                path,
+                program,
+                function,
+                params,
+                args,
+                locals,
+                call,
+                callee,
+                pattern_params,
+                base_params,
+                owned_base_args orelse &.{},
+            );
+        }
+
+        fn inferredParameterizedCallTypeUsingOwnedBase(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            call: ast.Call,
+            callee: ast.Function,
+            pattern_params: []const ast.Param,
+            base_params: ?[]const ast.GenericParam,
+            base_args: []const semantic_types.GenericArgument,
+        ) SemaError!?semantic_types.TypeId {
+            var resolved_params: []const ast.GenericParam = base_params orelse &.{};
+            var resolved_args: []const semantic_types.GenericArgument = base_args;
+            var owned_combined_params: ?[]ast.GenericParam = null;
+            var owned_combined_args: ?[]semantic_types.GenericArgument = null;
+            defer {
+                if (owned_combined_params) |value| context.allocator.free(value);
+                if (owned_combined_args) |value| context.allocator.free(value);
+            }
+
+            if (callee.type_params.len != 0) {
+                const method_args = (try inferredGenericArguments(
+                    context,
+                    path,
+                    program,
+                    function,
+                    params,
+                    args,
+                    locals,
+                    callee.type_params,
+                    pattern_params,
+                    call.type_args,
+                    call.args,
+                )) orelse return null;
+                defer context.allocator.free(method_args);
+
+                const combined_params = try generics.combineGenericParams(SemaContext, context, path, resolved_params, callee.type_params);
+                errdefer context.allocator.free(combined_params);
+                const combined_args = try generics.combineGenericArgs(SemaContext, context, resolved_args, method_args);
+                errdefer context.allocator.free(combined_args);
+                owned_combined_params = combined_params;
+                owned_combined_args = combined_args;
+                resolved_params = combined_params;
+                resolved_args = combined_args;
+            }
+
+            return try resolvedFunctionReturnType(context, path, program, callee, resolved_params, resolved_args);
+        }
+
+        fn inferredGenericArguments(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            function: ast.Function,
+            params: []const ast.GenericParam,
+            args: []const semantic_types.GenericArgument,
+            locals: []const InferredLocalType,
+            generic_params: []const ast.GenericParam,
+            pattern_params: []const ast.Param,
+            explicit_type_args: []const ast.TypeName,
+            actual_args: []const ast.CallArg,
+        ) SemaError!?[]semantic_types.GenericArgument {
+            if (explicit_type_args.len != 0) {
+                if (explicit_type_args.len != generic_params.len) return null;
+                const resolved = try context.allocator.alloc(semantic_types.GenericArgument, explicit_type_args.len);
+                errdefer context.allocator.free(resolved);
+                for (explicit_type_args, generic_params, 0..) |arg, param, i| {
+                    resolved[i] = try resolveGenericArgument(context, path, program, function.module_name, arg, param, null, params, args, 0);
+                }
+                return resolved;
+            }
+            if (pattern_params.len != actual_args.len) return null;
+
+            const inferred = try context.allocator.alloc(?semantic_types.GenericArgument, generic_params.len);
+            defer context.allocator.free(inferred);
+            @memset(inferred, null);
+            for (pattern_params, actual_args) |pattern_param, actual| {
+                const actual_type = (try inferredExprType(context, path, program, function, params, args, locals, actual.value)) orelse return null;
+                try unifyGenericBinding(context, path, program, function.module_name, pattern_param.type_name, actual_type, generic_params, inferred);
+            }
+
+            const resolved = try context.allocator.alloc(semantic_types.GenericArgument, generic_params.len);
+            errdefer context.allocator.free(resolved);
+            for (generic_params, inferred, 0..) |_, maybe_arg, i| {
+                resolved[i] = maybe_arg orelse return null;
+            }
+            return resolved;
+        }
+
+        fn hasInferredLocal(locals: []const InferredLocalType, name: []const u8) bool {
+            var i = locals.len;
+            while (i > 0) {
+                i -= 1;
+                if (std.mem.eql(u8, locals[i].name, name)) return true;
+            }
+            return false;
+        }
+
+        fn hasInferredValue(locals: []const InferredLocalType, function: ast.Function, name: []const u8) bool {
+            if (hasInferredLocal(locals, name)) return true;
+            for (function.params) |param| {
+                if (std.mem.eql(u8, param.name, name)) return true;
+            }
+            return false;
         }
 
         fn collectDirectTryError(
@@ -17405,44 +17874,13 @@ pub fn Owner(comptime host: anytype) type {
             errors: *std.ArrayListUnmanaged(semantic_types.TypeId),
         ) SemaError!void {
             const operator: []const u8 = if (token.tag == .bang) "`!`" else "`try`";
-            if (operand.* == .name) {
-                const name = operand.name.text;
-                var i = locals.len;
-                while (i > 0) {
-                    i -= 1;
-                    if (!std.mem.eql(u8, locals[i].name, name)) continue;
-                    if (locals[i].type_id) |type_id| {
-                        const node = canonicalTypeNode(context, type_id);
-                        if (node.* == .result and (canonicalTypeKind(context, node.result.err) == .@"enum" or canonicalTypeKind(context, node.result.err) == .@"union")) {
-                            try appendInferredError(context, errors, node.result.err);
-                            return;
-                        }
-                    }
-                    try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
-                    return SemaError.SemanticFailed;
-                }
-                for (function.params) |param| {
-                    if (!std.mem.eql(u8, param.name, name)) continue;
-                    const result_type = try parseTypeWithBindings(context, path, program, function.module_name, param.type_name, null, params, args);
-                    const node = canonicalTypeNode(context, result_type);
-                    if (node.* != .result or (canonicalTypeKind(context, node.result.err) != .@"enum" and canonicalTypeKind(context, node.result.err) != .@"union")) break;
-                    try appendInferredError(context, errors, node.result.err);
-                    return;
-                }
-                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
-                return SemaError.SemanticFailed;
-            }
-            if (operand.* != .call or operand.call.owner != null) {
-                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
-                return SemaError.SemanticFailed;
-            }
-            const result_type = (try inferredDirectCallType(context, path, program, function, params, args, locals, operand)) orelse {
+            const result_type = (try inferredExprType(context, path, program, function, params, args, locals, operand)) orelse {
                 try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                 return SemaError.SemanticFailed;
             };
             const node = canonicalTypeNode(context, result_type);
             if (node.* != .result or (canonicalTypeKind(context, node.result.err) != .@"enum" and canonicalTypeKind(context, node.result.err) != .@"union")) {
-                try context.diagnostic_context.emitToken(path, token, "inferred `T!` currently requires a {s} callee with an enum or enum-union error type", .{operator});
+                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                 return SemaError.SemanticFailed;
             }
             try appendInferredError(context, errors, node.result.err);

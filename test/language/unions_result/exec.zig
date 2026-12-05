@@ -222,6 +222,172 @@ test "bare bang infers direct throw and try enum errors" {
     try expectNamedNative("inferred_bang_enum_errors", source, 23);
 }
 
+test "bare bang resolves associated, instance, protocol, and generic calls" {
+    const source =
+        \\enum Failure { bad = 7; }
+        \\
+        \\struct Widget {
+        \\    value: i32;
+        \\
+        \\    fn make(value: i32): Widget!Failure {
+        \\        return Widget { value: value };
+        \\    }
+        \\
+        \\    fn read(self: &const Widget): i32!Failure {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\protocol Readable {
+        \\    fn checked_read(self: &const Self): i32!Failure;
+        \\}
+        \\
+        \\impl Widget: Readable {
+        \\    fn checked_read(self: &const Widget): i32!Failure {
+        \\        return self.value + 1;
+        \\    }
+        \\}
+        \\
+        \\protocol Factory {
+        \\    fn build(value: i32): Widget!Failure;
+        \\}
+        \\
+        \\impl Widget: Factory {
+        \\    fn build(value: i32): Widget!Failure {
+        \\        return Widget { value: value };
+        \\    }
+        \\}
+        \\
+        \\struct Box<T> {
+        \\    value: T;
+        \\
+        \\    fn get(self: &const Box<T>): T!Failure {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\struct Pair {
+        \\    base: i32;
+        \\
+        \\    fn pick<T>(self: &const Pair, value: T): T!Failure {
+        \\        if self.base == 0 { throw Failure.bad; }
+        \\        return value;
+        \\    }
+        \\}
+        \\
+        \\fn associated(): i32! {
+        \\    const widget = Widget.make(10)!;
+        \\    return widget.read()! + widget.checked_read()!;
+        \\}
+        \\
+        \\fn through_local(): i32! {
+        \\    const result = Widget.make(20);
+        \\    const widget = result!;
+        \\    return widget.read()!;
+        \\}
+        \\
+        \\fn generic_receiver(): i32! {
+        \\    const box = Box<i32> { value: 30 };
+        \\    return box.get()!;
+        \\}
+        \\
+        \\fn generic_method(): i32! {
+        \\    const pair = Pair { base: 1 };
+        \\    return pair.pick<i32>(40)!;
+        \\}
+        \\
+        \\fn associated_protocol(): i32! {
+        \\    const widget = Widget.build(50)!;
+        \\    return widget.value;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const a = associated() catch (code) { yield 100; };
+        \\    const b = through_local() catch (code) { yield 200; };
+        \\    const c = generic_receiver() catch (code) { yield 300; };
+        \\    const d = generic_method() catch (code) { yield 400; };
+        \\    const e = associated_protocol() catch (code) { yield 500; };
+        \\    return a + b + c + d + e;
+        \\}
+    ;
+    try expectNamedNative("inferred_bang_call_shapes", source, 161);
+}
+
+test "bare bang composes inferred method errors" {
+    const source =
+        \\enum Failure { bad = 7; }
+        \\
+        \\struct Widget {
+        \\    value: i32;
+        \\
+        \\    fn make(value: i32): Widget! {
+        \\        if value == 0 { throw Failure.bad; }
+        \\        return Widget { value: value };
+        \\    }
+        \\
+        \\    fn derived(self: &const Widget, value: i32): Widget! {
+        \\        if self.value == 0 { throw Failure.bad; }
+        \\        return Widget { value: value };
+        \\    }
+        \\
+        \\    fn read(self: &const Widget): i32! {
+        \\        if self.value == 0 { throw Failure.bad; }
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\fn associated(): i32! {
+        \\    const widget = Widget.make(1)!;
+        \\    return widget.read()!;
+        \\}
+        \\
+        \\fn instance(): i32! {
+        \\    const base = Widget { value: 1 };
+        \\    const widget = base.derived(2)!;
+        \\    return widget.read()!;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const a = associated() catch (code) { return 7; };
+        \\    const b = instance() catch (code) { return 8; };
+        \\    return a + b;
+        \\}
+    ;
+    try expectNamedNative("inferred_method_error_chain", source, 3);
+}
+
+test "bare bang stores inferred method returns per generic receiver" {
+    const source =
+        \\enum Failure { bad = 7; }
+        \\
+        \\struct Box<T> {
+        \\    value: T;
+        \\
+        \\    fn get(self: &const Box<T>, fail: bool): T! {
+        \\        if fail { throw Failure.bad; }
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\fn int_box(): i32! {
+        \\    const box = Box<i32> { value: 1 };
+        \\    return box.get(false)!;
+        \\}
+        \\
+        \\fn wide_box(): i64! {
+        \\    const box = Box<i64> { value: 2 };
+        \\    return box.get(false)!;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const a = int_box() catch (code) { return 1; };
+        \\    const b = wide_box() catch (code) { return 2; };
+        \\    return (a as i32) + (b as i32);
+        \\}
+    ;
+    try expectNamedNative("inferred_method_generic_receiver", source, 3);
+}
+
 test "bare bang infers error after concrete generic specialization" {
     const source =
         \\enum Failure { bad; }

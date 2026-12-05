@@ -217,6 +217,220 @@ test "bang inference rejects unresolved error sources" {
         \\fn main(): i32 { return 0; }
     ;
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "inferred_local_try", operand, "cannot infer `T!` error type from this `try` operand");
+
+    const indirect =
+        \\enum Failure { bad; }
+        \\fn run(callback: fn(): i32!Failure): i32! { return callback()!; }
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "inferred_indirect_try", indirect, "cannot infer `T!` error type from this `!` operand");
+}
+
+test "bang inference resolves associated, instance, protocol, and generic calls" {
+    const source =
+        \\enum Failure { bad = 7; }
+        \\
+        \\struct Widget {
+        \\    value: i32;
+        \\
+        \\    fn make(value: i32): Widget!Failure {
+        \\        return Widget { value: value };
+        \\    }
+        \\
+        \\    fn read(self: &const Widget): i32!Failure {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\protocol Readable {
+        \\    fn checked_read(self: &const Self): i32!Failure;
+        \\}
+        \\
+        \\impl Widget: Readable {
+        \\    fn checked_read(self: &const Widget): i32!Failure {
+        \\        return self.value + 1;
+        \\    }
+        \\}
+        \\
+        \\protocol Factory {
+        \\    fn build(value: i32): Widget!Failure;
+        \\}
+        \\
+        \\impl Widget: Factory {
+        \\    fn build(value: i32): Widget!Failure {
+        \\        return Widget { value: value };
+        \\    }
+        \\}
+        \\
+        \\struct Box<T> {
+        \\    value: T;
+        \\
+        \\    fn get(self: &const Box<T>): T!Failure {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\struct Pair {
+        \\    base: i32;
+        \\
+        \\    fn pick<T>(self: &const Pair, value: T): T!Failure {
+        \\        if self.base == 0 { throw Failure.bad; }
+        \\        return value;
+        \\    }
+        \\}
+        \\
+        \\fn associated(): i32! {
+        \\    const widget = Widget.make(10)!;
+        \\    return widget.read()! + widget.checked_read()!;
+        \\}
+        \\
+        \\fn through_local(): i32! {
+        \\    const result = Widget.make(20);
+        \\    const widget = result!;
+        \\    return widget.read()!;
+        \\}
+        \\
+        \\fn generic_receiver(): i32! {
+        \\    const box = Box<i32> { value: 30 };
+        \\    return box.get()!;
+        \\}
+        \\
+        \\fn generic_method(): i32! {
+        \\    const pair = Pair { base: 1 };
+        \\    return pair.pick<i32>(40)!;
+        \\}
+        \\
+        \\fn associated_protocol(): i32! {
+        \\    const widget = Widget.build(50)!;
+        \\    return widget.value;
+        \\}
+        \\
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "inferred_bang_call_shapes", source);
+}
+
+test "bang inference resolves qualified std.time associated calls" {
+    const source =
+        \\import std.time;
+        \\import { WallTime } from std.time;
+        \\
+        \\fn named(): i64! {
+        \\    const value = WallTime.now()!;
+        \\    return value.unix_seconds();
+        \\}
+        \\
+        \\fn qualified(): i64! {
+        \\    const value = time.WallTime.now()!;
+        \\    return value.unix_seconds();
+        \\}
+        \\
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "inferred_bang_std_time_calls", source);
+}
+
+test "bang inference resolves projected receivers and inferred generic arguments" {
+    const source =
+        \\enum Failure { bad = 7; }
+        \\
+        \\struct Inner {
+        \\    value: i32;
+        \\
+        \\    fn read(self: &const Inner): i32!Failure {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\struct Outer {
+        \\    inner: Inner;
+        \\}
+        \\
+        \\struct Thing {
+        \\    value: i32;
+        \\}
+        \\
+        \\struct Holder {
+        \\    base: i32;
+        \\
+        \\    fn pick<T>(self: &const Holder, value: T): T! {
+        \\        if self.base == 0 { throw Failure.bad; }
+        \\        return value;
+        \\    }
+        \\}
+        \\
+        \\protocol Readable {
+        \\    fn checked_read(self: &const Self): i32!Failure;
+        \\}
+        \\
+        \\impl Inner: Readable {
+        \\    fn checked_read(self: &const Inner): i32!Failure {
+        \\        return self.value + 1;
+        \\    }
+        \\}
+        \\
+        \\protocol Factory {
+        \\    fn build(value: i32): Thing!Failure;
+        \\}
+        \\
+        \\impl Thing: Factory {
+        \\    fn build(value: i32): Thing!Failure {
+        \\        return Thing { value: value };
+        \\    }
+        \\}
+        \\
+        \\fn identity<T>(value: T): T!Failure {
+        \\    return value;
+        \\}
+        \\
+        \\fn field_receiver(outer: Outer): i32! {
+        \\    return outer.inner.read()!;
+        \\}
+        \\
+        \\fn index_receiver(items: [2]Inner): i32! {
+        \\    return items[0].read()!;
+        \\}
+        \\
+        \\fn protocol_receiver<T: Readable>(value: &const T): i32! {
+        \\    return value.checked_read()!;
+        \\}
+        \\
+        \\fn generic_method(value: i32): i32! {
+        \\    const holder = Holder { base: 1 };
+        \\    return holder.pick<i32>(value)!;
+        \\}
+        \\
+        \\fn unary_arg(value: i32): i32! {
+        \\    return identity(-value)!;
+        \\}
+        \\
+        \\fn cast_arg(value: i32): i64! {
+        \\    return identity(value as i64)!;
+        \\}
+        \\
+        \\fn field_arg(value: Thing): i32! {
+        \\    return identity(value.value)!;
+        \\}
+        \\
+        \\fn index_arg(items: [2]i32): i32! {
+        \\    return identity(items[1])!;
+        \\}
+        \\
+        \\fn method_arg(value: Inner): i32! {
+        \\    return identity(value.read()!)!;
+        \\}
+        \\
+        \\fn struct_arg(): Thing! {
+        \\    return identity(Thing { value: 1 })!;
+        \\}
+        \\
+        \\fn protocol_associated<T: Factory>(): Thing! {
+        \\    return T.build(7)!;
+        \\}
+        \\
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "inferred_bang_projected_calls", source);
 }
 
 test "bang inference merges propagated union carriers" {

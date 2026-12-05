@@ -889,6 +889,7 @@ pub const ResolvedMethodInstantiation = struct {
     params: []const ast.GenericParam,
     args: []const semantic_types.GenericArgument,
     owns_bindings: bool,
+    return_type_id: ?semantic_types.TypeId = null,
 };
 
 /// Settle a method call against its struct owner: resolve explicit or inferred
@@ -936,6 +937,7 @@ pub const instantiation = struct {
                             .params = base_params,
                             .args = base_args,
                             .owns_bindings = false,
+                            .return_type_id = concrete.return_type_id,
                         };
                     }
                     return .{
@@ -968,6 +970,7 @@ pub const instantiation = struct {
                     .params = combined_params,
                     .args = combined_args,
                     .owns_bindings = true,
+                    .return_type_id = concrete.return_type_id,
                 };
             }
 
