@@ -183,3 +183,124 @@ test "check command defaults to source excerpts" {
         },
     }
 }
+
+test "legacy try compiles and reports one deprecation warning" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
+        \\enum Fault { bad; }
+        \\fn fail(): i32!Fault { throw Fault.bad; }
+        \\fn run(): i32!Fault { return try fail(); }
+        \\fn main(): i32 { return 0; }
+        \\
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+
+    const check_api = @import("check_api");
+    var outcome = try check_api.check.checkCommand(std.testing.allocator, source_path, .{});
+    defer outcome.deinit(std.testing.allocator);
+    switch (outcome) {
+        .success => |success| {
+            try std.testing.expect(success.function_count != 0);
+            try std.testing.expectEqual(
+                @as(usize, 1),
+                std.mem.count(u8, success.warnings, "prefix `try` is deprecated"),
+            );
+            try std.testing.expect(std.mem.indexOf(u8, success.warnings, "warning[W-") != null);
+        },
+        .reported_failure => |text| {
+            std.debug.print("{s}", .{text});
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+test "postfix bang does not warn" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
+        \\enum Fault { bad; }
+        \\fn fail(): i32!Fault { throw Fault.bad; }
+        \\fn run(): i32!Fault { return fail()!; }
+        \\fn main(): i32 { return 0; }
+        \\
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+
+    const check_api = @import("check_api");
+    var outcome = try check_api.check.checkCommand(std.testing.allocator, source_path, .{});
+    defer outcome.deinit(std.testing.allocator);
+    switch (outcome) {
+        .success => |success| {
+            try std.testing.expect(success.function_count != 0);
+            try std.testing.expectEqual(@as(usize, 0), success.warnings.len);
+        },
+        .reported_failure => |text| {
+            std.debug.print("{s}", .{text});
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+test "bundled std sources do not warn about their own prefix try" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
+        \\import std.time;
+        \\
+        \\fn main(): i32 {
+        \\    return 0;
+        \\}
+        \\
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+
+    const check_api = @import("check_api");
+    var outcome = try check_api.check.checkCommand(std.testing.allocator, source_path, .{});
+    defer outcome.deinit(std.testing.allocator);
+    switch (outcome) {
+        .success => |success| {
+            try std.testing.expectEqual(@as(usize, 0), success.warnings.len);
+        },
+        .reported_failure => |text| {
+            std.debug.print("{s}", .{text});
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+test "successful check command prints the deprecation warning and still passes" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
+        \\enum Fault { bad; }
+        \\fn fail(): i32!Fault { throw Fault.bad; }
+        \\fn run(): i32!Fault { return try fail(); }
+        \\fn main(): i32 { return 0; }
+        \\
+    });
+
+    const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(source_path);
+
+    const result = try compat.runProcess(std.testing.allocator, .{
+        .argv = &.{ "zig", "build", "run", "--", "check", source_path },
+    });
+    defer {
+        std.testing.allocator.free(result.stdout);
+        std.testing.allocator.free(result.stderr);
+    }
+    try std.testing.expectEqual(@as(u8, 0), result.term.exited);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "prefix `try` is deprecated") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, ": ok (") != null);
+}

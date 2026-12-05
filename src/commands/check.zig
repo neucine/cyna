@@ -17,6 +17,9 @@ pub const CheckOptions = struct {
 pub const CheckSuccess = struct {
     display_path: []u8,
     function_count: usize,
+    /// Rendered non-error diagnostics (for example deprecation warnings)
+    /// produced by a check that still succeeded. Owned by the outcome.
+    warnings: []u8,
 };
 
 pub const CheckOutcome = union(enum) {
@@ -25,7 +28,10 @@ pub const CheckOutcome = union(enum) {
 
     pub fn deinit(self: *CheckOutcome, allocator: std.mem.Allocator) void {
         switch (self.*) {
-            .success => |value| allocator.free(value.display_path),
+            .success => |value| {
+                allocator.free(value.display_path);
+                allocator.free(value.warnings);
+            },
             .reported_failure => |text| allocator.free(text),
         }
     }
@@ -79,10 +85,33 @@ pub fn checkCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     };
     defer module.deinit(allocator);
 
+    const display_path = try allocator.dupe(u8, target.display_path);
+    errdefer allocator.free(display_path);
+    const warnings = try renderWarnings(allocator, &sink, options.diagnostic_format);
+    errdefer allocator.free(warnings);
     return .{ .success = .{
-        .display_path = try allocator.dupe(u8, target.display_path),
+        .display_path = display_path,
         .function_count = module.functions.len,
+        .warnings = warnings,
     } };
+}
+
+fn renderWarnings(
+    allocator: std.mem.Allocator,
+    sink: *diagnostics.Sink,
+    mode: diagnostic_renderer.Mode,
+) ![]u8 {
+    if (sink.records.items.len == 0) return allocator.dupe(u8, "");
+    try sink.normalize(.{});
+    var registry = diagnostic_sources.Registry.init(allocator);
+    defer registry.deinit();
+    diagnostic_renderer.hydrateFromDisk(&registry, sink.records.items);
+    return diagnostic_renderer.renderAlloc(
+        allocator,
+        &registry,
+        sink.records.items,
+        .{ .mode = mode },
+    );
 }
 
 fn captureFailure(

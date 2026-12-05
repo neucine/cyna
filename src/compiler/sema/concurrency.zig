@@ -892,7 +892,8 @@ pub fn Walker(comptime host: anytype) type {
                     }
                     return try analyzeThreadBoundaryInStmts(context, allocator, program, current_module, globals, switch_stmt.else_body, mode, stack, locals);
                 },
-                .@"try", .@"defer", .expr => |expr| return try analyzeThreadBoundaryInExpr(context, allocator, program, current_module, globals, expr, mode, stack, locals),
+                .@"try" => |attempt| return try analyzeThreadBoundaryInExpr(context, allocator, program, current_module, globals, attempt.expr, mode, stack, locals),
+                .@"defer", .expr => |expr| return try analyzeThreadBoundaryInExpr(context, allocator, program, current_module, globals, expr, mode, stack, locals),
                 .drop => {},
                 .@"return" => |ret| {
                     if (ret.value) |value| {

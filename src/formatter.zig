@@ -306,7 +306,7 @@ fn formatTokens(allocator: std.mem.Allocator, path: []const u8, source: []const 
         const unary = isPrefix(token.tag) and !endsExpression(prev) and !(token.tag == .tilde and prev == .keyword_as);
         const from_dot = token.tag == .dot and previous != null and previous.?.tag == .identifier and std.mem.eql(u8, previous.?.lexeme, "from");
         if (closing_import and !writer.atLineStart()) try writer.space();
-        if (!writer.atLineStart() and (from_dot or needsSpace(prev, token.tag, previous_unary, gap))) try writer.space();
+        if (!writer.atLineStart() and (from_dot or needsSpace(prev, token.tag, next, previous_unary, gap))) try writer.space();
         try writer.write(source[token.offset..token.end_offset]);
 
         if (token.tag == .l_brace or token.tag == .l_paren or token.tag == .l_bracket) {
@@ -501,8 +501,8 @@ fn isOperator(tag: Tag) bool {
     };
 }
 
-fn needsSpace(prev: Tag, current: Tag, previous_unary: bool, gap: []const u8) bool {
-    if (current == .dot) return !endsExpression(prev) and prev != .l_paren and prev != .l_bracket;
+fn needsSpace(prev: Tag, current: Tag, next: Tag, previous_unary: bool, gap: []const u8) bool {
+    if (current == .dot) return prev != .bang and !endsExpression(prev) and prev != .l_paren and prev != .l_bracket;
     if (current == .colon or current == .colon_colon or current == .semicolon or current == .comma or current == .dot_dot or
         current == .r_paren or current == .r_bracket or current == .r_brace) return false;
     if (prev == .at) return current == .keyword_const or current == .keyword_var;
@@ -524,6 +524,18 @@ fn needsSpace(prev: Tag, current: Tag, previous_unary: bool, gap: []const u8) bo
         .identifier, .r_paren, .r_bracket => false,
         else => true,
     };
+    if (current == .bang and endsExpression(prev)) {
+        const type_context = switch (next) {
+            .identifier, .star, .amp, .caret, .question, .l_bracket, .l_paren => true,
+            else => false,
+        };
+        if (type_context) return true;
+        const postfix_context = switch (next) {
+            .dot, .l_paren, .l_bracket, .plus, .plus_percent, .minus, .minus_percent, .star, .star_percent, .slash, .percent, .equal_equal, .bang_equal, .less, .less_equal, .greater, .greater_equal, .keyword_and, .keyword_or, .semicolon, .comma, .r_paren, .r_bracket, .l_brace, .eof => true,
+            else => false,
+        };
+        return !(gap.len == 0 or postfix_context);
+    }
     if (isOperator(prev) or isOperator(current)) return true;
     if (prev == .bang) return !previous_unary;
     if (prev == .keyword_as and current == .tilde) return false;

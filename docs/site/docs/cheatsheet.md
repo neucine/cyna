@@ -551,9 +551,14 @@ fn main(): i32 {
 }
 ```
 
-`try` propagates an admitted error from an error-returning function. An
-ordinary `catch (code) { ... }` block handles it locally; `yield` supplies the
-catch expression's value. For one fallback expression, write
+Postfix `!` propagates an admitted error from an error-returning function. It
+binds to the call before arithmetic, so `parse_i32(text)! * 2` propagates and
+then multiplies. `flush()!;` handles a `void` success in statement position.
+Legacy prefix `try condition` remains accepted and still compiles, but the
+compiler warns once per use and `cyna check` prints the warning without
+failing. New code should use `!`.
+An ordinary `catch (code) { ... }` block handles an error locally; `yield`
+supplies the catch expression's value. For one fallback expression, write
 `call() catch (code) => fallback(code)`.
 
 Named union construction, checked projection, and narrowing:
@@ -635,8 +640,8 @@ range inclusivity beyond start..end remains open
 import { TestError, expect, expect_eq_bool, expect_eq_bytes, expect_eq_i32, expect_eq_i64, expect_eq_string, expect_eq_u8, expect_eq_usize } from std.testing;
 ```
 
-`std.testing` helpers return `void!TestError` so test blocks can use
-`try` for assertion flow.
+`std.testing` helpers return `void!TestError` so test blocks can use postfix
+`!` for assertion flow.
 
 ## Casts And Conversions
 
@@ -677,7 +682,7 @@ x = x + 1  ordinary increment style
 ## Cleanup
 
 ```cyna
-const handle = try resource_open(path);
+const handle = resource_open(path)!;
 defer resource_close(handle);
 
 var users: List<User> = list<User>();
@@ -800,7 +805,7 @@ c fn(...)     C ABI function pointer
 
 ```cyna
 test "parse integer" {
-    const value = try parse_i32("123");
+    const value = parse_i32("123")!;
     assert(value == 123);
 }
 ```

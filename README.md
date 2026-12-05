@@ -98,7 +98,7 @@ defaults cheap:
   `export c`
 - one pointer model across the language: `^T` owns, `&T` borrows, and `*T` is
   raw; C scalar mappings use the distinct `c_*` family
-- typed failures use return-only `T!E`, `throw`, `try`, and `catch`; a scoped
+- typed failures use return-only `T!E`, `throw`, postfix `!`, and `catch`; a scoped
   failure view can read bounded diagnostics without storing a failure value
 
 ## Philosophy
