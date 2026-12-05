@@ -2978,7 +2978,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             for (body) |stmt| switch (stmt) {
                 .yield => |yield_stmt| if (yield_stmt.value) |expr| try summarizeDirectBorrowEscapesInExpr(context, path, program, current_module, globals, expr, params, param_types, source_can_borrow, sink_is_ref, relation),
                 .local => |local| try summarizeDirectBorrowEscapesInExpr(context, path, program, current_module, globals, local.init, params, param_types, source_can_borrow, sink_is_ref, relation),
-                .@"try" => |expr| try summarizeDirectBorrowEscapesInExpr(context, path, program, current_module, globals, expr, params, param_types, source_can_borrow, sink_is_ref, relation),
+                .@"try" => |attempt| try summarizeDirectBorrowEscapesInExpr(context, path, program, current_module, globals, attempt.expr, params, param_types, source_can_borrow, sink_is_ref, relation),
                 .@"defer" => |expr| try summarizeDirectBorrowEscapesInExpr(context, path, program, current_module, globals, expr, params, param_types, source_can_borrow, sink_is_ref, relation),
                 .drop, .asm_stmt, .@"continue", .@"break" => {},
                 .expr, .discard => |expr| try summarizeDirectBorrowEscapesInExpr(context, path, program, current_module, globals, expr, params, param_types, source_can_borrow, sink_is_ref, relation),

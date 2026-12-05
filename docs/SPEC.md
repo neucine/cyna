@@ -1449,15 +1449,28 @@ fn parse_i32(text: string): i32!ParseStatus {
 }
 ```
 
-`try` reads the success value or propagates the error to the enclosing
+Postfix `!` reads the success value or propagates the error to the enclosing
 error-returning function. The outward error must be admitted by that function's
-`E`; a bare `T!` return can infer its error set from `throw` and `try`.
+`E`; a bare `T!` return can infer its error set from `throw` and postfix `!`.
 
 ```cyna
 fn doubled(text: string): i32!ParseStatus {
-    return (try parse_i32(text)) * 2;
+    return parse_i32(text)! * 2;
 }
 ```
+
+Postfix `!` binds to the call or other postfix expression before arithmetic,
+so `parse_i32(text)! * 2` propagates first and then multiplies the success
+value. At statement level, `flush()!;` propagates an error but allows a `void`
+success payload. In expression position, the success payload must be non-void.
+
+Prefix `try` remains accepted as a compatibility spelling with the same
+behavior, such as `return try parse_i32(text);`. New code should use postfix
+`!`. The compiler emits one deprecation warning for each prefix `try` in user
+code and points at the postfix form; `cyna check` still succeeds and prints that
+warning. Bundled standard-library sources are exempt so they do not warn about
+their own legacy spellings. Optional absence is never propagated by either
+spelling.
 
 Use an ordinary `catch` block to recover. The error code is bound by name; a
 second binding may name a scoped failure view. `yield` supplies the replacement
@@ -1486,7 +1499,8 @@ after the block. Its scalar and copied string reads can outlive the catch:
   `failure.origin_file` is its source path, or an empty string.
 - `failure.site_count` counts retained propagation sites and `failure.omitted`
   counts sites beyond the bounded store. `failure.site(index)` returns `?u32`
-  with a one-based `try` source line; `failure.site_file(index)` returns
+  with a one-based source line for the `!` or legacy `try` operator;
+  `failure.site_file(index)` returns
   `?string` for the same site. Negative and out-of-range indices return `none`.
   A present path may be empty when source path data is unavailable.
 - `failure.message` returns a separate owned string. It is empty when no message
@@ -1494,12 +1508,13 @@ after the block. Its scalar and copied string reads can outlive the catch:
   module constants and remain valid after the catch.
 
 A record is released when the catch handles it or the enclosing result is
-retired. `try` appends a site while propagating the same failure. When a hosted task entry returns `T!E`, its failure trace survives `join`,
+retired. `!` appends a site while propagating the same failure. Legacy `try`
+appends the same kind of site. When a hosted task entry returns `T!E`, its failure trace survives `join`,
 `try_join`, and nested `TaskContext` work; discarded task results retire the trace. The store is bounded, so code
 handling must not depend on `failure.available` being true.
 
 When `main` returns an unhandled error, hosted execution prints its message,
-`throw` location, and retained `try` propagation locations to stderr before
+`throw` location, and retained propagation locations to stderr before
 retiring the trace. If trace storage was unavailable, it prints a trace
 unavailable notice. A successful result prints no failure trace and exits with
 status zero; an unhandled error exits with status one.
@@ -1516,7 +1531,15 @@ fn main(): i32 {
 
 For a `void!E` function, `return;` succeeds and `throw code;` fails. Use `?T`
 when absence is the only information; optional absence does not propagate
-through `try`.
+through `!` or legacy `try`.
+
+Legacy prefix form:
+
+```cyna
+fn doubled_legacy(text: string): i32!ParseStatus {
+    return try parse_i32(text) * 2;
+}
+```
 
 # Part III. Values, Ownership, and Storage
 
@@ -1934,10 +1957,10 @@ fn extension_length(path: string): ?usize {
 }
 ```
 
-This is intentionally distinct from `try`, which propagates the typed error
-case of `T!E`. In particular:
+This is intentionally distinct from postfix `!`, which propagates the typed
+error case of `T!E`. In particular:
 
-- `try optional_value` is rejected
+- `optional_value!` and legacy `try optional_value` are rejected
 - optional absence is not converted implicitly to an error return
 - a present resource payload is narrowed or captured under the normal
   ownership and cleanup rules
@@ -2318,7 +2341,7 @@ const c = a.clone(); // equal contents, distinct backing
 and:
 
 ```cyna
-const a = try fs.read_file(path);
+const a = fs.read_file(path)!;
 const b = a;        // shares backing
 const c = a.clone(); // equal contents, distinct backing
 ```
@@ -2431,7 +2454,7 @@ dropping the last owner ends the backing lifetime
 Example:
 
 ```cyna
-const a = try fs.read_file(path);
+const a = fs.read_file(path)!;
 const b = a;
 
 drop a;         // releases one owner
@@ -2589,7 +2612,7 @@ fn head(text: string): u8 {
 
 ```cyna
 fn invalid_local_string_bytes_return(): []const u8 {
-    const s = try fs.read_file("data.txt");
+    const s = fs.read_file("data.txt")!;
     return s.bytes(); // error: returns a view tied to local string storage
 }
 ```
@@ -4305,7 +4328,7 @@ Cyna cleanup is structured and ownership-driven:
 The compiler tracks cleanup responsibility for owned values such as `^T`,
 `[:]T`, `[;]T`, `List<T>`, `Map<K,V>`, and `Set<T>`. A live owned binding is
 automatically dropped when its lexical scope exits. This includes early
-`return`, `try` error propagation, `break`, `continue`, and normal fallthrough.
+`return`, `!` error propagation, `break`, `continue`, and normal fallthrough.
 
 Explicit `drop` is therefore an early-release operation, not the normal way to
 clean up every owned local.
@@ -4313,7 +4336,7 @@ clean up every owned local.
 External resources remain explicit protocol values:
 
 ```cyna
-const handle = try resource_open(path);
+const handle = resource_open(path)!;
 defer resource_close(handle);
 ```
 
@@ -4326,10 +4349,10 @@ handle copies the handle value; closing it is an explicit library operation.
 
 ```cyna
 fn use_handle(path: string): void!ResourceError {
-    const handle = try resource_open(path);
+    const handle = resource_open(path)!;
     defer resource_close(handle);
 
-    try resource_flush(handle);
+    resource_flush(handle)!;
     return;
 }
 ```
@@ -4340,7 +4363,7 @@ destructors.
 `defer` is a timing mechanism, not a cleanup kind:
 
 ```cyna
-const handle = try resource_open(path);
+const handle = resource_open(path)!;
 defer resource_close(handle);
 ```
 
@@ -4372,7 +4395,7 @@ threads unless a library explicitly documents a resource wrapper type. Use
 the resource API instead:
 
 ```cyna
-const handle = try resource_open(path);
+const handle = resource_open(path)!;
 defer resource_close(handle);
 ```
 
@@ -5492,7 +5515,7 @@ Generic rules:
   return, or argument position. Conflicting inferences are an error.
 - Contextual call arguments are checked after generic arguments can be inferred
   from independent arguments and the expected return type. The expected payload
-  type also flows through `try` to a result-returning call; its error type must
+  type also flows through `!` to a result-returning call; its error type must
   still satisfy the enclosing function's result contract.
 - lambda expressions do not introduce their own type parameters
 - lambda expressions may use type parameters already in scope from an
@@ -6711,7 +6734,7 @@ Tests are first-class:
 import { parse_i32 } from .parser;
 
 test "parse integer" {
-    const value = try parse_i32("123");
+    const value = parse_i32("123")!;
 
     assert(value == 123);
 }
@@ -6764,7 +6787,7 @@ import std.fs;
 import { FsError } from std.fs;
 
 fn load_config(path: string): string!FsError {
-    return try fs.read_file(path);
+    return fs.read_file(path)!;
 }
 
 fn main(): i32 {
@@ -6787,7 +6810,7 @@ The v1 language surface is:
    sparse storage
 6. owned values, `^T`, `new T {}`, `take`, `Clone`, `drop`, `defer`, and
    allocator contexts
-7. `T!E`, status enums, and `try`
+7. `T!E`, status enums, and postfix `!` error propagation
 8. `string`, `List<T>`, `Map<K,V>`, and `Set<T>`
 9. generics, compile-time value generics, protocols, function pointers, lambdas, and
    non-escaping callable parameters

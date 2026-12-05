@@ -15,6 +15,7 @@ pub const Severity = enum {
 
 pub const DiagnosticCode = enum {
     legacy_unclassified,
+    deprecated_syntax,
     parse_syntax,
     name_resolution,
     name_unknown_type,

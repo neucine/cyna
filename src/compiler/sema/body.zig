@@ -4680,20 +4680,28 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     return .{ .yield = null };
                 },
-                .@"try" => |expr| {
+                .@"try" => |attempt| {
+                    const expr = attempt.expr;
+                    const operator_token = if (attempt.token.tag == .bang) attempt.token else firstExprToken(expr);
+                    const spelling: []const u8 = if (attempt.token.tag == .bang) "`!`" else "`try`";
+                    try warnLegacyTry(context, path, program, current_module, attempt.token);
                     if (canonicalTypeKind(context, return_type) != .result) {
-                        try context.diagnostic_context.emitToken(path, firstExprToken(expr), "`try` statement requires a result return type; optional absence must be tested and returned as `none` explicitly", .{});
+                        try context.diagnostic_context.emitToken(path, operator_token, "{s} statement requires a result return type; optional absence must be tested and returned as `none` explicitly", .{spelling});
                         return SemaError.SemanticFailed;
                     }
                     const value = try lowerExpr(context, allocator, path, program, current_module, globals, locals.items, expr, null);
                     errdefer value.expr.destroy(allocator);
                     if (value.kind(context) != .result) {
-                        try context.diagnostic_context.emitToken(path, firstExprToken(expr), "`try` requires a result value", .{});
+                        if (value.kind(context) == .optional and attempt.token.tag == .bang) {
+                            try context.diagnostic_context.emitToken(path, operator_token, "`!` propagates only result errors, not optional absence; test the optional and `return none` explicitly", .{});
+                            return SemaError.SemanticFailed;
+                        }
+                        try context.diagnostic_context.emitToken(path, operator_token, "{s} requires a result value", .{spelling});
                         return SemaError.SemanticFailed;
                     }
                     const return_result = canonicalTypeNode(context, return_type).result;
                     const value_result = canonicalTypeNode(context, value.type_id).result;
-                    const widen_ordinal = try tryErrorWidenOrdinal(context, path, program, return_result.err, value_result.err, firstExprToken(expr));
+                    const widen_ordinal = try tryErrorWidenOrdinal(context, path, program, return_result.err, value_result.err, operator_token);
                     if (return_result.err != value_result.err and widen_ordinal == null and
                         !try tryErrorUnionWidenAllowed(context, path, program, return_result.err, value_result.err))
                     {
@@ -4702,15 +4710,15 @@ pub fn Owner(comptime host: anytype) type {
                         const actual_error = try formatCanonicalTypeDisplay(context, value_result.err);
                         defer context.allocator.free(actual_error);
                         const notes = [_][]const u8{"the propagated error type must match the function result error type or be one of its enum union members"};
-                        try context.diagnostic_context.emitTokenWith(path, firstExprToken(expr), .{
+                        try context.diagnostic_context.emitTokenWith(path, operator_token, .{
                             .code = .type_mismatch,
                             .notes = &notes,
                             .help = "add the enum to the function result error union or convert the error",
-                        }, "`try` error type mismatch: expected {s}, got {s}", .{ expected_error, actual_error });
+                        }, "{s} error type mismatch: expected {s}, got {s}", .{ spelling, expected_error, actual_error });
                         return SemaError.SemanticFailed;
                     }
                     if (!canonicalTypeIsVoidLike(context, value_result.ok)) {
-                        try context.diagnostic_context.emitToken(path, firstExprToken(expr), "`try` statement requires a result with void success", .{});
+                        try context.diagnostic_context.emitToken(path, operator_token, "{s} statement requires a result with void success", .{spelling});
                         return SemaError.SemanticFailed;
                     }
                     if (widen_ordinal) |ordinal| {
@@ -4718,7 +4726,7 @@ pub fn Owner(comptime host: anytype) type {
                         metadata.try_widen_ordinal = ordinal;
                         try recordExprMetadata(context, value.expr, metadata);
                     }
-                    return .{ .@"try" = .{ .expr = value.expr, .site_line = @intCast(firstExprToken(expr).line) } };
+                    return .{ .@"try" = .{ .expr = value.expr, .site_line = @intCast(operator_token.line) } };
                 },
                 .@"defer" => |expr| {
                     const before_registration = try snapshotLocalState(allocator, locals.items);
@@ -7570,6 +7578,37 @@ pub fn Owner(comptime host: anytype) type {
             };
         }
 
+        fn moduleIsCompilerOwned(program: ast.Program, module_name: []const u8) bool {
+            const info = findModuleInfo(program, module_name) orelse return false;
+            return info.compiler_owned;
+        }
+
+        /// Warn once per legacy prefix `try` use. Postfix `!` is the preferred
+        /// spelling; the prefix form keeps its old semantics for compatibility.
+        /// Compiler-shipped modules (the bundled standard library) are exempt so
+        /// their own legacy spellings do not produce false user-facing warnings.
+        fn warnLegacyTry(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            token: lexer.Token,
+        ) SemaError!void {
+            if (token.tag != .keyword_try) return;
+            if (moduleIsCompilerOwned(program, current_module)) return;
+            try context.diagnostic_context.emitTokenWith(
+                moduleSourcePath(program, current_module, path),
+                token,
+                .{
+                    .code = .deprecated_syntax,
+                    .severity = .warning,
+                    .help = "write postfix `!` instead, for example `value!`",
+                },
+                "prefix `try` is deprecated; use postfix `!` error propagation",
+                .{},
+            );
+        }
+
         pub fn lowerTryExpr(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -7582,6 +7621,8 @@ pub fn Owner(comptime host: anytype) type {
             try_expr: ast.TryExpr,
             expected_type_id: ?semantic_types.TypeId,
         ) SemaError!TypedExpr {
+            const spelling: []const u8 = if (try_expr.token.tag == .bang) "`!`" else "`try`";
+            try warnLegacyTry(context, path, program, current_module, try_expr.token);
             const operand_expected: ?semantic_types.TypeId = if (expected_type_id) |expected| blk: {
                 const return_type = context.function_state.current_return_type orelse break :blk null;
                 const return_node = canonicalTypeNode(context, return_type);
@@ -7594,7 +7635,7 @@ pub fn Owner(comptime host: anytype) type {
             errdefer value.expr.destroy(allocator);
             if (value.kind(context) != .result) {
                 if (value.kind(context) == .optional) {
-                    try context.diagnostic_context.emitToken(path, try_expr.token, "`try` propagates only result errors, not optional absence; test the optional and `return none` explicitly", .{});
+                    try context.diagnostic_context.emitToken(path, try_expr.token, "{s} propagates only result errors, not optional absence; test the optional and `return none` explicitly", .{spelling});
                     return SemaError.SemanticFailed;
                 }
                 // The payload of a binder-typed result is not a concrete result yet; the
@@ -7603,24 +7644,24 @@ pub fn Owner(comptime host: anytype) type {
                     const payload = try loweredProjectionShape(context, value.generic_shape, null, .payload);
                     return try deferredDefinitionSiteValue(context, allocator, path, program, current_module, &value, out, try definitionSiteDeferredType(context, "try"), payload);
                 }
-                try context.diagnostic_context.emitToken(path, try_expr.token, "`try` requires a result value", .{});
+                try context.diagnostic_context.emitToken(path, try_expr.token, "{s} requires a result value", .{spelling});
                 return SemaError.SemanticFailed;
             }
 
             const result = canonicalTypeNode(context, value.type_id).result;
             const return_type = context.function_state.current_return_type orelse {
-                try context.diagnostic_context.emitToken(path, try_expr.token, "`try` expression requires a result return type; optional absence must be tested and returned as `none` explicitly", .{});
+                try context.diagnostic_context.emitToken(path, try_expr.token, "{s} expression requires a result return type; optional absence must be tested and returned as `none` explicitly", .{spelling});
                 return SemaError.SemanticFailed;
             };
             const return_result = switch (canonicalTypeNode(context, return_type).*) {
                 .result => |function_result| function_result,
                 else => {
-                    try context.diagnostic_context.emitToken(path, try_expr.token, "`try` expression requires a result return type; optional absence must be tested and returned as `none` explicitly", .{});
+                    try context.diagnostic_context.emitToken(path, try_expr.token, "{s} expression requires a result return type; optional absence must be tested and returned as `none` explicitly", .{spelling});
                     return SemaError.SemanticFailed;
                 },
             };
             if (canonicalTypeIsVoidLike(context, result.ok)) {
-                try context.diagnostic_context.emitToken(path, try_expr.token, "`try` expression requires a non-void success value", .{});
+                try context.diagnostic_context.emitToken(path, try_expr.token, "{s} expression requires a non-void success value", .{spelling});
                 return SemaError.SemanticFailed;
             }
             const widen_ordinal = try tryErrorWidenOrdinal(context, path, program, return_result.err, result.err, try_expr.token);
@@ -7636,7 +7677,7 @@ pub fn Owner(comptime host: anytype) type {
                     .code = .type_mismatch,
                     .notes = &notes,
                     .help = "add the enum to the function result error union or convert the error",
-                }, "`try` error type mismatch: expected {s}, got {s}", .{ expected_error, actual_error });
+                }, "{s} error type mismatch: expected {s}, got {s}", .{ spelling, expected_error, actual_error });
                 return SemaError.SemanticFailed;
             }
 
@@ -16804,9 +16845,9 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     return true;
                 },
-                .@"try" => |value| {
-                    try collectInferredErrorsInExpr(context, path, program, function, params, args, locals.items, value, errors);
-                    try collectDirectTryError(context, path, program, function, params, args, locals.items, value, ast.firstExprToken(value), errors);
+                .@"try" => |attempt| {
+                    try collectInferredErrorsInExpr(context, path, program, function, params, args, locals.items, attempt.expr, errors);
+                    try collectDirectTryError(context, path, program, function, params, args, locals.items, attempt.expr, attempt.token, errors);
                 },
                 .local => |local| {
                     try collectInferredErrorsInExpr(context, path, program, function, params, args, locals.items, local.init, errors);
@@ -17079,6 +17120,7 @@ pub fn Owner(comptime host: anytype) type {
             token: lexer.Token,
             errors: *std.ArrayListUnmanaged(semantic_types.TypeId),
         ) SemaError!void {
+            const operator: []const u8 = if (token.tag == .bang) "`!`" else "`try`";
             if (operand.* == .name) {
                 const name = operand.name.text;
                 var i = locals.len;
@@ -17092,7 +17134,7 @@ pub fn Owner(comptime host: anytype) type {
                             return;
                         }
                     }
-                    try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this `try` operand; declare an explicit error type", .{});
+                    try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                     return SemaError.SemanticFailed;
                 }
                 for (function.params) |param| {
@@ -17103,20 +17145,20 @@ pub fn Owner(comptime host: anytype) type {
                     try appendInferredError(context, errors, node.result.err);
                     return;
                 }
-                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this `try` operand; declare an explicit error type", .{});
+                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                 return SemaError.SemanticFailed;
             }
             if (operand.* != .call or operand.call.owner != null) {
-                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this `try` operand; declare an explicit error type", .{});
+                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                 return SemaError.SemanticFailed;
             }
             const result_type = (try inferredDirectCallType(context, path, program, function, params, args, locals, operand)) orelse {
-                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this `try` operand; declare an explicit error type", .{});
+                try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                 return SemaError.SemanticFailed;
             };
             const node = canonicalTypeNode(context, result_type);
             if (node.* != .result or (canonicalTypeKind(context, node.result.err) != .@"enum" and canonicalTypeKind(context, node.result.err) != .@"union")) {
-                try context.diagnostic_context.emitToken(path, token, "inferred `T!` currently requires a `try` callee with an enum or enum-union error type", .{});
+                try context.diagnostic_context.emitToken(path, token, "inferred `T!` currently requires a {s} callee with an enum or enum-union error type", .{operator});
                 return SemaError.SemanticFailed;
             }
             try appendInferredError(context, errors, node.result.err);

@@ -789,6 +789,96 @@ test "statement try records its source line" {
     try expectNamedNative("catch_failure_statement_try_line", source, 0);
 }
 
+test "postfix bang propagates result errors as an expression" {
+    const source =
+        \\enum Fault { bad; }
+        \\fn fail(): i32!Fault { throw Fault.bad; }
+        \\fn pass(): i32!Fault { return fail()!; }
+        \\fn main(): i32 {
+        \\    const value = pass() catch (code, failure) {
+        \\        if code != Fault.bad { return 1; }
+        \\        if failure.site_count != 1 { return 2; }
+        \\        if failure.site(0) is line { if line != 3 { return 3; } } else { return 4; }
+        \\        yield 0;
+        \\    };
+        \\    return value;
+        \\}
+    ;
+    try expectNamedNative("postfix_bang_expression", source, 0);
+}
+
+test "postfix bang supports void success in statement position" {
+    const source =
+        \\enum Fault { bad; }
+        \\fn fail(): void!Fault { throw Fault.bad; }
+        \\fn pass(): void!Fault {
+        \\    fail()!;
+        \\    return;
+        \\}
+        \\fn main(): i32 {
+        \\    pass() catch (code, failure) {
+        \\        if failure.origin != 2 { return 1; }
+        \\        if failure.site(0) is line { if line != 4 { return 2; } } else { return 3; }
+        \\        yield;
+        \\    };
+        \\    return 0;
+        \\}
+    ;
+    try expectNamedNative("postfix_bang_statement_void", source, 0);
+}
+
+test "postfix bang binds tighter than arithmetic and field access" {
+    const source =
+        \\struct Pair { left: i32; right: i32; }
+        \\enum Fault { bad; }
+        \\fn fail(): i32!Fault { throw Fault.bad; }
+        \\fn pair(): Pair!Fault { return Pair { left: 20, right: 22 }; }
+        \\fn arithmetic(): i32!Fault { return value()! + 1; }
+        \\fn value(): i32!Fault { return 41; }
+        \\fn access(): i32!Fault { return pair()!.left + pair()!.right; }
+        \\fn main(): i32 {
+        \\    const a: i32 = arithmetic() catch (code) { yield 1; };
+        \\    const b: i32 = access() catch (code) { yield 2; };
+        \\    return a + b;
+        \\}
+    ;
+    try expectNamedNative("postfix_bang_precedence", source, 84);
+}
+
+test "postfix bang rejects optional values with bang-specific wording" {
+    const source =
+        \\fn maybe(): ?i32 { return 42; }
+        \\fn forward(): ?i32 {
+        \\    const value = maybe()!;
+        \\    return value;
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+    try helpers.expectSemanticFailedMessage(
+        std.testing.allocator,
+        "postfix_bang_optional_rejected",
+        source,
+        "`!` propagates only result errors, not optional absence",
+    );
+}
+
+test "postfix bang rejects non-result expression and void payload in expression form" {
+    const source_non_result =
+        \\fn main(): i32 {
+        \\    const value = 1!;
+        \\    return value;
+        \\}
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "postfix_bang_non_result", source_non_result, "`!` requires a result value");
+
+    const source_void =
+        \\enum Fault { bad; }
+        \\fn flush(): void!Fault { return; }
+        \\fn main(): i32!Fault { return flush()!; }
+    ;
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "postfix_bang_void_payload", source_void, "`!` expression requires a non-void success value");
+}
+
 test "nested catches exhaust trace slots without losing the typed error" {
     const source =
         \\enum Fault { bad; }

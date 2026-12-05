@@ -472,7 +472,7 @@ windows, GPU buffers, and OS handles are often ordinary handle values with
 explicit APIs:
 
 ```cyna
-const file = try fs.open(path);
+const file = fs.open(path)!;
 defer fs.close(file);
 ```
 
@@ -677,7 +677,7 @@ pub struct User {
 /// # Examples
 ///
 /// ```cyna
-/// const user = try store.load_user(7);
+/// const user = store.load_user(7)!;
 /// ```
 pub fn load_user(id: u64): User!StoreError {
     ...

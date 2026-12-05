@@ -2110,9 +2110,10 @@ const Parser = struct {
         if (self.match(.keyword_asm)) return self.parseAsmStmt();
 
         if (self.match(.keyword_try)) {
+            const token = self.previous();
             const expr = try self.parseExpr();
             _ = try self.expect(.semicolon, "expected `;` after try");
-            return .{ .@"try" = expr };
+            return .{ .@"try" = .{ .expr = expr, .token = token } };
         }
 
         if (self.match(.keyword_defer)) {
@@ -2164,6 +2165,12 @@ const Parser = struct {
         }
 
         const expr = try self.parseExpr();
+        if (expr.* == .@"try" and expr.@"try".token.tag == .bang) {
+            const attempt = expr.@"try";
+            self.allocator.destroy(expr);
+            _ = try self.expect(.semicolon, "expected `;` after expression statement");
+            return .{ .@"try" = attempt };
+        }
         if (self.match(.equal)) {
             const value = try self.parseExpr();
             const capture: ?ast.AssignmentCapture = if (self.match(.at)) blk: {
@@ -3795,6 +3802,17 @@ const Parser = struct {
         errdefer expr.destroy(self.allocator);
 
         while (true) {
+            if (self.match(.bang)) {
+                const token = self.previous();
+                const parent = try self.allocator.create(ast.Expr);
+                parent.* = .{ .@"try" = .{
+                    .expr = expr,
+                    .token = token,
+                } };
+                expr = parent;
+                continue;
+            }
+
             if (self.match(.colon_colon)) {
                 const qualifier_token = self.previous();
                 if (expr.* != .name) {

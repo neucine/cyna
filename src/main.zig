@@ -347,6 +347,7 @@ pub fn main(init: std.process.Init) !void {
         defer outcome.deinit(allocator);
         switch (outcome) {
             .success => |success| {
+                std.debug.print("{s}", .{success.warnings});
                 std.debug.print("{s}: ok ({d} functions)\n", .{ success.display_path, success.function_count });
             },
             .reported_failure => |text| {

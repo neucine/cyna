@@ -37,6 +37,32 @@ test "fmt preserves short catch arms" {
     try expectFormat(source, expected);
 }
 
+test "fmt keeps postfix bang tight and remains idempotent" {
+    const source =
+        \\enum Fault { bad; }
+        \\struct Pair { value: i32; }
+        \\fn value(): i32!Fault { return 41; }
+        \\fn pair(): Pair!Fault { return Pair { value: 41 }; }
+        \\fn flush(): void!Fault { return; }
+        \\fn main(): i32!Fault {
+        \\    const a = value()! + 1;
+        \\    const b = pair()! . value;
+        \\    flush()! ;
+        \\    return a + b;
+        \\}
+    ;
+    const actual = try formatted(source);
+    defer std.testing.allocator.free(actual);
+    try std.testing.expect(std.mem.indexOf(u8, actual, "value()! + 1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, actual, "pair()!.value") != null);
+    try std.testing.expect(std.mem.indexOf(u8, actual, "flush()!;") != null);
+    const twice = try formatted(actual);
+    defer std.testing.allocator.free(twice);
+    try std.testing.expectEqualStrings(actual, twice);
+    const helpers = @import("../../helpers.zig");
+    try helpers.expectSemanticSuccess(std.testing.allocator, "postfix_bang_fmt", actual);
+}
+
 test "fmt keeps protocol conformance qualification tight" {
     const source =
         \\protocol FromString { type Error; fn from_string(text: string): Self ! Self.Error; }
