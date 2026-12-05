@@ -64,8 +64,20 @@ pub const State = struct {
     }
 };
 
-pub fn isArcSharedValueStruct(struct_ty: lir.StructType) bool {
-    return struct_ty.is_shared_value and struct_ty.shared_runtime == .arc;
+pub fn isSharedHandleStruct(struct_ty: lir.StructType) bool {
+    return struct_ty.shared_handle != null;
+}
+
+pub fn functionSymbolForId(self: anytype, function_id: anytype) LowerError![]const u8 {
+    const function = try self.mb.functionById(function_id);
+    return self.mb.emittedFunctionName(
+        function.module_name,
+        function.owner,
+        function.name,
+        function.abi_name,
+        function.calling_convention == .c,
+        function.is_test_entry,
+    );
 }
 
 // Function-lowering ownership and cleanup interface.
@@ -112,7 +124,6 @@ pub fn recordOwnershipSiteTrace(self: anytype, comptime fmt: []const u8, args: a
 pub fn typeNeedsDrop(self: anytype, ty: lir.TypeId) LowerError!bool {
     return switch (self.mb.types.items[ty]) {
         .string => true,
-        .tensor => true,
         .dense_array, .sparse_array => true,
         .array => |array_ty| @TypeOf(self.*).typeNeedsDrop(self, array_ty.elem),
         .optional => |payload_ty| @TypeOf(self.*).typeNeedsDrop(self, payload_ty),
@@ -121,7 +132,7 @@ pub fn typeNeedsDrop(self: anytype, ty: lir.TypeId) LowerError!bool {
         },
         .@"struct" => |struct_ty| blk: {
             if (struct_ty.drop_runtime != .none) break :blk true;
-            if (isArcSharedValueStruct(struct_ty)) break :blk true;
+            if (isSharedHandleStruct(struct_ty)) break :blk true;
             for (struct_ty.fields) |field| {
                 if (try @TypeOf(self.*).typeNeedsDrop(self, field.ty)) break :blk true;
             }
@@ -148,12 +159,6 @@ pub fn emitDropValue(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerErr
             _ = try self.emit(.{ .call = .{
                 .name = runtime_symbols.name(.string_release_at),
                 .args = try @TypeOf(self.*).dupeArgs(self, &.{value_ptr}),
-            } }, self.mb.void_type);
-        },
-        .tensor => {
-            _ = try self.emit(.{ .call = .{
-                .name = "compute_core_tensor_release",
-                .args = try @TypeOf(self.*).dupeArgs(self, &.{value}),
             } }, self.mb.void_type);
         },
         .@"struct" => |struct_ty| {
@@ -209,15 +214,16 @@ pub fn emitDropValue(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerErr
                     return;
                 },
             }
-            if (isArcSharedValueStruct(struct_ty)) {
+            if (struct_ty.shared_handle) |shared| {
+                if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
                 const handle = try self.emit(.{ .extract_field = .{
                     .value = value,
                     .field_index = 0,
                 } }, struct_ty.fields[0].ty);
                 _ = try self.emit(.{ .call = .{
-                    .name = runtime_symbols.name(.arc_release),
+                    .name = try functionSymbolForId(self, shared.release_function),
                     .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
-                } }, self.mb.i64_type);
+                } }, self.mb.void_type);
                 return;
             }
             for (struct_ty.fields, 0..) |field, i| {
@@ -348,14 +354,16 @@ pub fn copyValueInto(self: anytype, dst_ptr: lir.ValueId, value: lir.ValueId, ty
         } }, self.mb.void_type);
         return;
     }
-    if (self.mb.types.items[ty] == .@"struct" and isArcSharedValueStruct(self.mb.types.items[ty].@"struct")) {
+    if (self.mb.types.items[ty] == .@"struct" and isSharedHandleStruct(self.mb.types.items[ty].@"struct")) {
         const struct_ty = self.mb.types.items[ty].@"struct";
+        const shared_contract = struct_ty.shared_handle orelse return error.LowerInvariantViolation;
+        if (struct_ty.fields.len != 1) return error.LowerInvariantViolation;
         const handle = try self.emit(.{ .extract_field = .{
             .value = value,
             .field_index = 0,
         } }, struct_ty.fields[0].ty);
         const retained = try self.emit(.{ .call = .{
-            .name = runtime_symbols.name(.arc_retain),
+            .name = try functionSymbolForId(self, shared_contract.retain_function),
             .args = try @TypeOf(self.*).dupeArgs(self, &.{handle}),
         } }, struct_ty.fields[0].ty);
         const fields = try self.mb.allocator.alloc(lir.ValueId, 1);
@@ -545,7 +553,6 @@ pub fn typeHasSharedValueSemantics(self: anytype, ty: lir.TypeId) LowerError!boo
     if (try typeContainsOwnedRuntimeHandle(self.mb.allocator, self.mb.types.items, ty)) return false;
     return switch (self.mb.types.items[ty]) {
         .string => true,
-        .tensor => true,
         .dense_array => true,
         .sparse_array => true,
         .optional => |payload_ty| @TypeOf(self.*).typeHasSharedValueSemantics(self, payload_ty),
@@ -554,7 +561,7 @@ pub fn typeHasSharedValueSemantics(self: anytype, ty: lir.TypeId) LowerError!boo
         },
         .array => |array_ty| @TypeOf(self.*).typeHasSharedValueSemantics(self, array_ty.elem),
         .@"struct" => |struct_ty| blk: {
-            if (isArcSharedValueStruct(struct_ty)) break :blk true;
+            if (isSharedHandleStruct(struct_ty)) break :blk true;
             for (struct_ty.fields) |field| {
                 if (try @TypeOf(self.*).typeHasSharedValueSemantics(self, field.ty)) break :blk true;
             }
@@ -671,7 +678,6 @@ pub fn byteSizeOfType(self: anytype, ty: lir.TypeId) LowerError!usize {
         .bool => 1,
         .int => |int_ty| @max(1, @as(usize, int_ty.bits) / 8),
         .string => 16,
-        .tensor => 8,
         .pointer => 8,
         .array => |array_ty| array_ty.len * try @TypeOf(self.*).byteSizeOfType(self, array_ty.elem),
         .slice => 16,

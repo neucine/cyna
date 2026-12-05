@@ -16,7 +16,6 @@ pub const Builtins = struct {
     f32_type: lir.TypeId,
     f64_type: lir.TypeId,
     string_type: lir.TypeId,
-    tensor_type: lir.TypeId,
 };
 
 pub const Context = struct {
@@ -67,7 +66,6 @@ pub fn lowerCanonicalType(context: *Context, maybe_type_id: ?sir.TypeId) errors.
             .bool => context.builtins.bool_type,
             .rune => appendType(context, .{ .int = .{ .bits = 32, .signed = false } }),
             .string => context.builtins.string_type,
-            .tensor => context.builtins.tensor_type,
             .c_str => appendType(context, .{ .pointer = context.builtins.void_type }),
         },
         .inferred_integer => context.builtins.i64_type,
@@ -107,7 +105,6 @@ pub fn lowerCanonicalType(context: *Context, maybe_type_id: ?sir.TypeId) errors.
                 .name = key,
                 .is_c_layout = false,
                 .is_packed = false,
-                .is_shared_value = false,
                 .packed_bits = 0,
                 .fields = &.{},
             } });
@@ -182,7 +179,6 @@ pub fn lowerArrowCallableType(context: *Context) errors.Error!lir.TypeId {
         .name = generated_names.arrow_callable_type,
         .is_c_layout = false,
         .is_packed = false,
-        .is_shared_value = false,
         .packed_bits = 0,
         .fields = fields,
     } });
@@ -233,11 +229,11 @@ pub fn lowerStructDeclType(context: *Context, decl: sir.StructDecl) errors.Error
         .qualified_name = key,
         .is_c_layout = decl.layout == .c,
         .is_packed = decl.layout == .@"packed",
-        .is_shared_value = decl.is_shared_value,
-        .shared_runtime = switch (decl.shared_runtime) {
-            .none => .none,
-            .arc => .arc,
-        },
+        .shared_handle = if (decl.shared_handle) |shared| .{
+            .handle_type = 0,
+            .retain_function = shared.retain_function,
+            .release_function = shared.release_function,
+        } else null,
         .drop_runtime = switch (decl.drop_runtime) {
             .none => .none,
             .task_discard => .task_discard,
@@ -268,6 +264,10 @@ pub fn lowerStructDeclType(context: *Context, decl: sir.StructDecl) errors.Error
 
     context.types.items[ty].@"struct".packed_bits = if (decl.layout == .@"packed") packed_bit_cursor else 0;
     context.types.items[ty].@"struct".fields = fields;
+    if (context.types.items[ty].@"struct".shared_handle != null) {
+        if (fields.len != 1) return error.LowerInvariantViolation;
+        context.types.items[ty].@"struct".shared_handle.?.handle_type = fields[0].ty;
+    }
     return ty;
 }
 

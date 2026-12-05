@@ -471,21 +471,33 @@ test "LLVM uses selected target pointer-sized C ABI integer widths" {
     try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @bounce_size(i32 %arg0)") != null);
 }
 
-test "LLVM gives opaque Tensor a pointer-sized copy and drop ABI" {
+test "LLVM lowers ownership.shared copy and drop through protocol witnesses" {
     const source =
-        \\extern c("inspect_handle") fn inspect_handle(value: *c_void): void;
+        \\@ownership.shared
+        \\c struct SharedBox {
+        \\    raw: c_size_t;
+        \\}
         \\
-        \\fn inspect(value: Tensor): void {
-        \\    unchecked {
-        \\        inspect_handle(value.raw_handle());
+        \\c struct Wrapper {
+        \\    handle: SharedBox;
+        \\}
+        \\
+        \\impl SharedBox: SharedHandle {
+        \\    type Handle = c_size_t;
+        \\
+        \\    fn retain(raw: c_size_t): c_size_t {
+        \\        return raw;
+        \\    }
+        \\
+        \\    fn release(raw: c_size_t): void {
+        \\        const ignored = raw;
         \\    }
         \\}
         \\
-        \\pub export c("run_tensor") fn run_tensor(address: c_size_t): void {
+        \\pub export c("run_wrapper") fn run_wrapper(raw: *const Wrapper): c_size_t {
         \\    unchecked {
-        \\        const raw = address as! *c_void;
-        \\        const value = raw as! Tensor;
-        \\        inspect(value);
+        \\        const value = *raw;
+        \\        return value.handle.raw;
         \\    }
         \\}
         \\
@@ -497,23 +509,26 @@ test "LLVM gives opaque Tensor a pointer-sized copy and drop ABI" {
         target: []const u8,
         descriptor_size: []const u8,
         export_signature: []const u8,
+        handle_llvm: []const u8,
     }{
         .{
             .target = "native",
             .descriptor_size = "{ i64 8, i64 8, i32 0,",
-            .export_signature = "define void @run_tensor(i64 %arg0)",
+            .export_signature = "define i64 @run_wrapper(ptr %arg0)",
+            .handle_llvm = "i64",
         },
         .{
             .target = "riscv32-none-elf",
             .descriptor_size = "{ i64 4, i64 4, i32 0,",
-            .export_signature = "define void @run_tensor(i32 %arg0)",
+            .export_signature = "define i32 @run_wrapper(ptr %arg0)",
+            .handle_llvm = "i32",
         },
     };
 
     for (cases) |case| {
         const text = try lowerLlvmTextWithTarget(
             std.testing.allocator,
-            "llvm_tensor_abi.cy",
+            "llvm_shared_handle_abi.cy",
             source,
             case.target,
         );
@@ -521,9 +536,23 @@ test "LLVM gives opaque Tensor a pointer-sized copy and drop ABI" {
 
         try std.testing.expect(std.mem.indexOf(u8, text, case.export_signature) != null);
         try std.testing.expect(std.mem.indexOf(u8, text, case.descriptor_size) != null);
-        try std.testing.expect(std.mem.indexOf(u8, text, "call void @compute_core_tensor_retain(ptr %value)") != null);
-        try std.testing.expect(std.mem.indexOf(u8, text, "call void @compute_core_tensor_release(ptr %tensor)") != null);
-        try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr i8, ptr") != null);
+        const retain_call = try std.fmt.allocPrint(std.testing.allocator, "call {s} @cyna_fn_", .{case.handle_llvm});
+        defer std.testing.allocator.free(retain_call);
+        const retain_descriptor_call = try std.fmt.allocPrint(std.testing.allocator, "_retain({s} %shared_handle)", .{case.handle_llvm});
+        defer std.testing.allocator.free(retain_descriptor_call);
+        const retain_definition = try std.fmt.allocPrint(std.testing.allocator, "define {s} @cyna_fn_", .{case.handle_llvm});
+        defer std.testing.allocator.free(retain_definition);
+        const retain_signature = try std.fmt.allocPrint(std.testing.allocator, "_retain({s} %arg0)", .{case.handle_llvm});
+        defer std.testing.allocator.free(retain_signature);
+        const release_descriptor_call = try std.fmt.allocPrint(std.testing.allocator, "_release({s} %shared_handle)", .{case.handle_llvm});
+        defer std.testing.allocator.free(release_descriptor_call);
+
+        try std.testing.expect(std.mem.indexOf(u8, text, retain_call) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, retain_descriptor_call) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, retain_definition) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, retain_signature) != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_fn_") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, release_descriptor_call) != null);
     }
 }
 

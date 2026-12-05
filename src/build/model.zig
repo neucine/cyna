@@ -126,7 +126,6 @@ pub const target_support_artifact_approvals = [_]TargetSupportArtifactApproval{
 };
 
 pub const cyna_version = build_options.cyna_version;
-pub const compiler_tensor_abi_version: u32 = 1;
 pub const official_distribution_base_url = "https://downloads.cyna.dev/distributions";
 
 pub fn officialDistributionRoot(allocator: std.mem.Allocator) !?[]u8 {
@@ -431,7 +430,6 @@ const Manifest = struct {
     output_kind: OutputKind = .exe,
     entry: ?[]const u8 = null,
     version: ?[]const u8 = null,
-    tensor_abi: ?u32 = null,
     default_build: ?[]const u8 = null,
     build: BuildSection = .{},
     test_options: ?TestOptions = null,
@@ -786,7 +784,6 @@ fn resolveManifestFileForConfig(allocator: std.mem.Allocator, manifest_input_pat
 
     var manifest = try parseManifestFile(allocator, manifest_path, diagnostic_context);
     defer manifest.deinit(allocator);
-    try validateTensorAbi(diagnostic_context, manifest_path, manifest.tensor_abi);
 
     const selected_config = try selectBuildConfig(manifest_path, manifest, requested_config, diagnostic_context);
     var resolved_build = try resolvedBuildSection(allocator, manifest, selected_config);
@@ -1283,63 +1280,12 @@ fn assignRootKey(diagnostic_context: *diagnostics.Context, allocator: std.mem.Al
         try replaceOptionalString(allocator, &manifest.version, try parseStringValue(diagnostic_context, allocator, manifest_path, value, line_no));
         return;
     }
-    if (std.mem.eql(u8, key, "tensor-abi")) {
-        manifest.tensor_abi = try parseTensorAbiValue(diagnostic_context, allocator, manifest_path, value, line_no);
-        return;
-    }
     if (isUnsupportedRootKey(key)) {
         try printManifestError(diagnostic_context, manifest_path, line_no, "unsupported manifest key: build hooks, scripts, tasks, workspaces, and plugins are out of scope");
         return error.InvalidManifest;
     }
     try printManifestError(diagnostic_context, manifest_path, line_no, "unknown root manifest key");
     return error.InvalidManifest;
-}
-
-pub fn validateManifestTensorAbiWithDiagnostics(
-    allocator: std.mem.Allocator,
-    manifest_path: []const u8,
-    diagnostic_context: *diagnostics.Context,
-) !void {
-    var manifest = try parseManifestFile(allocator, manifest_path, diagnostic_context);
-    defer manifest.deinit(allocator);
-    try validateTensorAbi(diagnostic_context, manifest_path, manifest.tensor_abi);
-}
-
-fn validateTensorAbi(
-    diagnostic_context: *diagnostics.Context,
-    manifest_path: []const u8,
-    package_version: ?u32,
-) !void {
-    const version = package_version orelse return;
-    if (version == compiler_tensor_abi_version) return;
-    var buffer: [160]u8 = undefined;
-    const message = std.fmt.bufPrint(
-        &buffer,
-        "tensor ABI {d} is unsupported; this compiler provides tensor ABI {d}",
-        .{ version, compiler_tensor_abi_version },
-    ) catch "tensor ABI is unsupported by this compiler";
-    try diagnostic_context.emitPath(manifest_path, message);
-    return error.IncompatibleTensorAbi;
-}
-
-fn parseTensorAbiValue(
-    diagnostic_context: *diagnostics.Context,
-    allocator: std.mem.Allocator,
-    manifest_path: []const u8,
-    value: []const u8,
-    line_no: usize,
-) !u32 {
-    const text = try parseStringValue(diagnostic_context, allocator, manifest_path, value, line_no);
-    defer allocator.free(text);
-    const version = std.fmt.parseInt(u32, text, 10) catch {
-        try printManifestError(diagnostic_context, manifest_path, line_no, "tensor-abi must be a quoted unsigned integer");
-        return error.InvalidManifest;
-    };
-    if (version == 0) {
-        try printManifestError(diagnostic_context, manifest_path, line_no, "tensor-abi must be at least 1");
-        return error.InvalidManifest;
-    }
-    return version;
 }
 
 fn assignDependencyKey(diagnostic_context: *diagnostics.Context, allocator: std.mem.Allocator, manifest_path: []const u8, key: []const u8, value: []const u8, line_no: usize) !void {
@@ -2778,73 +2724,6 @@ test "unsupported manifest categories report policy diagnostics" {
 
     try std.testing.expectError(error.InvalidManifest, resolveBuildTargetForConfigWithDiagnostics(std.testing.allocator, manifest_path, null, &diagnostic_context));
     try std.testing.expect(std.mem.indexOf(u8, captured.items, "unsupported manifest key") != null);
-}
-
-test "manifest tensor ABI accepts the compiler contract" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try compat.dirMakePath(tmp.dir, "src");
-
-    {
-        const source = try compat.dirCreateFile(tmp.dir, "src/main.cy", .{});
-        defer compat.closeFile(source);
-        try compat.fileWriteAll(source, "fn main(): i32 { return 0; }\n");
-    }
-    {
-        const manifest = try compat.dirCreateFile(tmp.dir, "cyna.toml", .{});
-        defer compat.closeFile(manifest);
-        try compat.fileWriteAll(manifest,
-            \\name = "tensor-app"
-            \\tensor-abi = "1"
-            \\entry = "src/main.cy"
-            \\
-        );
-    }
-
-    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
-    defer std.testing.allocator.free(manifest_path);
-    var target = try resolveBuildTarget(std.testing.allocator, manifest_path);
-    defer target.deinit(std.testing.allocator);
-    try std.testing.expectEqualStrings("tensor-app", target.name);
-}
-
-test "manifest tensor ABI mismatch is terminal" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try compat.dirMakePath(tmp.dir, "src");
-
-    {
-        const source = try compat.dirCreateFile(tmp.dir, "src/main.cy", .{});
-        defer compat.closeFile(source);
-        try compat.fileWriteAll(source, "fn main(): i32 { return 0; }\n");
-    }
-    {
-        const manifest = try compat.dirCreateFile(tmp.dir, "cyna.toml", .{});
-        defer compat.closeFile(manifest);
-        try compat.fileWriteAll(manifest,
-            \\name = "future-tensor-app"
-            \\tensor-abi = "2"
-            \\entry = "src/main.cy"
-            \\
-        );
-    }
-
-    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
-    defer std.testing.allocator.free(manifest_path);
-    var captured: std.ArrayListUnmanaged(u8) = .empty;
-    defer captured.deinit(std.testing.allocator);
-    var diagnostic_context = diagnostics.Context.capturing(std.testing.allocator, &captured);
-
-    try std.testing.expectError(
-        error.IncompatibleTensorAbi,
-        resolveBuildTargetForConfigWithDiagnostics(
-            std.testing.allocator,
-            manifest_path,
-            null,
-            &diagnostic_context,
-        ),
-    );
-    try std.testing.expect(std.mem.indexOf(u8, captured.items, "compiler provides tensor ABI 1") != null);
 }
 
 test "hosted GNU targets and native hosts select a consistent ABI" {

@@ -518,7 +518,7 @@ pub fn isFixedWidthIntegerName(name: []const u8) bool {
 }
 
 pub fn isBuiltinTypeName(name: []const u8) bool {
-    for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "Tensor", "isize", "usize", "f32", "f64" }) |builtin| {
+    for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "isize", "usize", "f32", "f64" }) |builtin| {
         if (std.mem.eql(u8, name, builtin)) return true;
     }
     return isFixedWidthIntegerName(name) or isCAbiScalarTypeName(name);
@@ -732,7 +732,6 @@ pub fn appendDisplay(
             .bool => "bool",
             .rune => "char",
             .string => "string",
-            .tensor => "Tensor",
             .c_str => "c_str",
         }),
         .inferred_integer => try buf.appendSlice(allocator, "int"),
@@ -1153,7 +1152,6 @@ pub fn typeKind(context: Context, type_id: semantic_types.TypeId) sir.Type {
             .bool => .bool,
             .rune => .rune,
             .string => .string,
-            .tensor => .tensor,
             .c_str => .raw,
         },
         .inferred_integer, .integer => .int,
@@ -1896,7 +1894,6 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
             if (std.mem.eql(u8, name, "bool")) return primitive(typeContext(context), .bool);
             if (std.mem.eql(u8, name, "char")) return primitive(typeContext(context), .rune);
             if (std.mem.eql(u8, name, "string")) return primitive(typeContext(context), .string);
-            if (std.mem.eql(u8, name, "Tensor")) return primitive(typeContext(context), .tensor);
             if (std.mem.eql(u8, name, "f32") or std.mem.eql(u8, name, "f64") or std.mem.eql(u8, name, "c_float") or std.mem.eql(u8, name, "c_double")) return float(typeContext(context), name);
             if (isFixedWidthIntegerName(name) or std.mem.eql(u8, name, "isize") or std.mem.eql(u8, name, "usize") or isCAbiScalarTypeName(name)) return integer(typeContext(context), name);
             switch (resolveEnumInTypeScope(sourceContext(context), program, current_module, null, name)) {
@@ -2298,7 +2295,6 @@ pub fn intrinsicReceiverForType(context: Context, type_id: semantic_types.TypeId
         .dense_array => .sequence,
         .sparse_array => .sparse,
         .slice => .slice,
-        .tensor => .tensor,
         .owned => .owned,
         else => null,
     };

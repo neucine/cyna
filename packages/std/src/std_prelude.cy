@@ -53,6 +53,12 @@ pub protocol Clone {
     fn clone(self: &const Self): Self;
 }
 
+pub protocol SharedHandle {
+    type Handle;
+    fn retain(handle: Self.Handle): Self.Handle;
+    fn release(handle: Self.Handle): void;
+}
+
 pub protocol ToString {
     fn to_string(self: &const Self): string;
 }

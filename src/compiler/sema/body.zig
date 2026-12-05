@@ -249,7 +249,6 @@ pub fn Owner(comptime host: anytype) type {
         const packedFieldViolation = host.packedFieldViolation;
         const isPackedFieldType = host.isPackedFieldType;
         const isPackedStructType = host.isPackedStructType;
-        const sharedRuntimeForContract = host.sharedRuntimeForContract;
         const dropRuntimeForContract = host.dropRuntimeForContract;
         const MethodUseKey = host.MethodUseKey;
         const GenericContractFunction = host.GenericContractFunction;
@@ -7019,19 +7018,6 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 }
 
-                if ((subject.kind(context) == .tensor and target_kind == .raw) or
-                    (subject.kind(context) == .raw and target_kind == .tensor))
-                {
-                    out.* = .{ .cast = .{
-                        .subject = subject.expr,
-                        .target_type_id = target,
-                        .union_case_name = null,
-                        .fallible = false,
-                        .reinterpret = true,
-                    } };
-                    return makeTypedExprFromId(out, target);
-                }
-
                 if (subject.kind(context) == .@"struct" and subject_name != null) {
                     if (!try isPackedStructType(context, program, try subject.canonicalTypeId(context))) {
                         try context.diagnostic_context.emitToken(path, cast.token, "`as!` only supports packed struct/int bit reinterpretation; `{s}` is not packed", .{subject_name.?});
@@ -9727,23 +9713,6 @@ pub fn Owner(comptime host: anytype) type {
                 intrinsics.resolveMethod(receiver, call.method)
             else
                 null;
-            if (builtin_method_id == .tensor_raw_handle) {
-                try expectNoExplicitMethodTypeArgs(context, path, call);
-                if (call.args.len != 0) {
-                    try context.diagnostic_context.emitToken(path, call.method_token, "Tensor.raw_handle expects no arguments", .{});
-                    return error.SemanticFailed;
-                }
-                const raw_void = try canonicalRawTypeId(context, try canonicalPrimitiveTypeId(context, .c_void), false);
-                owns_object_expr = false;
-                out.* = .{ .cast = .{
-                    .subject = object.expr,
-                    .target_type_id = raw_void,
-                    .union_case_name = null,
-                    .fallible = false,
-                    .reinterpret = true,
-                } };
-                return withIntrinsic(makeTypedExprFromId(out, raw_void), .tensor_raw_handle);
-            }
             if (qualified_protocol) |protocol_id| {
                 const dense_type = if (object.kind(context) == .ref) canonicalRefTarget(context, object.type_id) else object.type_id;
                 if (canonicalTypeKind(context, dense_type) == .dense_array and std.mem.eql(u8, call.method, "clone")) {
@@ -13789,7 +13758,6 @@ pub fn Owner(comptime host: anytype) type {
                     .@"packed" => .@"packed",
                 },
                 .is_shared_value = decl.is_shared_value,
-                .shared_runtime = sharedRuntimeForContract(decl.module_name, decl.base_name),
                 .drop_runtime = dropRuntimeForContract(decl.module_name, decl.base_name),
                 .fields = try fields.toOwnedSlice(allocator),
             };

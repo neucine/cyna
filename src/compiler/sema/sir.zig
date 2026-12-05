@@ -728,7 +728,6 @@ pub const Type = enum {
     float,
     rune,
     string,
-    tensor,
     bool,
     void,
     function,
@@ -3901,7 +3900,6 @@ pub fn intrinsicMatchesBuiltinExpr(expr: *const Expr, intrinsic_id: ?IntrinsicId
             .copy_list => intrinsic_id == .sequence_clone,
             else => false,
         },
-        .cast => intrinsic_id == .tensor_raw_handle,
         else => false,
     };
 }
@@ -4240,7 +4238,7 @@ pub const StructDecl = struct {
     name: []const u8,
     layout: StructLayout,
     is_shared_value: bool = false,
-    shared_runtime: SharedRuntime = .none,
+    shared_handle: ?SharedHandleContract = null,
     drop_runtime: DropRuntime = .none,
     fields: []const FieldDecl,
 
@@ -4249,9 +4247,10 @@ pub const StructDecl = struct {
     }
 };
 
-pub const SharedRuntime = enum {
-    none,
-    arc,
+pub const SharedHandleContract = struct {
+    handle_type: TypeId,
+    retain_function: identity.DeclId,
+    release_function: identity.DeclId,
 };
 
 pub const DropRuntime = enum {

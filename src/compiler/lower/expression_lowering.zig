@@ -477,16 +477,6 @@ pub fn lowerCastExpr(self: anytype, cast: sir.CastExpr) LowerError!lir.ValueId {
     }
     if (cast.reinterpret) {
         const subject_ty = try @TypeOf(self.*).lowerExprType(self, cast.subject);
-        if (self.mb.types.items[subject_ty] == .tensor and
-            self.mb.types.items[target_ty] == .pointer)
-        {
-            return self.emit(.{ .bitcast = try self.lowerExpr(cast.subject) }, target_ty);
-        }
-        if (self.mb.types.items[subject_ty] == .pointer and
-            self.mb.types.items[target_ty] == .tensor)
-        {
-            return self.emit(.{ .bitcast = try self.lowerExpr(cast.subject) }, target_ty);
-        }
         return switch (self.mb.types.items[target_ty]) {
             .int => switch (self.mb.types.items[subject_ty]) {
                 .int => try @TypeOf(self.*).lowerIntToIntReinterpretCast(self, cast),

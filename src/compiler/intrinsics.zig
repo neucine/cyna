@@ -51,7 +51,6 @@ pub const Id = enum {
     sparse_insert,
     sparse_take,
     slice_len,
-    tensor_raw_handle,
     owned_ptr,
     owned_leak,
     resource_leak,
@@ -63,6 +62,7 @@ pub const Id = enum {
     syntax_iter_next,
     syntax_iter_item,
     std_own_arc_type,
+    std_shared_handle_protocol,
 };
 
 pub const Category = enum {
@@ -81,7 +81,6 @@ pub const Receiver = enum {
     sequence,
     sparse,
     slice,
-    tensor,
     owned,
 };
 
@@ -140,7 +139,6 @@ pub const definitions = [_]Definition{
     .{ .id = .sparse_insert, .category = .receiver_method, .name = "insert", .receiver = .sparse, .mutates_receiver = true },
     .{ .id = .sparse_take, .category = .receiver_method, .name = "take", .receiver = .sparse, .mutates_receiver = true },
     .{ .id = .slice_len, .category = .receiver_method, .name = "len", .receiver = .slice },
-    .{ .id = .tensor_raw_handle, .category = .compiler_primitive, .name = "raw_handle", .receiver = .tensor },
     .{ .id = .owned_ptr, .category = .receiver_method, .name = "ptr", .receiver = .owned },
     .{ .id = .owned_leak, .category = .receiver_method, .name = "leak", .receiver = .owned, .mutates_receiver = true },
     .{ .id = .resource_leak, .category = .language_builtin, .owner = "resource", .name = "leak", .mutates_receiver = true },
@@ -152,6 +150,7 @@ pub const definitions = [_]Definition{
     .{ .id = .syntax_iter_next, .category = .language_syntax, .name = "iter_next", .mutates_receiver = true },
     .{ .id = .syntax_iter_item, .category = .language_syntax, .name = "iter_item" },
     .{ .id = .std_own_arc_type, .category = .standard_type, .module_name = "std.own", .name = "Arc" },
+    .{ .id = .std_shared_handle_protocol, .category = .standard_type, .module_name = "std.prelude", .name = "SharedHandle" },
 };
 
 comptime {

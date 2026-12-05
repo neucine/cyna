@@ -2206,6 +2206,7 @@ pub const lowering = struct {
             const SemaError = host.SemaError;
             const lookup = Lookup(SemaContext);
             const registeredDeclId = lookup.registeredDeclId;
+            const maybeRegisteredDeclId = lookup.maybeRegisteredDeclId;
             const canonical = type_resolution.Canonical(SemaContext);
             const canonicalPrimitiveTypeId = canonical.primitiveType;
             const canonicalTypeKind = canonical.sirType;
@@ -2340,8 +2341,18 @@ pub const lowering = struct {
                     });
                 }
 
+                const decl_id = try registeredDeclId(context, decl.module_name, null, decl.name, .@"struct");
+                const shared_handle = if (decl.is_shared_value)
+                    try sharedHandleContractForType(context, program, try type_resolution.nominalForSession(SemaContext, context, .@"struct", decl_id, null))
+                else
+                    null;
+                if (decl.is_shared_value and shared_handle == null) {
+                    try context.diagnostic_context.emitToken(path, decl.name_token, "shared value type `{s}` must implement `SharedHandle`", .{decl.name});
+                    return SemaError.SemanticFailed;
+                }
+
                 return .{
-                    .decl_id = try registeredDeclId(context, decl.module_name, null, decl.name, .@"struct"),
+                    .decl_id = decl_id,
                     .module_name = decl.module_name,
                     .name = decl.name,
                     .layout = switch (decl.layout) {
@@ -2350,7 +2361,7 @@ pub const lowering = struct {
                         .@"packed" => .@"packed",
                     },
                     .is_shared_value = decl.is_shared_value,
-                    .shared_runtime = sharedRuntimeForContract(decl.module_name, decl.name),
+                    .shared_handle = shared_handle,
                     .drop_runtime = dropRuntimeForContract(decl.module_name, decl.name),
                     .fields = try fields.toOwnedSlice(allocator),
                 };
@@ -2382,7 +2393,7 @@ pub const lowering = struct {
                     .array => .fixed_array,
                     .function, .ref, .owned, .raw => .pointer_like,
                     .arrow_callable => .{ .other = type_id },
-                    .@"union", .string, .tensor, .void, .optional, .dense_array, .sparse_array, .slice, .result => .{ .other = type_id },
+                    .@"union", .string, .void, .optional, .dense_array, .sparse_array, .slice, .result => .{ .other = type_id },
                 };
             }
 
@@ -2429,12 +2440,12 @@ pub const lowering = struct {
                         try context.diagnostic_context.emitToken(path, decl.name_token, "attribute `concurrency.shareable` is only supported in std/core modules", .{});
                         return SemaError.SemanticFailed;
                     }
-                    if (decl.is_shared_value and !intrinsics.moduleHasCapability(decl.module_name, .declare_concurrency_shareable)) {
-                        try context.diagnostic_context.emitToken(path, decl.name_token, "attribute `shared_value` is only supported in std/core modules", .{});
+                    if (decl.is_shared_value and decl.type_params.len != 0) {
+                        try context.diagnostic_context.emitToken(path, decl.name_token, "shared handle type `{s}` cannot declare type parameters; wrap a non-generic handle type instead", .{decl.name});
                         return SemaError.SemanticFailed;
                     }
-                    if (decl.is_shared_value and sharedRuntimeForContract(decl.module_name, decl.name) == .none) {
-                        try context.diagnostic_context.emitToken(path, decl.name_token, "shared ownership requires a trusted retain and release runtime contract", .{});
+                    if (decl.is_shared_value and decl.fields.len != 1) {
+                        try context.diagnostic_context.emitToken(path, decl.name_token, "shared handle type `{s}` must contain exactly one handle field", .{decl.name});
                         return SemaError.SemanticFailed;
                     }
                     if (decl.is_owned_value and !intrinsics.moduleHasCapability(decl.module_name, .declare_concurrency_shareable)) {
@@ -2468,14 +2479,75 @@ pub const lowering = struct {
                 }
             }
 
-            pub fn sharedRuntimeForContract(module_name: []const u8, type_name: []const u8) sir.SharedRuntime {
-                const contract = intrinsics.definition(.std_own_arc_type);
-                if (std.mem.eql(u8, module_name, contract.module_name.?) and
-                    std.mem.eql(u8, type_name, contract.name))
-                {
-                    return .arc;
+            pub fn sharedHandleContractForType(
+                context: *SemaContext,
+                program: ast.Program,
+                subject: semantic_types.TypeId,
+            ) SemaError!?sir.SharedHandleContract {
+                const protocol_contract = intrinsics.definition(.std_shared_handle_protocol);
+                const protocol_id = maybeRegisteredDeclId(
+                    context,
+                    protocol_contract.module_name orelse return null,
+                    protocol_contract.owner,
+                    protocol_contract.name,
+                    .protocol,
+                ) orelse return null;
+                const conformances = context.protocol_conformances orelse return null;
+                const record = conformances.find(.{ .subject = subject, .protocol = protocol_id }) orelse return null;
+
+                const protocol_decl = for (program.protocols) |candidate| {
+                    const candidate_id = maybeRegisteredDeclId(context, candidate.module_name, null, candidate.name, .protocol) orelse continue;
+                    if (candidate_id == protocol_id) break candidate;
+                } else return null;
+
+                const handle_requirement = for (protocol_decl.associated_types, 0..) |associated, index| {
+                    if (std.mem.eql(u8, associated.name, "Handle")) break @as(u32, @intCast(index));
+                } else return null;
+                const retain_requirement = for (protocol_decl.methods, 0..) |method, index| {
+                    if (std.mem.eql(u8, method.name, "retain")) break @as(u32, @intCast(index));
+                } else return null;
+                const release_requirement = for (protocol_decl.methods, 0..) |method, index| {
+                    if (std.mem.eql(u8, method.name, "release")) break @as(u32, @intCast(index));
+                } else return null;
+
+                const handle_type = for (record.associated_types) |binding| {
+                    if (binding.requirement_index == handle_requirement) break binding.type_id;
+                } else return null;
+                return .{
+                    .handle_type = handle_type,
+                    .retain_function = witnessFunction(record.witnesses, retain_requirement) orelse return null,
+                    .release_function = witnessFunction(record.witnesses, release_requirement) orelse return null,
+                };
+            }
+
+            fn witnessFunction(witnesses: anytype, requirement_index: u32) ?identity.DeclId {
+                for (witnesses) |witness| {
+                    if (witness.requirement_index != requirement_index) continue;
+                    return switch (witness.implementation) {
+                        .source_function => |function_id| function_id,
+                        else => null,
+                    };
                 }
-                return .none;
+                return null;
+            }
+
+            pub fn checkSharedHandles(context: *SemaContext, path: []const u8, program: ast.Program) SemaError!void {
+                for (program.structs) |decl| {
+                    if (!decl.is_shared_value) continue;
+                    if (decl.fields.len != 1) return SemaError.SemanticFailed;
+                    const decl_id = try registeredDeclId(context, decl.module_name, null, decl.name, .@"struct");
+                    const subject = try type_resolution.nominalForSession(SemaContext, context, .@"struct", decl_id, null);
+                    const contract = try sharedHandleContractForType(context, program, subject) orelse {
+                        try context.diagnostic_context.emitToken(path, decl.name_token, "shared value type `{s}` must implement `SharedHandle`", .{decl.name});
+                        return SemaError.SemanticFailed;
+                    };
+                    const field = decl.fields[0];
+                    const field_ty = try parseType(context, path, program, decl.module_name, field.type_name);
+                    if (field_ty != contract.handle_type) {
+                        try context.diagnostic_context.emitToken(path, field.name_token, "shared handle field `{s}` must match the `SharedHandle.Handle` associated type", .{field.name});
+                        return SemaError.SemanticFailed;
+                    }
+                }
             }
 
             pub fn dropRuntimeForContract(module_name: []const u8, type_name: []const u8) sir.DropRuntime {

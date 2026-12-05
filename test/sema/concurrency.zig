@@ -1718,11 +1718,11 @@ test "former concurrency attribute spellings are rejected" {
     try helpers.expectParseFailedMessage(std.testing.allocator, "old_unchecked_thread_safe_attribute", old_extern, "unknown attribute `unchecked_thread_safe`");
 }
 
-test "shared value attribute is std core only" {
+test "ownership shared requires a SharedHandle implementation" {
     const source =
-        \\@shared_value
-        \\struct Arc {
-        \\    value: i32;
+        \\@ownership.shared
+        \\struct PackageHandle {
+        \\    raw: i32;
         \\}
         \\
         \\fn main(): i32 {
@@ -1732,9 +1732,9 @@ test "shared value attribute is std core only" {
 
     try helpers.expectSemanticFailedMessage(
         std.testing.allocator,
-        "shared_value_rejects_user_module",
+        "ownership_shared_requires_protocol",
         source,
-        "attribute `shared_value` is only supported in std/core modules",
+        "shared value type `PackageHandle` must implement `SharedHandle`",
     );
 }
 

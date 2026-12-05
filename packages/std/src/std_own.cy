@@ -2,11 +2,11 @@
 
 import { SyncStatus } from std.sync;
 
+@ownership.shared
 pub c struct ArcHandle {
     raw: c_ulong;
 }
 
-@ownership.shared
 pub struct Arc<T> {
     handle: ArcHandle;
 
@@ -39,6 +39,22 @@ pub struct Arc<T> {
         }
     }
 
+}
+
+impl ArcHandle: SharedHandle {
+    type Handle = c_ulong;
+
+    fn retain(raw: c_ulong): c_ulong {
+        return arc_retain(ArcHandle {
+            raw: raw
+        }).raw;
+    }
+
+    fn release(raw: c_ulong): void {
+        const ignored = arc_release(ArcHandle {
+            raw: raw
+        });
+    }
 }
 
 impl<T> Arc<T>: Clone {
