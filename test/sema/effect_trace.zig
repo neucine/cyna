@@ -728,7 +728,7 @@ test "hosted Arc construction transfers its resource payload and result" {
         \\import std.own;
         \\struct State { values: [:]i32; }
         \\fn main(): i32 {
-        \\    const arc = Arc.init(State { values: [7] });
+        \\    const arc = Arc<State>.init(State { values: [7] });
         \\    const ignored = arc;
         \\    return 0;
         \\}
@@ -891,7 +891,7 @@ test "closure capture effects distinguish retained shared and borrowed owned val
         \\struct Box { value: i32; }
         \\fn apply(f: (i32) => i32): i32 { return f(1); }
         \\fn main(): i32 {
-        \\    var arc = Arc.init(2 as i32);
+        \\    var arc = Arc<i32>.init(2 as i32);
         \\    var box = new Box { value: 41 };
         \\    return apply(|x| {
         \\        const valid = arc.is_valid();
