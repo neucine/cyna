@@ -2187,7 +2187,7 @@ test "thread spawn accepts arc vm handle composed of concurrent containers" {
         \\}
         \\
         \\fn main(): i32 {
-        \\    var vm = own.arc(VM {
+        \\    var vm = Arc.init(VM {
         \\        heap: Heap {
         \\            objects: sync.concurrent_slot_map<i32>(),
         \\            threads: sync.concurrent_list<i32>()
@@ -2225,7 +2225,7 @@ test "thread spawn rejects arc vm handle with raw mutable containers" {
         \\}
         \\
         \\fn main(): i32 {
-        \\    var vm = own.arc(VM {
+        \\    var vm = Arc.init(VM {
         \\        heap: Heap {
         \\            objects: slot_map<i32>(),
         \\            threads: list<i32>()

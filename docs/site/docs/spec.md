@@ -1378,6 +1378,49 @@ That declaration is valid only when every variant of `Stream` implements
 `Readable`. Type-union variants used for derived protocol dispatch must be
 concrete struct variants.
 
+A protocol implementation that declares no method bodies is valid only for a
+derived union conformance. Struct, primitive, and generic-subject
+implementations must declare their method bodies. Every forwarded protocol
+method must take a receiver, and that receiver must be a value `Self`; the
+union forwards the contained variant by value. If the protocol declares
+associated types, the derived conformance binds each one, and every variant
+must use the same binding.
+
+Using a type union this way is called union dispatch. The declaration is a
+derived union conformance. The union is a closed set of concrete types
+that shares one protocol. The derived conformance makes a runtime union value
+satisfy the protocol, so the union can be passed to generic code with that
+protocol bound. It does not make the variants subtypes of the union, and it
+does not give the variants the protocol methods: each variant still implements
+the protocol itself.
+
+```cyna
+struct KeyEvent { code: i32; }
+struct MouseEvent { x: i32; y: i32; }
+
+protocol Code {
+    fn code(self: Self): i32;
+}
+
+impl KeyEvent: Code {
+    fn code(self: KeyEvent): i32 { return self.code; }
+}
+
+impl MouseEvent: Code {
+    fn code(self: MouseEvent): i32 { return self.x; }
+}
+
+union Event = KeyEvent | MouseEvent;
+impl Event: Code;
+
+fn total<C: Code>(value: C): i32 {
+    return value.code();
+}
+```
+
+Here `Event` uses union dispatch for `Code`; passing an `Event` value to
+`total` forwards to the matching variant's implementation.
+
 Type unions cannot contain the same effective type twice:
 
 ```cyna
@@ -5187,6 +5230,10 @@ V1 generic rules:
 6. `T: Protocol` is a protocol-constrained type parameter
 7. `const N: usize` is the canonical spelling for a compile-time value
    parameter
+8. `T: UnionName` is a closed type parameter whose concrete type must be one
+   of the named type union's alternatives
+9. exact type tests such as `T == u64` are allowed only on closed type
+   parameters
 
 Ownership requirements are inferred from use inside the generic body. `Clone`
 is an explicit protocol bound: a generic function that calls `value.clone()`
@@ -5226,22 +5273,42 @@ the operation-level body diagnostic as the concrete reason.
 ### Type-dependent conditions
 
 An ordinary `if` in a generic function or an ordinary method on a generic
-struct can compare a type parameter with a named type using `==` or `!=`:
+struct can compare a closed type parameter with a named type using `==` or
+`!=`:
 
 ```cyna
-fn kind<T>(value: T): i32 {
+union Number = u64 | usize;
+
+fn kind<T: Number>(value: T): i32 {
     if T == u64 { return 1; }
     else if T == usize { return 2; }
-    else { compile_error("unsupported type"); }
+    else { compile_error("all Number alternatives are covered above"); }
 }
 ```
 
-The type argument is known when the function is specialized. A known
+`T` is a compile-time type parameter, so the comparison is known when the
+function is specialized. A known
 condition selects one arm before body checking; the other arm is discarded.
 The selected arm runs normally when the function is called. A later `else if`
 can use a runtime condition, in which case both of its reachable arms are
 checked. A transparent alias compares as its target, while distinct
 aliases, C ABI integer types, and `usize` keep their own identities.
+
+An exact type test is a finite case split, so it requires a closed type-union
+bound. On an open generic such as `T` or `T: Protocol`, the test is rejected:
+the protocol contract does not tell the body that `T` is one of a known list
+of types. Use a protocol method for open behavior, or add a type-union bound
+when the body really needs exact alternatives.
+
+For a closed bound `T: Number`, the compiler checks the condition chain against
+`Number`:
+
+- each tested type must be an alternative of `Number`;
+- a repeated `==` test for the same alternative is unreachable after the first
+  test;
+- a test outside the path left by earlier alternatives is unreachable;
+- once earlier tests cover every alternative, the final `else` is unreachable
+  and is not body-checked.
 
 All arms must parse. For a generic body with a type-dependent condition,
 semantic body checking happens at specialization. An unused generic may
@@ -5461,13 +5528,59 @@ prefixes, digit separators, and trailing characters are rejected.
 `ParseError.invalid` reports invalid syntax and `ParseError.overflow` reports a
 value outside the target type's range.
 
-Generic constraints use protocol names. Multiple protocol constraints use `&`:
+Generic constraints have two domain kinds. A protocol names an open domain:
+every type with an accessible conformance belongs. Multiple protocol
+constraints use `&`:
 
 ```cyna
 fn copy_all<T: Readable & Writable>(stream: &T): IoStatus {
     ...
 }
 ```
+
+A type union names a closed domain: the concrete type must be exactly one of
+the union's alternatives.
+
+```cyna
+type ByteSlice = []const u8;
+union Formattable = ByteSlice | bool | u64 | i64 | string;
+
+fn format<T: Formattable>(dest: []u8, value: T): usize {
+    ...
+}
+```
+
+One generic parameter chooses one domain kind. These are invalid:
+
+```cyna
+fn mixed<T: Formattable & Readable>(...)  // closed plus open
+fn two_sets<T: First | Second>(...)       // use two generic parameters
+```
+
+`&` remains protocol composition. It cannot combine protocols with a type
+union, or combine two type unions.
+
+Closed membership is exact type identity:
+
+- a transparent alias matches its target;
+- a distinct alias and a C ABI integer keep their own identities;
+- generic instances compare by declaration and canonical arguments;
+- a nested union is one alternative, not a flattened list of its members;
+- the union type itself is not one of its own alternatives.
+
+The bound must name a type union declared with `union Name = A | B`. A named
+case union such as `union Token { ... }` and a `c union` are runtime value
+types, not closed generic sets. Inline sets such as `T: A | B` are not part of
+this surface, and there is no separate `type_set` keyword.
+
+An unsupported concrete type is rejected at the call site. The diagnostic
+names the closed set and lists its alternatives. It does not wait for the
+generic body to reach a `compile_error`.
+
+A closed bound does not grant protocol methods. A derived implementation such
+as `impl Number: Writer;` applies to a runtime `Number` value. It does not make
+every `T: Number` a `Writer`. A body that needs those methods should use an
+open protocol bound or handle each alternative explicitly.
 
 Noun names are still fine when the domain term is naturally a capability, but
 the general convention is:
@@ -5493,8 +5606,10 @@ protocol defines required functions
 impl Type: Protocol { ... } defines explicit conformance witnesses
 impl<T: Bound> Type<T>: Protocol { ... } defines conditional family witnesses
 protocol may define shallow associated types bound exactly once by each impl
-generic constraints reuse protocol names
-multiple constraints use T: A & B
+open generic constraints reuse protocol names
+multiple protocol constraints use T: A & B
+closed generic constraints name a type union: T: UnionName
+one generic parameter is either open or closed, not both
 no generic protocols, specialization, or runtime protocol-object complexity in v1
 ```
 
@@ -6735,28 +6850,27 @@ pub union Value {
     object: Object;
 }
 
-pub fn parse(text: string): Value!Error
-pub fn parse_bytes(text: []const u8): Value!Error
-pub fn validate(text: string): void!Error
-pub fn validate_bytes(text: []const u8): void!Error
-pub fn encode(value: &const Value): string
-pub fn encode_pretty(value: &const Value): string
+pub union JSONText = string | []u8 | []const u8;
+
+pub fn parse<T: JSONText>(text: T): Value!Error
+pub fn validate<T: JSONText>(text: T): void!Error
+pub fn stringify(value: &const Value, pretty: bool = true): string
 ```
 
-`parse` accepts Cyna's UTF-8 `string` invariant. `parse_bytes` and
-`validate_bytes` first validate the bytes as UTF-8 and return
-`Error.invalid_utf8` on malformed input. The `T!Error` error category is an
-integer-backed enum, so callers receive a stable error category rather than a
-rich error payload. A later detailed-diagnostic API may add byte positions
-without changing the ordinary `T!Error` contract.
+`parse` and `validate` accept a Cyna `string`, `[]u8`, or `[]const u8`. Every
+form validates the input as UTF-8 and returns `Error.invalid_utf8` on malformed
+input. The `T!Error` error category is an integer-backed enum, so callers
+receive a stable error category rather than a rich error payload. A later
+detailed-diagnostic API may add byte positions without changing the ordinary
+`T!Error` contract.
 
 Parsed values own their string, number, array, and member storage. Allocation
 follows the ordinary current-allocator and infallible-at-the-type-level rules
-in chapter 19. `validate` and `validate_bytes` run the parser and discard the
-resulting value, so validation uses the same allocation behavior as parsing.
-Object members preserve source order, and `Number.spelling` preserves the
-validated JSON number text exactly. This retains negative zero, exponents, and
-integers outside the `i64` range without approximating them.
+in chapter 19. `validate` runs the parser and discards the resulting value, so
+validation uses the same allocation behavior as parsing. Object members
+preserve source order, and `Number.spelling` preserves the validated JSON
+number text exactly. This retains negative zero, exponents, and integers
+outside the `i64` range without approximating them.
 
 Object member names are compared by decoded string contents. Duplicate names
 are rejected with `Error.duplicate_key`. Empty and non-empty objects and arrays
@@ -6766,8 +6880,9 @@ applies the same bound before recursive descent.
 
 `Object.find` and `Object.contains` provide non-trapping lookup. Object and
 array index syntax return borrowed `&const Value` and trap when the key or
-position is absent. `encode` emits compact JSON with deterministic member
-order and normalizes string escapes. `encode_pretty` uses a two-space indent.
+position is absent. `stringify` emits deterministic member order and normalizes
+string escapes. It uses a two-space indent by default; pass `pretty = false`
+for compact output.
 
 Typed struct encoding/decoding and incremental streaming are not part of the
 initial module. They require separate design work around reflection or codec

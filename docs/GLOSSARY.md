@@ -122,6 +122,16 @@ place.
 `[:]T` may have unused capacity, and `push` may grow it. Choose `List<T>` for
 the general-purpose growable collection API.
 
+## Type unions and dispatch
+
+| Term | Meaning |
+| --- | --- |
+| type union | A closed set of concrete types used as one runtime value, declared with `union`. The payload type is the tag. |
+| open generic | A generic parameter whose domain is open to any conforming type, declared with `T`, `T: Protocol`, or a protocol set such as `T: A & B`. |
+| closed generic | A generic parameter whose domain is one named type union's alternatives, declared with `T: UnionName`. Exact type tests are allowed only on closed generics. |
+| union dispatch | A pattern that gives a type union one protocol by deriving a conformance for the union and forwarding each protocol method to the active variant. The set of variants stays closed. |
+| derived union conformance | An `impl Union: Protocol;` declaration that declares no method bodies. It implements union dispatch by forwarding to each variant's own implementation; every forwarded method must take a value `Self` receiver. |
+
 ## Document roles
 
 - [Spec](SPEC.md): normative source-language behavior and syntax.

@@ -74,7 +74,7 @@ fn nanoseconds_from_seconds_and_fraction(seconds: i64, fraction: i64): i64 ! Tim
         if fraction < minimum_fraction {
             throw TimeError.overflow;
         }
-        return try checked_add_i64(max_i64, fraction - minimum_fraction);
+        return checked_add_i64(max_i64, fraction - minimum_fraction)!;
     }
     if seconds == -max_whole_seconds - 1 {
         const minimum_fraction = min_i64 + max_whole_seconds * nanoseconds_per_second +
@@ -82,9 +82,9 @@ fn nanoseconds_from_seconds_and_fraction(seconds: i64, fraction: i64): i64 ! Tim
         if fraction < minimum_fraction {
             throw TimeError.overflow;
         }
-        return try checked_add_i64(min_i64, fraction - minimum_fraction);
+        return checked_add_i64(min_i64, fraction - minimum_fraction)!;
     }
-    const whole = try checked_mul_i64(seconds, nanoseconds_per_second);
+    const whole = checked_mul_i64(seconds, nanoseconds_per_second)!;
     return checked_add_i64(whole, fraction);
 }
 
@@ -105,31 +105,31 @@ pub struct Duration {
 
     pub fn microseconds(value: i64): Duration ! TimeError {
         return Duration {
-            nanos: try checked_mul_i64(value, nanoseconds_per_microsecond)
+            nanos: checked_mul_i64(value, nanoseconds_per_microsecond)!
         };
     }
 
     pub fn milliseconds(value: i64): Duration ! TimeError {
         return Duration {
-            nanos: try checked_mul_i64(value, nanoseconds_per_millisecond)
+            nanos: checked_mul_i64(value, nanoseconds_per_millisecond)!
         };
     }
 
     pub fn seconds(value: i64): Duration ! TimeError {
         return Duration {
-            nanos: try checked_mul_i64(value, nanoseconds_per_second)
+            nanos: checked_mul_i64(value, nanoseconds_per_second)!
         };
     }
 
     pub fn minutes(value: i64): Duration ! TimeError {
         return Duration {
-            nanos: try checked_mul_i64(value, nanoseconds_per_minute)
+            nanos: checked_mul_i64(value, nanoseconds_per_minute)!
         };
     }
 
     pub fn hours(value: i64): Duration ! TimeError {
         return Duration {
-            nanos: try checked_mul_i64(value, nanoseconds_per_hour)
+            nanos: checked_mul_i64(value, nanoseconds_per_hour)!
         };
     }
 
@@ -159,13 +159,13 @@ pub struct Duration {
 
     pub fn plus(self: &const Duration, other: Duration): Duration ! TimeError {
         return Duration {
-            nanos: try checked_add_i64(self.nanos, other.nanos)
+            nanos: checked_add_i64(self.nanos, other.nanos)!
         };
     }
 
     pub fn minus(self: &const Duration, other: Duration): Duration ! TimeError {
         return Duration {
-            nanos: try checked_sub_i64(self.nanos, other.nanos)
+            nanos: checked_sub_i64(self.nanos, other.nanos)!
         };
     }
 
@@ -202,29 +202,29 @@ pub struct Instant {
 
     pub fn now(): Instant ! TimeError {
         return Instant {
-            nanos: try monotonic_ns_raw()
+            nanos: monotonic_ns_raw()!
         };
     }
 
     pub fn elapsed(self: &const Instant): Duration ! TimeError {
-        return self.duration_since(try Instant.now());
+        return self.duration_since(Instant.now()!);
     }
 
     pub fn duration_since(self: &const Instant, other: Instant): Duration ! TimeError {
         return Duration {
-            nanos: try checked_sub_i64(self.nanos, other.nanos)
+            nanos: checked_sub_i64(self.nanos, other.nanos)!
         };
     }
 
     pub fn plus(self: &const Instant, duration: Duration): Instant ! TimeError {
         return Instant {
-            nanos: try checked_add_i64(self.nanos, duration.nanos)
+            nanos: checked_add_i64(self.nanos, duration.nanos)!
         };
     }
 
     pub fn minus(self: &const Instant, duration: Duration): Instant ! TimeError {
         return Instant {
-            nanos: try checked_sub_i64(self.nanos, duration.nanos)
+            nanos: checked_sub_i64(self.nanos, duration.nanos)!
         };
     }
 }
@@ -252,7 +252,7 @@ pub c struct WallTime {
     nanoseconds: u32;
 
     pub fn now(): WallTime ! TimeError {
-        return try now_wall_raw();
+        return now_wall_raw()!;
     }
 
     pub fn unix(seconds: i64, nanoseconds: u32): WallTime ! TimeError {
@@ -274,10 +274,10 @@ pub c struct WallTime {
     }
 
     pub fn duration_since(self: &const WallTime, other: WallTime): Duration ! TimeError {
-        const seconds = try ordered_seconds_difference(self.seconds, other.seconds);
+        const seconds = ordered_seconds_difference(self.seconds, other.seconds)!;
         const fraction = self.nanoseconds as i64 - other.nanoseconds as i64;
         return Duration {
-            nanos: try nanoseconds_from_seconds_and_fraction(seconds, fraction)
+            nanos: nanoseconds_from_seconds_and_fraction(seconds, fraction)!
         };
     }
 
@@ -301,16 +301,16 @@ pub c struct WallTime {
         if subtract {
             whole = -whole;
             if fraction != 0 {
-                whole = try checked_add_i64(whole, -1);
+                whole = checked_add_i64(whole, -1)!;
                 fraction = nanoseconds_per_second - fraction;
             }
         }
 
-        var seconds = try checked_add_i64(self.seconds, whole);
+        var seconds = checked_add_i64(self.seconds, whole)!;
         var nanos = self.nanoseconds as i64 + fraction;
         if nanos >= nanoseconds_per_second {
             nanos = nanos - nanoseconds_per_second;
-            seconds = try checked_add_i64(seconds, 1);
+            seconds = checked_add_i64(seconds, 1)!;
         }
         return WallTime {
             seconds: seconds,
@@ -355,16 +355,16 @@ pub fn sleep(duration: Duration): void ! TimeError {
     if duration.nanos < 0 {
         throw TimeError.invalid_duration;
     }
-    try sleep_ns(duration.nanos);
+    sleep_ns(duration.nanos)!;
     return;
 }
 
 pub fn sleep_until(deadline: Instant): void ! TimeError {
-    const remaining = try deadline.duration_since(try Instant.now());
+    const remaining = deadline.duration_since(Instant.now()!)!;
     if remaining.nanos <= 0 {
         return;
     }
-    try sleep(remaining);
+    sleep(remaining)!;
     return;
 }
 
@@ -372,7 +372,7 @@ pub fn sleep_until(deadline: Instant): void ! TimeError {
 // intentionally omitted from public documentation while callers move to the
 // typed API.
 pub fn monotonic_ns(): i64 ! TimeError {
-    return try monotonic_ns_raw();
+    return monotonic_ns_raw()!;
 }
 
 extern {

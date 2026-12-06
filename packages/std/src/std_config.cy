@@ -1,6 +1,6 @@
 //! Typed runtime configuration and environment-backed values.
 
-import { env_get } from std.process;
+import { Env } from std.process;
 
 pub enum ConfigError: i32 {
     invalid_value = 0,
@@ -38,13 +38,17 @@ pub struct Setting<T> {
     }
 
     pub fn load_env(self: &Setting<T>): bool ! ConfigError {
-        const raw = env_get(self.env_name.clone());
+        const env = Env.load() catch (problem) {
+            const ignored = problem;
+            throw ConfigError.invalid_value;
+        };
+        const raw = env[self.env_name];
         if raw is none {
             return false;
         }
         const parse = self.parser;
-        const parsed = try parse(raw);
-        try self.set(parsed);
+        const parsed = parse(raw)!;
+        self.set(parsed)!;
         return true;
     }
 

@@ -728,7 +728,7 @@ test "hosted Arc construction transfers its resource payload and result" {
         \\import std.own;
         \\struct State { values: [:]i32; }
         \\fn main(): i32 {
-        \\    const arc = own.arc(State { values: [7] });
+        \\    const arc = Arc<State>.init(State { values: [7] });
         \\    const ignored = arc;
         \\    return 0;
         \\}
@@ -773,7 +773,7 @@ test "hosted thread and TaskGroup spawns check shared payload copies" {
         \\import { Arc } from std.own;
         \\fn worker(value: Arc<i32>): void { const ignored = value; }
         \\fn main(): i32 {
-        \\    var value = own.arc(1 as i32);
+        \\    var value = Arc.init(1 as i32);
         \\    const handle = thread.spawn(worker, value) catch (spawn_problem) { const ignored = spawn_problem; return 1; };
         \\    const ignored = handle; return 0;
         \\}
@@ -784,7 +784,7 @@ test "hosted thread and TaskGroup spawns check shared payload copies" {
         \\import { Arc } from std.own;
         \\fn worker(value: Arc<i32>): i32 { const ignored = value; return 1; }
         \\fn launch(group: &TaskGroup): Task<i32>!TaskStatus {
-        \\    var value = own.arc(1 as i32);
+        \\    var value = Arc.init(1 as i32);
         \\    return group.spawn(worker, value);
         \\}
         \\fn main(): i32 { return 0; }
@@ -891,7 +891,7 @@ test "closure capture effects distinguish retained shared and borrowed owned val
         \\struct Box { value: i32; }
         \\fn apply(f: (i32) => i32): i32 { return f(1); }
         \\fn main(): i32 {
-        \\    var arc = own.arc(2 as i32);
+        \\    var arc = Arc<i32>.init(2 as i32);
         \\    var box = new Box { value: 41 };
         \\    return apply(|x| {
         \\        const valid = arc.is_valid();
@@ -3613,7 +3613,7 @@ test "hosted thread trampoline uses a checked generated payload source" {
         \\import { Arc } from std.own;
         \\fn worker(value: Arc<i32>): void { const ignored = value; }
         \\fn main(): i32 {
-        \\    var value = own.arc(1 as i32);
+        \\    var value = Arc.init(1 as i32);
         \\    const handle = thread.spawn(worker, value) catch (spawn_problem) { const ignored = spawn_problem; return 1; };
         \\    const ignored = handle; return 0;
         \\}
@@ -3667,7 +3667,7 @@ test "TaskGroup trampoline transfers its generated payload into the indirect cal
         \\import { Arc } from std.own;
         \\fn worker(value: Arc<i32>): i32 { const ignored = value; return 1; }
         \\fn launch(group: &TaskGroup): Task<i32>!TaskStatus {
-        \\    return group.spawn(worker, own.arc(1 as i32));
+        \\    return group.spawn(worker, Arc.init(1 as i32));
         \\}
         \\fn main(): i32 { return 0; }
     ;
@@ -3735,7 +3735,7 @@ test "TaskGroup context trampoline uses the second indirect argument slot" {
         \\    return 1;
         \\}
         \\fn launch(group: &TaskGroup): Task<i32>!TaskStatus {
-        \\    return group.spawn_context(worker, own.arc(1 as i32));
+        \\    return group.spawn_context(worker, Arc.init(1 as i32));
         \\}
         \\fn main(): i32 { return 0; }
     ;

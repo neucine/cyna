@@ -80,9 +80,10 @@ test "indirect callbacks preserve large aggregate arguments and results" {
 test "Clone retains Arc ownership" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "clone_arc_native.cy",
         \\import std.own;
+        \\import { Arc } from std.own;
         \\struct Payload { value: [:]i32; }
         \\fn main(): i32 {
-        \\    const original = own.arc(Payload { value: [42] });
+        \\    const original = Arc.init(Payload { value: [42] });
         \\    const other = original.clone();
         \\    drop original;
         \\    const value = other.with_result<i32, i32>(0, fn(payload: &Payload, ignored: i32): i32 { return payload.value[0]; }) catch (status) {

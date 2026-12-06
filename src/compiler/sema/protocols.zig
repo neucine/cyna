@@ -267,6 +267,11 @@ pub const ResolvedProtocolDecl = struct {
     decl: ast.ProtocolDecl,
 };
 
+pub const ResolvedGenericConstraint = union(enum) {
+    protocol: ResolvedProtocolDecl,
+    type_union: ast.UnionDecl,
+};
+
 pub fn resolveProtocolConstraint(context: Context, path: []const u8, program: ast.Program, current_module: []const u8, constraint: ast.TypeName) Error!ResolvedProtocolDecl {
     if (constraint.is_ref or constraint.is_owned or constraint.is_raw or constraint.is_volatile_raw or constraint.is_optional or constraint.is_slice or constraint.array_len != null or constraint.array_len_name != null or constraint.args.len != 0) {
         const notes = [_][]const u8{"generic constraints describe required protocols, not storage or container types"};
@@ -289,6 +294,83 @@ pub fn resolveProtocolConstraint(context: Context, path: []const u8, program: as
     return .{
         .id = try declarations.registration.find(context.identity_registry, decl.module_name, null, decl.name, .protocol),
         .decl = decl,
+    };
+}
+
+fn isPlainGenericConstraintName(constraint: ast.TypeName) bool {
+    return !constraint.is_ref and
+        !constraint.is_owned and
+        !constraint.is_raw and
+        !constraint.is_volatile_raw and
+        !constraint.is_optional and
+        !constraint.is_slice and
+        constraint.array_len == null and
+        constraint.array_len_name == null and
+        constraint.args.len == 0;
+}
+
+pub fn resolveGenericConstraint(context: Context, path: []const u8, program: ast.Program, current_module: []const u8, constraint: ast.TypeName) Error!ResolvedGenericConstraint {
+    if (!isPlainGenericConstraintName(constraint)) {
+        const notes = [_][]const u8{"generic constraints name a protocol or a type union, not a storage or container type"};
+        try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+            .code = .generic_constraint,
+            .notes = &notes,
+            .help = "name a protocol directly or name a type union such as `union Number = u64 | usize`",
+        }, "generic constraints must name a protocol or a type union", .{});
+        return Error.SemanticFailed;
+    }
+
+    const protocol = declarations.resolution.accessibleProtocol(context.policy, program, current_module, constraint.name);
+    const type_union = declarations.resolution.accessibleUnion(context.policy, program, current_module, constraint.name);
+    if (protocol != null and type_union != null) {
+        const notes = [_][]const u8{"a protocol and a type union with the same short name are visible here"};
+        try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+            .code = .generic_constraint,
+            .notes = &notes,
+            .help = "qualify or rename the declaration so the constraint has one meaning",
+        }, "generic constraint `{s}` is ambiguous between a protocol and a type union", .{constraint.name});
+        return Error.SemanticFailed;
+    }
+    if (protocol) |decl| {
+        return .{ .protocol = .{
+            .id = try declarations.registration.find(context.identity_registry, decl.module_name, null, decl.name, .protocol),
+            .decl = decl,
+        } };
+    }
+    if (type_union) |decl| {
+        if (decl.kind != .type_union) {
+            const notes = [_][]const u8{"named-case unions and `c union` declarations are runtime value types, not closed type sets"};
+            try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+                .code = .generic_constraint,
+                .notes = &notes,
+                .help = "declare `union Name = A | B` for a closed generic constraint",
+            }, "generic constraint `{s}` is not a type union", .{constraint.name});
+            return Error.SemanticFailed;
+        }
+        return .{ .type_union = decl };
+    }
+    if (declarations.resolution.accessibleTypeAlias(context.policy, program, current_module, constraint.name) != null) {
+        const notes = [_][]const u8{"aliases do not currently define closed generic sets"};
+        try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+            .code = .generic_constraint,
+            .notes = &notes,
+            .help = "name the type union declaration directly",
+        }, "generic constraint `{s}` is a type alias, not a type union", .{constraint.name});
+        return Error.SemanticFailed;
+    }
+    const notes = [_][]const u8{"constraint lookup searches visible protocol and type-union declarations"};
+    try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+        .code = .generic_constraint,
+        .notes = &notes,
+        .help = "declare or import the protocol or type union before using it as a constraint",
+    }, "unknown generic constraint `{s}`", .{constraint.name});
+    return Error.SemanticFailed;
+}
+
+pub fn resolveProtocolConstraintIfProtocol(context: Context, path: []const u8, program: ast.Program, current_module: []const u8, constraint: ast.TypeName) Error!?ResolvedProtocolDecl {
+    return switch (try resolveGenericConstraint(context, path, program, current_module, constraint)) {
+        .protocol => |protocol| protocol,
+        .type_union => null,
     };
 }
 
@@ -353,7 +435,7 @@ pub fn resolveAssociatedTypeProjection(
             if (param.constraint) |constraint| try constraints.append(context.allocator, constraint);
             try constraints.appendSlice(context.allocator, param.extra_constraints);
             for (constraints.items) |constraint| {
-                const protocol = try resolveProtocolConstraint(context, path, program, current_module, constraint);
+                const protocol = (try resolveProtocolConstraintIfProtocol(context, path, program, current_module, constraint)) orelse continue;
                 const defines = for (protocol.decl.associated_types) |associated| {
                     if (std.mem.eql(u8, associated.name, type_name.name)) break true;
                 } else false;
@@ -391,26 +473,52 @@ pub fn resolveAssociatedTypeProjection(
     return try applyAssociatedProjectionShape(context, path, type_name, base);
 }
 
-pub fn validateGenericParamProtocolConstraints(context: Context, path: []const u8, program: ast.Program, current_module: []const u8, param: ast.GenericParam) Error!void {
+pub fn validateGenericParamConstraints(context: Context, path: []const u8, program: ast.Program, current_module: []const u8, param: ast.GenericParam) Error!void {
     if (param.constraint == null) {
         if (param.extra_constraints.len != 0) {
-            try context.diagnostic_context.emitToken(path, param.name_token, "protocol constraint set requires an initial protocol name", .{});
+            try context.diagnostic_context.emitToken(path, param.name_token, "generic constraint set requires an initial protocol or type-union name", .{});
             return Error.SemanticFailed;
         }
         return;
     }
 
-    const first = (try resolveProtocolConstraint(context, path, program, current_module, param.constraint.?)).decl;
-    for (param.extra_constraints) |constraint| {
-        const next = (try resolveProtocolConstraint(context, path, program, current_module, constraint)).decl;
-        try checkProtocolRequirementConflicts(context, path, first, next, constraint.token);
-    }
-    for (param.extra_constraints, 0..) |left_constraint, i| {
-        const left = (try resolveProtocolConstraint(context, path, program, current_module, left_constraint)).decl;
-        for (param.extra_constraints[i + 1 ..]) |right_constraint| {
-            const right = (try resolveProtocolConstraint(context, path, program, current_module, right_constraint)).decl;
-            try checkProtocolRequirementConflicts(context, path, left, right, right_constraint.token);
-        }
+    const first = try resolveGenericConstraint(context, path, program, current_module, param.constraint.?);
+    switch (first) {
+        .type_union => {
+            if (param.extra_constraints.len != 0) {
+                const notes = [_][]const u8{"a generic parameter is either an open protocol bound or a closed type-union bound"};
+                try context.diagnostic_context.emitTokenWith(path, param.extra_constraints[0].token, .{
+                    .code = .generic_constraint,
+                    .notes = &notes,
+                    .help = "remove the additional constraints or declare a separate generic parameter",
+                }, "a closed type-union constraint cannot be combined with other constraints", .{});
+                return Error.SemanticFailed;
+            }
+        },
+        .protocol => |first_protocol| {
+            var protocols_list: std.ArrayListUnmanaged(ResolvedProtocolDecl) = .empty;
+            defer protocols_list.deinit(context.allocator);
+            try protocols_list.append(context.allocator, first_protocol);
+            for (param.extra_constraints) |constraint| {
+                switch (try resolveGenericConstraint(context, path, program, current_module, constraint)) {
+                    .protocol => |next| try protocols_list.append(context.allocator, next),
+                    .type_union => {
+                        const notes = [_][]const u8{"a generic parameter is either an open protocol bound or a closed type-union bound"};
+                        try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+                            .code = .generic_constraint,
+                            .notes = &notes,
+                            .help = "use `&` only between protocol constraints",
+                        }, "protocol and type-union constraints cannot be combined on one generic parameter", .{});
+                        return Error.SemanticFailed;
+                    },
+                }
+            }
+            for (protocols_list.items, 0..) |left, i| {
+                for (protocols_list.items[i + 1 ..], i + 1..) |right, j| {
+                    try checkProtocolRequirementConflicts(context, path, left.decl, right.decl, param.extra_constraints[j - 1].token);
+                }
+            }
+        },
     }
 }
 
@@ -447,9 +555,10 @@ fn checkProtocolRequirementConflicts(context: Context, path: []const u8, left: a
     }
 }
 
-pub fn expectGenericParamProtocolConformance(
+pub fn expectGenericParamConstraintConformance(
     comptime SemaContext: type,
     comptime typeIsOwned: anytype,
+    comptime parseTypeFn: anytype,
     session_context: *SemaContext,
     path: []const u8,
     program: ast.Program,
@@ -460,13 +569,132 @@ pub fn expectGenericParamProtocolConformance(
 ) Error!void {
     const context = contextFromSession(SemaContext, session_context);
     if (param.constraint) |constraint| {
-        const protocol = try resolveProtocolConstraint(context, path, program, current_module, constraint);
-        try expectProtocolConformance(SemaContext, typeIsOwned, session_context, path, program, current_module, token, ty, protocol, param);
+        switch (try resolveGenericConstraint(context, path, program, current_module, constraint)) {
+            .protocol => |protocol| try expectProtocolConformance(SemaContext, typeIsOwned, session_context, path, program, current_module, token, ty, protocol, param),
+            .type_union => |union_decl| try expectUnionConstraintMembership(SemaContext, parseTypeFn, session_context, context, path, program, current_module, union_decl, token, ty, param),
+        }
     }
     for (param.extra_constraints) |constraint| {
-        const protocol = try resolveProtocolConstraint(context, path, program, current_module, constraint);
-        try expectProtocolConformance(SemaContext, typeIsOwned, session_context, path, program, current_module, token, ty, protocol, param);
+        switch (try resolveGenericConstraint(context, path, program, current_module, constraint)) {
+            .protocol => |protocol| try expectProtocolConformance(SemaContext, typeIsOwned, session_context, path, program, current_module, token, ty, protocol, param),
+            .type_union => {
+                const notes = [_][]const u8{"a generic parameter is either an open protocol bound or a closed type-union bound"};
+                try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+                    .code = .generic_constraint,
+                    .notes = &notes,
+                    .help = "remove the additional constraints or declare a separate generic parameter",
+                }, "a closed type-union constraint cannot be combined with other constraints", .{});
+                return Error.SemanticFailed;
+            },
+        }
     }
+}
+
+fn expectUnionConstraintMembership(
+    comptime SemaContext: type,
+    comptime parseTypeFn: anytype,
+    session_context: *SemaContext,
+    context: Context,
+    path: []const u8,
+    program: ast.Program,
+    generic_module: []const u8,
+    union_decl: ast.UnionDecl,
+    token: lexer.Token,
+    ty: semantic_types.TypeId,
+    generic_param: ast.GenericParam,
+) Error!void {
+    for (union_decl.variants) |variant_name| {
+        const variant = try parseTypeFn(session_context, path, program, union_decl.module_name, variant_name);
+        if (variant == ty) return;
+    }
+
+    const type_display = try type_resolution.formatDisplay(context.display_context, ty, .diagnostic);
+    defer context.allocator.free(type_display);
+    const union_display = try qualifiedDeclDisplay(context.allocator, union_decl.module_name, union_decl.name);
+    defer context.allocator.free(union_display);
+    if (isUnionTypeId(context, union_decl, ty)) {
+        const notes = [_][]const u8{"a closed generic parameter stands for one alternative, not the tagged union value"};
+        const labels = [_]diagnostics.Label{
+            .{
+                .span = declarationSpan(program, path, generic_module, generic_param.name_token),
+                .message = "generic parameter declared here",
+            },
+            .{
+                .span = declarationSpan(program, path, union_decl.module_name, union_decl.name_token),
+                .message = "closed type union declared here",
+            },
+        };
+        try context.diagnostic_context.emitTokenWith(path, token, .{
+            .code = .generic_constraint,
+            .labels = &labels,
+            .notes = &notes,
+            .help = "use a parameter of the union type when the tagged value itself is wanted",
+        }, "closed generic set `{s}` accepts its alternatives, not the union type `{s}`", .{ union_display, type_display });
+        return Error.SemanticFailed;
+    }
+
+    const alternatives = try formatUnionAlternatives(SemaContext, parseTypeFn, session_context, context, path, program, union_decl);
+    defer context.allocator.free(alternatives);
+    const substitution = try std.fmt.allocPrint(context.allocator, "concrete substitution: {s} = {s}", .{ generic_param.name, type_display });
+    defer context.allocator.free(substitution);
+    const notes = [_][]const u8{
+        substitution,
+        alternatives,
+        "the substituted type must be one of the closed set's alternatives",
+    };
+    const labels = [_]diagnostics.Label{
+        .{
+            .span = declarationSpan(program, path, generic_module, generic_param.name_token),
+            .message = "generic parameter declared here",
+        },
+        .{
+            .span = declarationSpan(program, path, union_decl.module_name, union_decl.name_token),
+            .message = "closed type union declared here",
+        },
+    };
+    try context.diagnostic_context.emitTokenWith(path, token, .{
+        .code = .generic_constraint,
+        .labels = &labels,
+        .notes = &notes,
+        .help = "pass one of the listed alternatives or widen the union",
+    }, "type `{s}` is not an alternative of closed generic set `{s}`", .{ type_display, union_display });
+    return Error.SemanticFailed;
+}
+
+fn formatUnionAlternatives(
+    comptime SemaContext: type,
+    comptime parseTypeFn: anytype,
+    session_context: *SemaContext,
+    context: Context,
+    path: []const u8,
+    program: ast.Program,
+    union_decl: ast.UnionDecl,
+) Error![]const u8 {
+    var buf: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer buf.deinit(context.allocator);
+    try buf.appendSlice(context.allocator, "closed set alternatives:");
+    for (union_decl.variants, 0..) |variant_name, i| {
+        const variant = try parseTypeFn(session_context, path, program, union_decl.module_name, variant_name);
+        const text = try type_resolution.formatDisplay(context.display_context, variant, .diagnostic);
+        defer context.allocator.free(text);
+        if (i == 0) {
+            try buf.append(context.allocator, ' ');
+        } else {
+            try buf.appendSlice(context.allocator, " | ");
+        }
+        try buf.appendSlice(context.allocator, text);
+    }
+    return buf.toOwnedSlice(context.allocator);
+}
+
+fn isUnionTypeId(context: Context, union_decl: ast.UnionDecl, ty: semantic_types.TypeId) bool {
+    const union_id = declarations.registration.findOptional(context.identity_registry, union_decl.module_name, null, union_decl.name, .@"union") orelse return false;
+    const interner = context.interner orelse return false;
+    const node = interner.get(ty) catch return false;
+    return switch (node.*) {
+        .nominal => |nominal| nominal.decl_id == union_id,
+        else => false,
+    };
 }
 
 pub fn expectProtocolConformance(
@@ -607,15 +835,17 @@ pub fn validateAssociatedProjectionName(
     }
     var matches: usize = 0;
     if (param.constraint) |constraint| {
-        const protocol = try resolveProtocolConstraint(context, path, program, current_module, constraint);
-        for (protocol.decl.associated_types) |associated| {
-            if (std.mem.eql(u8, associated.name, type_name.name)) matches += 1;
+        if (try resolveProtocolConstraintIfProtocol(context, path, program, current_module, constraint)) |protocol| {
+            for (protocol.decl.associated_types) |associated| {
+                if (std.mem.eql(u8, associated.name, type_name.name)) matches += 1;
+            }
         }
     }
     for (param.extra_constraints) |constraint| {
-        const protocol = try resolveProtocolConstraint(context, path, program, current_module, constraint);
-        for (protocol.decl.associated_types) |associated| {
-            if (std.mem.eql(u8, associated.name, type_name.name)) matches += 1;
+        if (try resolveProtocolConstraintIfProtocol(context, path, program, current_module, constraint)) |protocol| {
+            for (protocol.decl.associated_types) |associated| {
+                if (std.mem.eql(u8, associated.name, type_name.name)) matches += 1;
+            }
         }
     }
     if (matches == 0) {
@@ -915,6 +1145,7 @@ fn conformanceHolds(
 pub fn genericConditionsSatisfied(
     comptime SemaContext: type,
     comptime typeIsOwned: anytype,
+    comptime parseTypeFn: anytype,
     session_context: *SemaContext,
     path: []const u8,
     program: ast.Program,
@@ -931,15 +1162,63 @@ pub fn genericConditionsSatisfied(
             .const_usize => return false,
         };
         if (param.constraint) |constraint| {
-            const protocol = try resolveProtocolConstraint(context, path, program, module_name, constraint);
-            if (!try conformanceHolds(SemaContext, typeIsOwned, session_context, context, path, program, subject, protocol)) return false;
+            switch (try resolveGenericConstraint(context, path, program, module_name, constraint)) {
+                .protocol => |protocol| {
+                    if (!try conformanceHolds(SemaContext, typeIsOwned, session_context, context, path, program, subject, protocol)) return false;
+                },
+                .type_union => |union_decl| {
+                    if (!try unionConstraintSatisfied(SemaContext, parseTypeFn, session_context, path, program, union_decl, subject)) return false;
+                },
+            }
         }
         for (param.extra_constraints) |constraint| {
-            const protocol = try resolveProtocolConstraint(context, path, program, module_name, constraint);
-            if (!try conformanceHolds(SemaContext, typeIsOwned, session_context, context, path, program, subject, protocol)) return false;
+            switch (try resolveGenericConstraint(context, path, program, module_name, constraint)) {
+                .protocol => |protocol| {
+                    if (!try conformanceHolds(SemaContext, typeIsOwned, session_context, context, path, program, subject, protocol)) return false;
+                },
+                .type_union => {
+                    const notes = [_][]const u8{"a generic parameter is either an open protocol bound or a closed type-union bound"};
+                    try context.diagnostic_context.emitTokenWith(path, constraint.token, .{
+                        .code = .generic_constraint,
+                        .notes = &notes,
+                        .help = "remove the additional constraints or declare a separate generic parameter",
+                    }, "a closed type-union constraint cannot be combined with other constraints", .{});
+                    return Error.SemanticFailed;
+                },
+            }
         }
     }
     return true;
+}
+
+fn unionConstraintSatisfied(
+    comptime SemaContext: type,
+    comptime parseTypeFn: anytype,
+    session_context: *SemaContext,
+    path: []const u8,
+    program: ast.Program,
+    union_decl: ast.UnionDecl,
+    subject: semantic_types.TypeId,
+) Error!bool {
+    for (union_decl.variants) |variant_name| {
+        const variant = try parseTypeFn(session_context, path, program, union_decl.module_name, variant_name);
+        if (variant == subject) return true;
+    }
+    return false;
+}
+
+fn ParseWithDepth(comptime SemaContext: type, comptime parseTypeDepth: anytype) type {
+    return struct {
+        fn parse(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            type_name: ast.TypeName,
+        ) Error!semantic_types.TypeId {
+            return parseTypeDepth(context, path, program, current_module, type_name, null, &.{}, &.{}, 0);
+        }
+    };
 }
 
 pub const ResolvedImplStruct = struct {
@@ -1104,7 +1383,7 @@ pub fn materializeGenericImplConformances(
         if (decl.type_params.len == 0) continue;
         const target = try resolveGenericImplTarget(protocol_context, path, program, decl);
         if (instantiated.base_decl_id == null or target.id != instantiated.base_decl_id.?) continue;
-        if (!try genericConditionsSatisfied(SemaContext, typeIsOwned, context, path, program, decl.module_name, decl.type_params, instantiated.type_args)) continue;
+        if (!try genericConditionsSatisfied(SemaContext, typeIsOwned, ParseWithDepth(SemaContext, parseTypeDepth).parse, context, path, program, decl.module_name, decl.type_params, instantiated.type_args)) continue;
 
         const resolved_protocol = try resolveImplProtocol(protocol_context, path, program, decl);
         const self_type = try type_resolution.genericStructInstance(protocol_context.display_context.types, instantiated.base_decl_id orelse return Error.SemanticFailed, instantiated.id orelse return Error.SemanticFailed, instantiated.type_args);

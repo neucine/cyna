@@ -76,32 +76,32 @@ pub fn stderr(): Stderr {
 
 impl Stdin: Reader {
     fn read(self: &Stdin, dest: []u8): usize ! IoError {
-        return try read_channel_raw(self.channel, dest);
+        return read_channel_raw(self.channel, dest)!;
     }
 }
 
 impl Stdout: Writer {
     fn write(self: &Stdout, data: []const u8): usize ! IoError {
-        return try write_channel_raw(self.channel, data);
+        return write_channel_raw(self.channel, data)!;
     }
 }
 
 impl Stderr: Writer {
     fn write(self: &Stderr, data: []const u8): usize ! IoError {
-        return try write_channel_raw(self.channel, data);
+        return write_channel_raw(self.channel, data)!;
     }
 }
 
 impl Stdout: Flushable {
     fn flush(self: &Stdout): void ! IoError {
-        try flush_channel_raw(self.channel);
+        flush_channel_raw(self.channel)!;
         return;
     }
 }
 
 impl Stderr: Flushable {
     fn flush(self: &Stderr): void ! IoError {
-        try flush_channel_raw(self.channel);
+        flush_channel_raw(self.channel)!;
         return;
     }
 }
@@ -125,7 +125,7 @@ pub struct BufferedReader<R: Reader> {
         }
         self.start = 0;
         self.end = 0;
-        const count = try self.inner.read(self.storage[..]);
+        const count = self.inner.read(self.storage[..])!;
         if count > self.storage.len() {
             throw IoError.invalid_count;
         }
@@ -188,9 +188,9 @@ impl<R: Reader> BufferedReader<R>: Reader {
             return count;
         }
         if dest.len() >= self.storage.len() {
-            return try self.inner.read(dest);
+            return self.inner.read(dest)!;
         }
-        const available = try self.fill_buffer();
+        const available = self.fill_buffer()!;
         var count = dest.len();
         if count > available.len() {
             count = available.len();
@@ -236,7 +236,7 @@ pub struct BufferedWriter<W: Writer & Flushable> {
     fn drain_pending(self: &BufferedWriter<W>): void ! IoError {
         while self.start < self.end {
             const remaining = self.end - self.start;
-            const count = try self.inner.write(self.storage[self.start..self.end]);
+            const count = self.inner.write(self.storage[self.start..self.end])!;
             if count > remaining {
                 throw IoError.invalid_count;
             }
@@ -254,8 +254,8 @@ pub struct BufferedWriter<W: Writer & Flushable> {
     }
 
     pub fn close(self: BufferedWriter<W>): void ! IoError {
-        try self.drain_pending();
-        try self.inner.flush();
+        self.drain_pending()!;
+        self.inner.flush()!;
         return;
     }
 
@@ -268,7 +268,7 @@ pub struct BufferedWriter<W: Writer & Flushable> {
     }
 
     pub fn into_inner(self: BufferedWriter<W>): W ! IoError {
-        try self.drain_pending();
+        self.drain_pending()!;
         return self.inner;
     }
 }
@@ -280,15 +280,15 @@ impl<W: Writer & Flushable> BufferedWriter<W>: Writer {
         }
         if data.len() >= self.storage.len() {
             if self.pending() != 0 {
-                try self.drain_pending();
+                self.drain_pending()!;
             }
-            return try self.inner.write(data);
+            return self.inner.write(data)!;
         }
 
         self.compact();
         const pending = self.pending();
         if data.len() > self.storage.len() - pending {
-            try self.drain_pending();
+            self.drain_pending()!;
             self.compact();
         }
         var index: usize = 0;
@@ -309,8 +309,8 @@ impl<W: Writer & Flushable> BufferedWriter<W>: Writer {
 
 impl<W: Writer & Flushable> BufferedWriter<W>: Flushable {
     fn flush(self: &BufferedWriter<W>): void ! IoError {
-        try self.drain_pending();
-        try self.inner.flush();
+        self.drain_pending()!;
+        self.inner.flush()!;
         return;
     }
 }
@@ -328,7 +328,7 @@ fn allocate_buffer(capacity: usize): [:]u8 ! IoError {
 }
 
 pub fn buffered_reader<R: Reader>(reader: R): BufferedReader<R> !IoError {
-    return try buffered_reader_with_capacity(reader, 8192);
+    return buffered_reader_with_capacity(reader, 8192)!;
 }
 
 pub fn buffered_reader_with_capacity<R: Reader>(
@@ -337,14 +337,14 @@ pub fn buffered_reader_with_capacity<R: Reader>(
 ): BufferedReader<R> !IoError {
     return BufferedReader<R> {
         inner: reader,
-        storage: try allocate_buffer(capacity),
+        storage: allocate_buffer(capacity)!,
         start: 0,
         end: 0,
     };
 }
 
 pub fn buffered_writer<W: Writer & Flushable>(writer: W): BufferedWriter<W> !IoError {
-    return try buffered_writer_with_capacity(writer, 8192);
+    return buffered_writer_with_capacity(writer, 8192)!;
 }
 
 pub fn buffered_writer_with_capacity<W: Writer & Flushable>(
@@ -353,7 +353,7 @@ pub fn buffered_writer_with_capacity<W: Writer & Flushable>(
 ): BufferedWriter<W> !IoError {
     return BufferedWriter<W> {
         inner: writer,
-        storage: try allocate_buffer(capacity),
+        storage: allocate_buffer(capacity)!,
         start: 0,
         end: 0,
     };
@@ -370,7 +370,7 @@ pub fn read_to_end<R: Reader>(reader: &R, max_bytes: usize): List<u8> !IoError {
         } else if remaining < 4096 {
             requested = remaining;
         }
-        const count = try reader.read(scratch[..requested]);
+        const count = reader.read(scratch[..requested])!;
         if count > requested {
             throw IoError.invalid_count;
         }
@@ -391,7 +391,7 @@ pub fn read_to_end<R: Reader>(reader: &R, max_bytes: usize): List<u8> !IoError {
 pub fn read_exact<R: Reader>(reader: &R, dest: []u8): void ! IoError {
     var offset: usize = 0;
     while offset < dest.len() {
-        const count = try reader.read(dest[offset..]);
+        const count = reader.read(dest[offset..])!;
         const remaining = dest.len() - offset;
         if count > remaining {
             throw IoError.invalid_count;
@@ -407,7 +407,7 @@ pub fn read_exact<R: Reader>(reader: &R, dest: []u8): void ! IoError {
 pub fn write_all<W: Writer>(writer: &W, data: []const u8): void ! IoError {
     var offset: usize = 0;
     while offset < data.len() {
-        const count = try writer.write(data[offset..]);
+        const count = writer.write(data[offset..])!;
         if count > data.len() - offset {
             throw IoError.invalid_count;
         }

@@ -141,7 +141,7 @@ test "LIR lowers generic arc through boxed primitive with retain release" {
         \\}
         \\
         \\fn main(): i32 {
-        \\    var state = own.arc(State { value: 42 });
+        \\    var state = Arc.init(State { value: 42 });
         \\    keep(state);
         \\    keep(state);
         \\    return 0;

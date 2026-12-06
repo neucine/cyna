@@ -10,6 +10,10 @@ pub c struct ArcHandle {
 pub struct Arc<T> {
     handle: ArcHandle;
 
+    pub fn init(value: T): Arc<T> {
+        return arc(value);
+    }
+
     pub fn is_valid(self: Arc<T>): bool {
         return arc_is_valid(self.handle);
     }
@@ -65,7 +69,7 @@ impl<T> Arc<T>: Clone {
     }
 }
 
-pub fn arc<T>(value: T): Arc<T> {
+fn arc<T>(value: T): Arc<T> {
     const ignored_value = value;
     return Arc<T> {
         handle: ArcHandle {

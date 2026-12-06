@@ -5,6 +5,7 @@ pub enum FormatError: i32 {
 }
 
 type ByteSlice = []const u8;
+pub union Formattable = ByteSlice | bool | u64 | i64 | string;
 
 pub enum Alignment {
     left = 0,
@@ -29,7 +30,7 @@ pub struct FormatSpec {
 /// Writes a value into `dest`. An interpolated string uses the same format
 /// grammar as `print` and is written directly into `dest` without creating an
 /// intermediate `string`. Returns the number of bytes written.
-pub fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError {
+pub fn format<T: Formattable>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError {
     var options = FormatSpec {};
     if spec is configured {
         options = configured;
