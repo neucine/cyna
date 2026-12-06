@@ -1136,8 +1136,6 @@ pub enum Style
 pub union Formattable = ByteSlice | bool | u64 | i64 | string;
 ```
 
-The closed set of values accepted by the generic `format` function.
-
 ### Functions
 
 ##### `format`
@@ -1314,7 +1312,7 @@ fn validate<T: JSONText>(text: T): void ! Error
 ##### `stringify`
 
 ```cyna
-fn stringify(value: &const Value, pretty: bool = true): string
+fn stringify(value: &const Value, pretty: bool): string
 ```
 
 ## `std.encoding`
