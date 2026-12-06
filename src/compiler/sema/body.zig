@@ -119,6 +119,7 @@ pub fn Owner(comptime host: anytype) type {
         const instantiateGenericStructWithTypeArgs = host.instantiateGenericStructWithTypeArgs;
         const makeTypedExprFromId = host.makeTypedExprFromId;
         const maybeRecordSemanticHoverFact = host.maybeRecordSemanticHoverFact;
+        const maybeRecordSemanticSymbol = host.maybeRecordSemanticSymbol;
         const maybeRegisteredDeclId = lookup.maybeRegisteredDeclId;
         const nextBindingId = lookup.nextBindingId;
         const parseCanonicalType = host.parseCanonicalType;
@@ -1702,6 +1703,7 @@ pub fn Owner(comptime host: anytype) type {
                     .scope_depth = context.function_state.block_depth,
                 });
                 try maybeRecordSemanticHoverFact(context, allocator, path, program, function.module_name, param.name_token, param.name, param_type, param_provenance);
+                try maybeRecordSemanticSymbol(context, function.module_name, param.name_token, .{ .binding = binding_id }, true);
                 try params.append(allocator, .{
                     .name = param.name,
                     .type_id = param_type,
@@ -2191,6 +2193,9 @@ pub fn Owner(comptime host: anytype) type {
                     binding.projection_origin = is_test.subject;
                     if (is_test.capture_token) |capture_token| {
                         try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, capture_token, name, binding.type_id, binding.provenance);
+                        try maybeRecordSemanticSymbol(context, current_module, capture_token, .{
+                            .binding = binding.binding_id orelse return error.SemanticFailed,
+                        }, true);
                     }
                     capture_name = name;
                     then_binding = binding;
@@ -3692,6 +3697,7 @@ pub fn Owner(comptime host: anytype) type {
                         .scope_depth = context.function_state.block_depth,
                     });
                     try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, local.name_token, local.name, final_local_type_id, if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, locals.items, place).roots) else init.provenance);
+                    try maybeRecordSemanticSymbol(context, current_module, local.name_token, .{ .binding = binding_id }, true);
 
                     const init_metadata = semanticExprMetadata(context, init.expr) orelse return error.SemanticFailed;
                     const checked_effect: ?sir.Record = if (projected_place == null and init_metadata.consumption.transfer == .move and
@@ -3803,6 +3809,17 @@ pub fn Owner(comptime host: anytype) type {
                         try emitUnknownValue(context, path, assign.name_token, locals.items, assign.name, .binding);
                         return SemaError.SemanticFailed;
                     };
+                    if (target_local) |binding| {
+                        try maybeRecordSemanticSymbol(context, current_module, assign.name_token, .{
+                            .binding = binding.binding_id orelse return error.SemanticFailed,
+                        }, false);
+                    } else if (findGlobal(context, program, globals, current_module, assign.name)) |binding| {
+                        try maybeRecordSemanticSymbol(context, current_module, assign.name_token, .{ .declaration = .{
+                            .module_name = binding.module_name,
+                            .owner = binding.owner,
+                            .name = binding.name,
+                        } }, false);
+                    }
                     if (target_local) |binding| {
                         if (binding.kind(context) != .ref) {
                             try rejectLiveBorrowInvalidation(context, path, locals.items, assign.name, assign.name_token, "rebind");
@@ -4477,6 +4494,9 @@ pub fn Owner(comptime host: anytype) type {
                         binding.is_for_binding = true;
                         const loop_head = locals.items.len;
                         try locals.append(allocator, binding);
+                        try maybeRecordSemanticSymbol(context, current_module, for_stmt.name_token, .{
+                            .binding = binding.binding_id orelse return error.SemanticFailed,
+                        }, true);
                         defer locals.items.len -= 1;
                         context.function_state.loop_depth += 1;
                         defer context.function_state.loop_depth -= 1;
@@ -4578,6 +4598,9 @@ pub fn Owner(comptime host: anytype) type {
                     binding.is_for_binding = true;
                     const outer_len = locals.items.len;
                     try locals.append(allocator, binding);
+                    try maybeRecordSemanticSymbol(context, current_module, for_stmt.name_token, .{
+                        .binding = binding.binding_id orelse return error.SemanticFailed,
+                    }, true);
                     defer locals.items.len -= 1;
                     context.function_state.loop_depth += 1;
                     defer context.function_state.loop_depth -= 1;
@@ -4749,6 +4772,9 @@ pub fn Owner(comptime host: anytype) type {
                         try context.diagnostic_context.emitToken(path, drop.name_token, "unknown local `{s}`", .{drop.name});
                         return SemaError.SemanticFailed;
                     };
+                    try maybeRecordSemanticSymbol(context, current_module, drop.name_token, .{
+                        .binding = locals.items[index].binding_id orelse return error.SemanticFailed,
+                    }, false);
                     if (locals.items[index].is_failure_view) {
                         try context.diagnostic_context.emitToken(path, drop.name_token, "cannot drop a failure view", .{});
                         return SemaError.SemanticFailed;
@@ -6642,6 +6668,7 @@ pub fn Owner(comptime host: anytype) type {
                         }
                         const local_type = if (local.kind(context) == .ref) canonicalRefTarget(context, local.type_id) else local.type_id;
                         try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, name.token, name.text, local.type_id, local.provenance);
+                        try maybeRecordSemanticSymbol(context, current_module, name.token, .{ .binding = local.binding_id orelse return error.SemanticFailed }, false);
                         out.* = .{ .local = name.text };
                         return try makeTypedExprWithProvenance(
                             context,
@@ -6664,6 +6691,9 @@ pub fn Owner(comptime host: anytype) type {
                                 const field_index = try recordArrowCapture(allocator, records, captured);
                                 const capture_type = if (captured.kind(context) == .ref) canonicalRefTarget(context, captured.type_id) else captured.type_id;
                                 const capture_type_id = capture_type;
+                                try maybeRecordSemanticSymbol(context, current_module, name.token, .{
+                                    .binding = captured.binding_id orelse return error.SemanticFailed,
+                                }, false);
                                 out.* = .{ .closure_capture = .{
                                     .env_name = context.function_state.arrow_capture_env_name orelse return SemaError.SemanticFailed,
                                     .env_type_name = context.function_state.arrow_capture_env_type_name orelse return SemaError.SemanticFailed,
@@ -6695,6 +6725,11 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     if (findGlobal(context, program, globals, current_module, name.text)) |global| {
                         try rejectIsolatedMutableGlobalAccess(context, path, name.token, global, "read");
+                        try maybeRecordSemanticSymbol(context, current_module, name.token, .{ .declaration = .{
+                            .module_name = global.module_name,
+                            .owner = global.owner,
+                            .name = global.name,
+                        } }, false);
                         out.* = .{ .global_ref = .{
                             .decl_id = global.id,
                             .module_name = global.module_name,
@@ -6728,6 +6763,11 @@ pub fn Owner(comptime host: anytype) type {
                                 try context.diagnostic_context.emitToken(path, name.token, "generic function `{s}` cannot be used as a function value", .{name.text});
                                 return SemaError.SemanticFailed;
                             }
+                            try maybeRecordSemanticSymbol(context, current_module, name.token, .{ .declaration = .{
+                                .module_name = function.module_name,
+                                .owner = function.owner,
+                                .name = function.name,
+                            } }, false);
                             const actual_type = try functionDeclType(context, allocator, path, program, function);
                             if (!type_resolution.callableSignaturesEqual(
                                 expected_node,
@@ -6884,6 +6924,13 @@ pub fn Owner(comptime host: anytype) type {
                 try context.diagnostic_context.emitToken(path, case.token, "union `{s}` has no case `{s}`", .{ union_name, case.case_name });
                 return SemaError.SemanticFailed;
             };
+            try maybeRecordSemanticSymbol(context, current_module, case.token, .{
+                .union_case = .{
+                    .module_name = decl.module_name,
+                    .owner = union_name,
+                    .name = case.case_name,
+                },
+            }, false);
 
             const payload = if (union_field.type_name) |type_name| blk: {
                 const payload_expr = case.value orelse {
@@ -7485,6 +7532,9 @@ pub fn Owner(comptime host: anytype) type {
                 binding.projection_origin = is_test.subject;
                 if (is_test.capture_token) |capture_token| {
                     try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, capture_token, capture_name, binding.type_id, binding.provenance);
+                    try maybeRecordSemanticSymbol(context, current_module, capture_token, .{
+                        .binding = binding.binding_id orelse return error.SemanticFailed,
+                    }, true);
                 }
                 const lowered_bodies = try lowerJoinedIfBodies(
                     context,
@@ -8812,6 +8862,9 @@ pub fn Owner(comptime host: anytype) type {
                 if (call.owner == null) {
                     if (findLocal(locals, call.callee)) |local| {
                         if (local.kind(context) == .function or local.kind(context) == .arrow_callable) {
+                            try maybeRecordSemanticSymbol(context, current_module, call.callee_token, .{
+                                .binding = local.binding_id orelse return error.SemanticFailed,
+                            }, false);
                             return lowerIndirectCall(context, allocator, path, program, current_module, globals, locals, out, call, local);
                         }
                         // A binder may still be substituted with a callable type, so the
@@ -8843,6 +8896,11 @@ pub fn Owner(comptime host: anytype) type {
                 return SemaError.SemanticFailed;
             };
             const callee = resolved_callee.decl;
+            try maybeRecordSemanticSymbol(context, current_module, call.callee_token, .{ .declaration = .{
+                .module_name = callee.module_name,
+                .owner = callee.owner,
+                .name = callee.name,
+            } }, false);
             try rejectIsolatedCallToFunction(context, allocator, path, program, current_module, globals, call.callee_token, callee);
             if ((callee.is_extern or callee.is_export or callee.calling_convention != .cyna) and
                 hasNamedCallArguments(call.args))
@@ -10591,6 +10649,11 @@ pub fn Owner(comptime host: anytype) type {
                 lowered_method_owner = resolved.decl.owner;
                 break :blk resolved.decl;
             };
+            try maybeRecordSemanticSymbol(context, current_module, call.method_token, .{ .declaration = .{
+                .module_name = method.module_name,
+                .owner = method.owner,
+                .name = method.name,
+            } }, false);
             try rejectIsolatedCallToFunction(context, allocator, path, program, current_module, globals, call.method_token, method);
             if (findInstantiatedStructForCanonicalType(context, receiver_type) == null) {
                 if (method.type_params.len != 0 and call.type_args.len == 0) {
@@ -12585,6 +12648,13 @@ pub fn Owner(comptime host: anytype) type {
                     try context.diagnostic_context.emitToken(path, literal_field.name_token, "struct `{s}` has no field `{s}`", .{ concrete_name, literal_field.name });
                     return SemaError.SemanticFailed;
                 };
+                try maybeRecordSemanticSymbol(context, current_module, literal_field.name_token, .{
+                    .field = .{
+                        .module_name = decl.module_name,
+                        .owner = concrete_name,
+                        .name = literal_field.name,
+                    },
+                }, false);
                 const field_type = try structFieldTypeId(context, path, program, decl, decl_field);
                 const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, literal_field.value, field_type);
                 errdefer value.expr.destroy(allocator);
@@ -13058,6 +13128,13 @@ pub fn Owner(comptime host: anytype) type {
                     try context.diagnostic_context.emitToken(path, literal_field.name_token, "struct `{s}` has no field `{s}`", .{ type_name, literal_field.name });
                     return SemaError.SemanticFailed;
                 };
+                try maybeRecordSemanticSymbol(context, current_module, literal_field.name_token, .{
+                    .field = .{
+                        .module_name = decl.module_name,
+                        .owner = type_name,
+                        .name = literal_field.name,
+                    },
+                }, false);
                 const field_type = try structFieldTypeId(context, path, program, decl, decl_field);
                 const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, literal_field.value, field_type);
                 errdefer value.expr.destroy(allocator);
@@ -13157,6 +13234,11 @@ pub fn Owner(comptime host: anytype) type {
                                 try context.diagnostic_context.emitToken(path, field.field_token, "module-qualified value access only supports public compile-time constants", .{});
                                 return SemaError.SemanticFailed;
                             }
+                            try maybeRecordSemanticSymbol(context, current_module, field.field_token, .{ .declaration = .{
+                                .module_name = global.module_name,
+                                .owner = global.owner,
+                                .name = global.name,
+                            } }, false);
                             out.* = .{ .global_ref = .{
                                 .decl_id = global.id,
                                 .module_name = module_name,
@@ -13191,6 +13273,11 @@ pub fn Owner(comptime host: anytype) type {
                                 try context.diagnostic_context.emitToken(path, field.field_token, "struct-qualified value access only supports compile-time constants", .{});
                                 return SemaError.SemanticFailed;
                             }
+                            try maybeRecordSemanticSymbol(context, current_module, field.field_token, .{ .declaration = .{
+                                .module_name = global.module_name,
+                                .owner = global.owner,
+                                .name = global.name,
+                            } }, false);
                             out.* = .{ .global_ref = .{
                                 .decl_id = global.id,
                                 .module_name = global.module_name,
@@ -13224,6 +13311,11 @@ pub fn Owner(comptime host: anytype) type {
                                     try context.diagnostic_context.emitToken(path, field.field_token, "struct-qualified value access only supports compile-time constants", .{});
                                     return SemaError.SemanticFailed;
                                 }
+                                try maybeRecordSemanticSymbol(context, current_module, field.field_token, .{ .declaration = .{
+                                    .module_name = global.module_name,
+                                    .owner = global.owner,
+                                    .name = global.name,
+                                } }, false);
                                 out.* = .{ .global_ref = .{
                                     .decl_id = global.id,
                                     .module_name = global.module_name,
@@ -13300,6 +13392,13 @@ pub fn Owner(comptime host: anytype) type {
                 const field_type_id = try structFieldTypeId(context, path, program, decl, decl_field);
                 const field_has_storage_lifetime = try typeHasStorageLifetime(context, path, program, field_type_id);
                 const field_may_carry_borrowed = try typeMayCarryBorrowedProvenance(context, path, program, current_module, field_type_id);
+                try maybeRecordSemanticSymbol(context, current_module, field.field_token, .{
+                    .field = .{
+                        .module_name = decl.module_name,
+                        .owner = struct_name,
+                        .name = field.field,
+                    },
+                }, false);
                 out.* = if (projectedReadValueSemantics(field_has_storage_lifetime, field_may_carry_borrowed).category == .borrowed_projection)
                     .{ .borrowed_field = .{
                         .object = object.expr,
@@ -13331,6 +13430,13 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 }
                 const resolved = try typeUnionPayloadField(context, path, program, current_module, object_type, field.field, field.field_token);
+                try maybeRecordSemanticSymbol(context, current_module, field.field_token, .{
+                    .union_case = .{
+                        .module_name = decl.module_name,
+                        .owner = union_name,
+                        .name = field.field,
+                    },
+                }, false);
                 const resolved_field_has_storage_lifetime = try typeHasStorageLifetime(context, path, program, resolved.field_type_id);
                 const resolved_field_may_carry_borrowed = try typeMayCarryBorrowedProvenance(context, path, program, current_module, resolved.field_type_id);
                 out.* = if (projectedReadValueSemantics(resolved_field_has_storage_lifetime, resolved_field_may_carry_borrowed).category == .borrowed_projection)
@@ -13393,6 +13499,11 @@ pub fn Owner(comptime host: anytype) type {
                         try context.diagnostic_context.emitToken(path, case.token, "struct-qualified value access only supports compile-time constants", .{});
                         return SemaError.SemanticFailed;
                     }
+                    try maybeRecordSemanticSymbol(context, current_module, case.token, .{ .declaration = .{
+                        .module_name = global.module_name,
+                        .owner = global.owner,
+                        .name = global.name,
+                    } }, false);
                     out.* = .{ .global_ref = .{
                         .decl_id = global.id,
                         .module_name = global.module_name,
@@ -13428,6 +13539,13 @@ pub fn Owner(comptime host: anytype) type {
                 const value = decl_case.value orelse next_value;
                 if (std.mem.eql(u8, decl_case.name, case_name)) {
                     const owned_decl_id = try registeredDeclId(context, decl.module_name, null, decl.name, .@"enum");
+                    try maybeRecordSemanticSymbol(context, decl.module_name, token, .{
+                        .enum_case = .{
+                            .module_name = decl.module_name,
+                            .owner = decl.name,
+                            .name = case_name,
+                        },
+                    }, false);
                     out.* = .{ .enum_case = .{
                         .decl_id = owned_decl_id,
                         .type_name = type_name,

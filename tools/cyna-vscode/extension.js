@@ -6,6 +6,25 @@ const vscode = require("vscode");
 const DIAGNOSTIC_SOURCE = "cyna";
 const CHECK_DEBOUNCE_MS = 300;
 const WORD_PATTERN = /[A-Za-z_][A-Za-z0-9_]*/;
+const CYNA_SEMANTIC_TOKEN_TYPES = [
+  "namespace",
+  "type",
+  "struct",
+  "enum",
+  "interface",
+  "typeParameter",
+  "parameter",
+  "variable",
+  "property",
+  "enumMember",
+  "function",
+  "method",
+  "keyword",
+  "string",
+  "number",
+  "operator",
+];
+const CYNA_SEMANTIC_TOKEN_MODIFIERS = ["declaration", "readonly"];
 const LSP_METHODS = {
   initialize: "initialize",
   initialized: "initialized",
@@ -15,8 +34,20 @@ const LSP_METHODS = {
   didChange: "textDocument/didChange",
   didClose: "textDocument/didClose",
   documentSymbol: "textDocument/documentSymbol",
+  workspaceSymbol: "workspace/symbol",
+  semanticTokensFull: "textDocument/semanticTokens/full",
+  codeAction: "textDocument/codeAction",
   hover: "textDocument/hover",
   definition: "textDocument/definition",
+  references: "textDocument/references",
+  prepareRename: "textDocument/prepareRename",
+  rename: "textDocument/rename",
+  completion: "textDocument/completion",
+  signatureHelp: "textDocument/signatureHelp",
+  formatting: "textDocument/formatting",
+  foldingRange: "textDocument/foldingRange",
+  documentLink: "textDocument/documentLink",
+  inlayHint: "textDocument/inlayHint",
   publishDiagnostics: "textDocument/publishDiagnostics",
 };
 const KEYWORD_SET = [
@@ -87,10 +118,26 @@ function activate(context) {
     vscode.languages.registerDefinitionProvider({ language: "cyna" }, createDefinitionProvider()),
     vscode.languages.registerHoverProvider({ language: "cyna" }, createHoverProvider()),
     vscode.languages.registerDocumentSymbolProvider({ language: "cyna" }, createDocumentSymbolProvider()),
-    vscode.languages.registerCompletionItemProvider({ language: "cyna" }, createCompletionProvider()),
+    vscode.languages.registerWorkspaceSymbolProvider(createWorkspaceSymbolProvider()),
+    vscode.languages.registerDocumentSemanticTokensProvider(
+      { language: "cyna" },
+      createSemanticTokensProvider(),
+      new vscode.SemanticTokensLegend(CYNA_SEMANTIC_TOKEN_TYPES, CYNA_SEMANTIC_TOKEN_MODIFIERS)
+    ),
+    vscode.languages.registerCompletionItemProvider({ language: "cyna" }, createCompletionProvider(), "."),
+    vscode.languages.registerSignatureHelpProvider({ language: "cyna" }, createSignatureHelpProvider(), "(", ","),
+    vscode.languages.registerDocumentFormattingEditProvider({ language: "cyna" }, createFormattingProvider()),
+    vscode.languages.registerFoldingRangeProvider({ language: "cyna" }, createFoldingRangeProvider()),
+    vscode.languages.registerDocumentLinkProvider({ language: "cyna" }, createDocumentLinkProvider()),
+    vscode.languages.registerInlayHintsProvider({ language: "cyna" }, createInlayHintsProvider()),
     vscode.languages.registerDocumentHighlightProvider({ language: "cyna" }, createDocumentHighlightProvider()),
     vscode.languages.registerReferenceProvider({ language: "cyna" }, createReferenceProvider()),
     vscode.languages.registerRenameProvider({ language: "cyna" }, createRenameProvider())
+  );
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider({ language: "cyna" }, createCodeActionsProvider(), {
+      providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
+    })
   );
 
   context.subscriptions.push(
@@ -208,7 +255,7 @@ class CynaLspClient {
   shouldUseLsp(document) {
     if (!isCynaDocument(document)) return false;
     const config = vscode.workspace.getConfiguration("cyna", document.uri);
-    return config.get("diagnostics.enabled");
+    return config.get("lsp.enabled") !== false;
   }
 
   async ensureStarted() {
@@ -300,6 +347,31 @@ class CynaLspClient {
     return Array.isArray(result) ? result.map(reviveDocumentSymbol) : null;
   }
 
+  async workspaceSymbols(query) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.workspaceSymbol, { query });
+    return Array.isArray(result) ? result.map(reviveWorkspaceSymbol).filter(Boolean) : [];
+  }
+
+  async semanticTokens(document) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.semanticTokensFull, {
+      textDocument: { uri: document.uri.toString() },
+    });
+    return reviveSemanticTokens(result);
+  }
+
+  async codeActions(document, range) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.codeAction, {
+      textDocument: { uri: document.uri.toString() },
+      range: { start: { line: range.start.line, character: range.start.character },
+        end: { line: range.end.line, character: range.end.character } },
+      context: { diagnostics: [] },
+    });
+    return Array.isArray(result) ? result.map(reviveCodeAction).filter(Boolean) : [];
+  }
+
   async hover(document, position) {
     await this.ensureStarted();
     const result = await this.sendRequest(LSP_METHODS.hover, {
@@ -316,6 +388,105 @@ class CynaLspClient {
       position: { line: position.line, character: position.character },
     });
     return result ? reviveDefinition(result) : null;
+  }
+
+  async references(document, position, includeDeclaration) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.references, {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+      context: { includeDeclaration: Boolean(includeDeclaration) },
+    });
+    return Array.isArray(result) ? result.map(reviveDefinition).filter(Boolean) : [];
+  }
+
+  async prepareRename(document, position) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.prepareRename, {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    if (!result?.range) return null;
+    return {
+      range: reviveRange(result.range),
+      placeholder: typeof result.placeholder === "string" ? result.placeholder : undefined,
+    };
+  }
+
+  async rename(document, position, newName) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.rename, {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+      newName,
+    });
+    return reviveWorkspaceEdit(result);
+  }
+
+  async completion(document, position, context) {
+    await this.ensureStarted();
+    const params = {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    };
+    if (context) {
+      params.context = {
+        triggerKind: context.triggerKind,
+        triggerCharacter: context.triggerCharacter,
+      };
+    }
+    const result = await this.sendRequest(LSP_METHODS.completion, params);
+    return reviveCompletionResult(result);
+  }
+
+  async signatureHelp(document, position, context) {
+    await this.ensureStarted();
+    const params = {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    };
+    if (context) params.context = context;
+    return reviveSignatureHelp(await this.sendRequest(LSP_METHODS.signatureHelp, params));
+  }
+
+  async formatting(document, options) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.formatting, {
+      textDocument: { uri: document.uri.toString() },
+      options: {
+        tabSize: options?.tabSize || 4,
+        insertSpaces: options?.insertSpaces !== false,
+      },
+    });
+    return Array.isArray(result) ? result.map(reviveTextEdit).filter(Boolean) : null;
+  }
+
+  async foldingRanges(document) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.foldingRange, {
+      textDocument: { uri: document.uri.toString() },
+    });
+    return Array.isArray(result) ? result.map(reviveFoldingRange).filter(Boolean) : null;
+  }
+
+  async documentLinks(document) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.documentLink, {
+      textDocument: { uri: document.uri.toString() },
+    });
+    return Array.isArray(result) ? result.map(reviveDocumentLink).filter(Boolean) : null;
+  }
+
+  async inlayHints(document, range) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.inlayHint, {
+      textDocument: { uri: document.uri.toString() },
+      range: {
+        start: { line: range.start.line, character: range.start.character },
+        end: { line: range.end.line, character: range.end.character },
+      },
+    });
+    return Array.isArray(result) ? result.map(reviveInlayHint).filter(Boolean) : null;
   }
 
   writeMessage(message) {
@@ -367,6 +538,11 @@ class CynaLspClient {
   applyDiagnostics(params) {
     if (!params?.uri || !Array.isArray(params.diagnostics)) return;
     const uri = vscode.Uri.parse(params.uri);
+    const config = vscode.workspace.getConfiguration("cyna", uri);
+    if (!config.get("diagnostics.enabled")) {
+      this.collection.delete(uri);
+      return;
+    }
     const diagnostics = params.diagnostics.map((item) => {
       const range = new vscode.Range(
         Number(item.range?.start?.line || 0),
@@ -380,6 +556,9 @@ class CynaLspClient {
         vscode.DiagnosticSeverity.Error
       );
       diagnostic.source = item.source || DIAGNOSTIC_SOURCE;
+      diagnostic.code = item.code;
+      diagnostic.cynaFixes = Array.isArray(item.data?.fixes) ? item.data.fixes : [];
+      diagnostic.cynaVersion = Number.isInteger(params.version) ? params.version : undefined;
       return diagnostic;
     });
     this.collection.set(uri, diagnostics);
@@ -388,6 +567,49 @@ class CynaLspClient {
   reportTransportError(uri, error) {
     this.collection.set(uri, [diagnosticAtStart(error.message || "Unable to communicate with cyna lsp.")]);
   }
+}
+
+function createCodeActionsProvider() {
+  return {
+    async provideCodeActions(document, range, context) {
+      const version = document.version;
+      const actions = [];
+      for (const diagnostic of context.diagnostics) {
+        if (diagnostic.cynaVersion !== document.version) continue;
+        for (const fix of diagnostic.cynaFixes || []) {
+          if (fix.applicability !== "machine_applicable" || typeof fix.replacement !== "string") continue;
+          if (fix.path !== document.uri.fsPath) continue;
+          const bytes = Buffer.from(document.getText(), "utf8");
+          if (!Number.isInteger(fix.startByte) || !Number.isInteger(fix.endByte) ||
+              fix.startByte < 0 || fix.endByte < fix.startByte || fix.endByte > bytes.length) continue;
+          const startText = bytes.subarray(0, fix.startByte).toString("utf8");
+          const endText = bytes.subarray(0, fix.endByte).toString("utf8");
+          if (Buffer.byteLength(startText) !== fix.startByte || Buffer.byteLength(endText) !== fix.endByte) continue;
+          const action = new vscode.CodeAction(`Apply Cyna fix: ${diagnostic.message}`, vscode.CodeActionKind.QuickFix);
+          action.diagnostics = [diagnostic];
+          action.edit = new vscode.WorkspaceEdit();
+          action.edit.replace(document.uri, new vscode.Range(
+            document.positionAt(startText.length), document.positionAt(endText.length)
+          ), fix.replacement);
+          actions.push(action);
+        }
+      }
+      if (lspClient?.shouldUseLsp(document)) {
+        try {
+          const serverActions = await lspClient.codeActions(document, range);
+          if (document.version === version) actions.push(...serverActions);
+        } catch {}
+      }
+      return actions;
+    },
+  };
+}
+
+function reviveCodeAction(item) {
+  if (!item?.title || !item?.edit) return null;
+  const action = new vscode.CodeAction(item.title, vscode.CodeActionKind.QuickFix);
+  action.edit = reviveWorkspaceEdit(item.edit);
+  return action.edit ? action : null;
 }
 
 function reviveDocumentSymbol(item) {
@@ -402,6 +624,24 @@ function reviveDocumentSymbol(item) {
     symbol.children = item.children.map(reviveDocumentSymbol);
   }
   return symbol;
+}
+
+function reviveWorkspaceSymbol(item) {
+  if (!item?.name || !item?.location?.uri || !item?.location?.range) return null;
+  return new vscode.SymbolInformation(
+    item.name,
+    Number(item.kind || vscode.SymbolKind.Object),
+    typeof item.containerName === "string" ? item.containerName : "",
+    new vscode.Location(vscode.Uri.parse(item.location.uri), reviveRange(item.location.range))
+  );
+}
+
+function reviveSemanticTokens(result) {
+  if (!result || !Array.isArray(result.data)) return null;
+  return new vscode.SemanticTokens(
+    Uint32Array.from(result.data.map((value) => Number(value) >>> 0)),
+    typeof result.resultId === "string" ? result.resultId : undefined
+  );
 }
 
 function reviveRange(range) {
@@ -424,6 +664,106 @@ function reviveDefinition(item) {
   if (Array.isArray(item)) return item.map(reviveDefinition).filter(Boolean);
   if (!item?.uri || !item?.range) return null;
   return new vscode.Location(vscode.Uri.parse(item.uri), reviveRange(item.range));
+}
+
+function reviveWorkspaceEdit(item) {
+  if (!item?.changes || typeof item.changes !== "object") return null;
+  const edit = new vscode.WorkspaceEdit();
+  for (const [uri, edits] of Object.entries(item.changes)) {
+    if (!Array.isArray(edits)) continue;
+    for (const change of edits) {
+      if (!change?.range || typeof change.newText !== "string") continue;
+      edit.replace(vscode.Uri.parse(uri), reviveRange(change.range), change.newText);
+    }
+  }
+  return edit;
+}
+
+function reviveCompletionResult(result) {
+  if (Array.isArray(result)) {
+    return result.map(reviveCompletionItem).filter(Boolean);
+  }
+  if (!result || !Array.isArray(result.items)) return null;
+  return new vscode.CompletionList(
+    result.items.map(reviveCompletionItem).filter(Boolean),
+    Boolean(result.isIncomplete)
+  );
+}
+
+function reviveCompletionItem(item) {
+  if (!item || typeof item.label !== "string") return null;
+  const completion = new vscode.CompletionItem(
+    item.label,
+    Number(item.kind || vscode.CompletionItemKind.Text)
+  );
+  if (typeof item.detail === "string") completion.detail = item.detail;
+  if (typeof item.documentation === "string") completion.documentation = item.documentation;
+  else if (typeof item.documentation?.value === "string") {
+    completion.documentation = new vscode.MarkdownString(item.documentation.value);
+  }
+  if (typeof item.sortText === "string") completion.sortText = item.sortText;
+  if (typeof item.filterText === "string") completion.filterText = item.filterText;
+  if (typeof item.insertText === "string") completion.insertText = item.insertText;
+  return completion;
+}
+
+function reviveSignatureHelp(item) {
+  if (!item || !Array.isArray(item.signatures)) return null;
+  const signatures = item.signatures.map((signature) => {
+    if (typeof signature?.label !== "string") return null;
+    const information = new vscode.SignatureInformation(signature.label);
+    if (typeof signature.documentation === "string") information.documentation = signature.documentation;
+    else if (typeof signature.documentation?.value === "string") {
+      information.documentation = new vscode.MarkdownString(signature.documentation.value);
+    }
+    information.parameters = Array.isArray(signature.parameters)
+      ? signature.parameters.map((parameter) => {
+          const label = typeof parameter?.label === "string" ? parameter.label : "";
+          return new vscode.ParameterInformation(label);
+        })
+      : [];
+    return information;
+  }).filter(Boolean);
+  if (signatures.length === 0) return null;
+  return new vscode.SignatureHelp(
+    signatures,
+    Number(item.activeSignature || 0),
+    Number(item.activeParameter || 0)
+  );
+}
+
+function reviveTextEdit(edit) {
+  if (!edit?.range || typeof edit.newText !== "string") return null;
+  return new vscode.TextEdit(reviveRange(edit.range), edit.newText);
+}
+
+function reviveFoldingRange(range) {
+  if (typeof range?.startLine !== "number" || typeof range?.endLine !== "number") return null;
+  return new vscode.FoldingRange(
+    range.startLine,
+    range.endLine,
+    Number.isFinite(range.kind) ? range.kind : undefined
+  );
+}
+
+function reviveDocumentLink(link) {
+  if (!link?.range || typeof link.target !== "string") return null;
+  const item = new vscode.DocumentLink(reviveRange(link.range), vscode.Uri.parse(link.target));
+  if (typeof link.tooltip === "string") item.tooltip = link.tooltip;
+  return item;
+}
+
+function reviveInlayHint(hint) {
+  if (!hint?.position || typeof hint.label !== "string") return null;
+  const kind = hint.kind === 1 ? vscode.InlayHintKind.Type : undefined;
+  const item = new vscode.InlayHint(revivePosition(hint.position), hint.label, kind);
+  if (typeof hint.paddingLeft === "boolean") item.paddingLeft = hint.paddingLeft;
+  if (typeof hint.paddingRight === "boolean") item.paddingRight = hint.paddingRight;
+  return item;
+}
+
+function revivePosition(position) {
+  return new vscode.Position(Number(position?.line || 0), Number(position?.character || 0));
 }
 
 function createDefinitionProvider() {
@@ -485,9 +825,45 @@ function createDocumentSymbolProvider() {
   };
 }
 
+function createWorkspaceSymbolProvider() {
+  return {
+    async provideWorkspaceSymbols(query) {
+      if (!lspClient) return [];
+      const config = vscode.workspace.getConfiguration("cyna");
+      if (config.get("lsp.enabled") === false) return [];
+      try {
+        return await lspClient.workspaceSymbols(query);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+function createSemanticTokensProvider() {
+  return {
+    async provideDocumentSemanticTokens(document) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.semanticTokens(document);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 function createCompletionProvider() {
   return {
-    provideCompletionItems(document, position) {
+    async provideCompletionItems(document, position, _token, context) {
+      if (lspClient?.shouldUseLsp(document)) {
+        try {
+          const result = await lspClient.completion(document, position, context);
+          const items = Array.isArray(result) ? result : result?.items;
+          if (Array.isArray(items) && items.length > 0) return result;
+        } catch {}
+      }
+
       const index = buildResolutionIndex(document);
       const items = [];
       const seen = new Set();
@@ -513,9 +889,91 @@ function createCompletionProvider() {
   };
 }
 
+function createSignatureHelpProvider() {
+  return {
+    async provideSignatureHelp(document, position, _token, context) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.signatureHelp(document, position, context);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+function createFormattingProvider() {
+  return {
+    async provideDocumentFormattingEdits(document, options) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.formatting(document, options);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+function createFoldingRangeProvider() {
+  return {
+    async provideFoldingRanges(document) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.foldingRanges(document);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+function createDocumentLinkProvider() {
+  return {
+    async provideDocumentLinks(document) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.documentLinks(document);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+function createInlayHintsProvider() {
+  return {
+    async provideInlayHints(document, range) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.inlayHints(document, range);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 function createDocumentHighlightProvider() {
   return {
-    provideDocumentHighlights(document, position) {
+    async provideDocumentHighlights(document, position) {
+      if (lspClient?.shouldUseLsp(document)) {
+        try {
+          const locations = await lspClient.references(document, position, true);
+          if (locations.length > 0) {
+            return locations
+              .filter((location) => location.uri.toString() === document.uri.toString())
+              .map(
+                (location) =>
+                  new vscode.DocumentHighlight(
+                    location.range,
+                    vscode.DocumentHighlightKind.Read
+                  )
+              );
+          }
+        } catch {}
+      }
+
       const reference = getWordInfo(document, position);
       if (!reference) return null;
 
@@ -538,7 +996,17 @@ function createDocumentHighlightProvider() {
 
 function createReferenceProvider() {
   return {
-    provideReferences(document, position) {
+    async provideReferences(document, position, context) {
+      if (lspClient?.shouldUseLsp(document)) {
+        try {
+          return await lspClient.references(
+            document,
+            position,
+            context?.includeDeclaration !== false
+          );
+        } catch {}
+      }
+
       const reference = getWordInfo(document, position);
       if (!reference) return null;
 
@@ -553,7 +1021,15 @@ function createReferenceProvider() {
 
 function createRenameProvider() {
   return {
-    prepareRename(document, position) {
+    async prepareRename(document, position) {
+      if (lspClient?.shouldUseLsp(document)) {
+        try {
+          const prepared = await lspClient.prepareRename(document, position);
+          if (prepared) return prepared;
+          return null;
+        } catch {}
+      }
+
       const reference = getWordInfo(document, position);
       if (!reference) return null;
 
@@ -562,7 +1038,11 @@ function createRenameProvider() {
       return symbol ? symbol.selectionRange : null;
     },
 
-    provideRenameEdits(document, position, newName) {
+    async provideRenameEdits(document, position, newName) {
+      if (lspClient?.shouldUseLsp(document)) {
+        return lspClient.rename(document, position, newName);
+      }
+
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)) {
         throw new Error("Cyna names must match [A-Za-z_][A-Za-z0-9_]*");
       }

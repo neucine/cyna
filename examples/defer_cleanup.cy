@@ -15,7 +15,7 @@ fn ok_step(): void ! Status {
 fn scope(): i32 ! Status {
     defer mark(2);
     defer mark(4);
-    try ok_step();
+    ok_step()!;
     return 42;
 }
 

@@ -54,6 +54,7 @@ const BodyOwner = body_owner.Owner(.{
     .instantiateGenericStructWithTypeArgs = instantiateGenericStructWithTypeArgs,
     .makeTypedExprFromId = makeTypedExprFromId,
     .maybeRecordSemanticHoverFact = maybeRecordSemanticHoverFact,
+    .maybeRecordSemanticSymbol = maybeRecordSemanticSymbol,
     .parseCanonicalType = parseCanonicalType,
     .borrowedPlaceDependencyForStoredValue = borrowedPlaceDependencyForStoredValue,
     .loweredCAbiSymbolName = loweredCAbiSymbolName,
@@ -374,6 +375,15 @@ const canonicalTypeKind = canonical.sirType;
 const internCallableType = canonical.internCallableType;
 
 pub const SemanticHoverFact = session.SemanticHoverFact;
+pub const SemanticSymbol = session.SemanticSymbol;
+pub const SemanticSymbolFact = session.SemanticSymbolFact;
+pub const DeclarationSymbol = session.DeclarationSymbol;
+pub const MemberSymbol = session.MemberSymbol;
+
+pub const SemanticFacts = struct {
+    hover_facts: []SemanticHoverFact,
+    symbol_facts: []SemanticSymbolFact,
+};
 
 const InstantiatedStructField = session.InstantiatedStructField;
 
@@ -434,20 +444,44 @@ pub fn collectSemanticHoverFactsWithOptions(
     module_name: []const u8,
     options: BuildOptions,
 ) SemaError![]SemanticHoverFact {
+    const facts = try collectSemanticFactsWithOptions(allocator, path, program, module_name, options);
+    allocator.free(facts.symbol_facts);
+    return facts.hover_facts;
+}
+
+pub fn collectSemanticFactsWithOptions(
+    allocator: std.mem.Allocator,
+    path: []const u8,
+    program: ast.Program,
+    module_name: []const u8,
+    options: BuildOptions,
+) SemaError!SemanticFacts {
     var facts: std.ArrayListUnmanaged(SemanticHoverFact) = .empty;
     errdefer {
         for (facts.items) |fact| fact.deinit(allocator);
         facts.deinit(allocator);
     }
+    var symbols: std.ArrayListUnmanaged(SemanticSymbolFact) = .empty;
+    errdefer symbols.deinit(allocator);
 
     var context = SemaContext.init(allocator, options);
     context.semantic_hover = .{
         .module_name = module_name,
         .facts = &facts,
     };
+    context.semantic_symbols = .{ .facts = &symbols };
+    try recordDeclarationSymbols(&context, program);
     var module = try buildSirWithContext(&context, path, program);
     defer module.deinit(allocator);
-    return try facts.toOwnedSlice(allocator);
+    const hover_facts = try facts.toOwnedSlice(allocator);
+    errdefer {
+        for (hover_facts) |fact| fact.deinit(allocator);
+        allocator.free(hover_facts);
+    }
+    return .{
+        .hover_facts = hover_facts,
+        .symbol_facts = try symbols.toOwnedSlice(allocator),
+    };
 }
 
 pub fn buildSirWithOptions(allocator: std.mem.Allocator, path: []const u8, program: ast.Program, options: BuildOptions) SemaError!sir.Module {
@@ -1047,12 +1081,166 @@ fn maybeRecordSemanticHoverFact(
         try markdown.print(allocator, "\n\n**Provenance:** {s}", .{prov});
     }
 
+    const type_declaration = try semanticTypeDeclaration(context, allocator, type_id);
+    errdefer if (type_declaration) |declaration| freeSemanticDeclaration(allocator, declaration);
+
     try collector.facts.append(allocator, .{
         .line = if (token.line > 0) token.line - 1 else 0,
         .start = if (token.column > 0) token.column - 1 else 0,
         .end = if (token.end_column > 0) token.end_column - 1 else @max(@as(usize, if (token.column > 0) token.column - 1 else 0) + 1, 1),
         .markdown = try markdown.toOwnedSlice(allocator),
+        .type_declaration = type_declaration,
     });
+}
+
+fn semanticTypeDeclaration(
+    context: *SemaContext,
+    allocator: std.mem.Allocator,
+    type_id: semantic_types.TypeId,
+) SemaError!?session.DeclarationSymbol {
+    if (context.declarations.registry == null or context.canonical.types == null) return null;
+    const decl_id = canonicalTypeDeclId(context, type_id) orelse return null;
+    const registry = if (context.declarations.registry) |*value| value else return null;
+    const declaration = registry.decl(decl_id) orelse return null;
+    const module = registry.module(declaration.module) orelse return null;
+
+    const module_name = try allocator.dupe(u8, module.name);
+    errdefer allocator.free(module_name);
+    const name = try allocator.dupe(u8, declaration.name);
+    errdefer allocator.free(name);
+    const owner = if (declaration.owner) |value| try allocator.dupe(u8, value) else null;
+    return .{
+        .module_name = module_name,
+        .owner = owner,
+        .name = name,
+    };
+}
+
+fn canonicalTypeDeclId(context: *SemaContext, type_id: semantic_types.TypeId) ?identity.DeclId {
+    return switch (canonicalTypeNode(context, type_id).*) {
+        .nominal => |nominal| nominal.decl_id,
+        .generic_instance => |instance| instance.base_decl_id,
+        .optional => |target| canonicalTypeDeclId(context, target),
+        .array => |array| canonicalTypeDeclId(context, array.item),
+        .dense_array => |item| canonicalTypeDeclId(context, item),
+        .sparse_array => |item| canonicalTypeDeclId(context, item),
+        .slice => |slice| canonicalTypeDeclId(context, slice.item),
+        .result => |result| canonicalTypeDeclId(context, result.ok) orelse canonicalTypeDeclId(context, result.err),
+        .ref_ => |reference| canonicalTypeDeclId(context, reference.target),
+        .owned => |target| canonicalTypeDeclId(context, target),
+        .raw => |raw| canonicalTypeDeclId(context, raw.target),
+        else => null,
+    };
+}
+
+fn freeSemanticDeclaration(allocator: std.mem.Allocator, declaration: session.DeclarationSymbol) void {
+    allocator.free(declaration.module_name);
+    if (declaration.owner) |owner| allocator.free(owner);
+    allocator.free(declaration.name);
+}
+
+fn maybeRecordSemanticSymbol(
+    context: *SemaContext,
+    module_name: []const u8,
+    token: lexer.Token,
+    symbol: SemanticSymbol,
+    is_declaration: bool,
+) SemaError!void {
+    const collector = context.semantic_symbols orelse return;
+    try collector.facts.append(context.allocator, .{
+        .module_name = module_name,
+        .line = if (token.line > 0) token.line - 1 else 0,
+        .start = if (token.column > 0) token.column - 1 else 0,
+        .end = if (token.end_column > token.column)
+            token.end_column - 1
+        else
+            @max(@as(usize, if (token.column > 0) token.column - 1 else 0) + 1, 1),
+        .symbol = symbol,
+        .is_declaration = is_declaration,
+    });
+}
+
+fn declarationSymbol(
+    module_name: []const u8,
+    owner: ?[]const u8,
+    name: []const u8,
+) SemanticSymbol {
+    return .{ .declaration = .{
+        .module_name = module_name,
+        .owner = owner,
+        .name = name,
+    } };
+}
+
+fn memberSymbol(
+    module_name: []const u8,
+    owner: []const u8,
+    name: []const u8,
+) session.MemberSymbol {
+    return .{
+        .module_name = module_name,
+        .owner = owner,
+        .name = name,
+    };
+}
+
+fn recordDeclarationSymbols(context: *SemaContext, program: ast.Program) SemaError!void {
+    for (program.aliases) |decl| {
+        try maybeRecordSemanticSymbol(context, decl.module_name, decl.name_token, declarationSymbol(decl.module_name, null, decl.name), true);
+    }
+    for (program.globals) |decl| {
+        try maybeRecordSemanticSymbol(context, decl.module_name, decl.name_token, declarationSymbol(decl.module_name, decl.owner, decl.name), true);
+    }
+    for (program.enums) |decl| {
+        try maybeRecordSemanticSymbol(context, decl.module_name, decl.name_token, declarationSymbol(decl.module_name, null, decl.name), true);
+        for (decl.cases) |case_decl| {
+            try maybeRecordSemanticSymbol(context, decl.module_name, case_decl.name_token, .{
+                .enum_case = memberSymbol(decl.module_name, decl.name, case_decl.name),
+            }, true);
+        }
+    }
+    for (program.unions) |decl| {
+        try maybeRecordSemanticSymbol(context, decl.module_name, decl.name_token, declarationSymbol(decl.module_name, null, decl.name), true);
+        for (decl.fields) |field| {
+            try maybeRecordSemanticSymbol(context, decl.module_name, field.name_token, .{
+                .union_case = memberSymbol(decl.module_name, decl.name, field.name),
+            }, true);
+        }
+    }
+    for (program.protocols) |decl| {
+        try maybeRecordSemanticSymbol(context, decl.module_name, decl.name_token, declarationSymbol(decl.module_name, null, decl.name), true);
+        for (decl.associated_types) |associated| {
+            try maybeRecordSemanticSymbol(context, decl.module_name, associated.name_token, declarationSymbol(decl.module_name, decl.name, associated.name), true);
+        }
+        for (decl.methods) |method| {
+            try maybeRecordSemanticSymbol(context, decl.module_name, method.name_token, declarationSymbol(decl.module_name, decl.name, method.name), true);
+        }
+    }
+    for (program.structs) |decl| {
+        try maybeRecordSemanticSymbol(context, decl.module_name, decl.name_token, declarationSymbol(decl.module_name, null, decl.name), true);
+        for (decl.type_params) |param| {
+            try maybeRecordSemanticSymbol(context, decl.module_name, param.name_token, declarationSymbol(decl.module_name, decl.name, param.name), true);
+        }
+        for (decl.fields) |field| {
+            try maybeRecordSemanticSymbol(context, decl.module_name, field.name_token, .{
+                .field = memberSymbol(decl.module_name, decl.name, field.name),
+            }, true);
+        }
+        for (decl.methods) |method| {
+            try maybeRecordSemanticSymbol(context, method.module_name, method.name_token, declarationSymbol(method.module_name, method.owner orelse decl.name, method.name), true);
+        }
+    }
+    for (program.functions) |function| {
+        try maybeRecordSemanticSymbol(context, function.module_name, function.name_token, declarationSymbol(function.module_name, function.owner, function.name), true);
+        for (function.type_params) |param| {
+            try maybeRecordSemanticSymbol(context, function.module_name, param.name_token, declarationSymbol(function.module_name, function.owner, param.name), true);
+        }
+    }
+    for (program.impls) |decl| {
+        for (decl.methods) |method| {
+            try maybeRecordSemanticSymbol(context, method.module_name, method.name_token, declarationSymbol(method.module_name, method.owner orelse decl.method_owner, method.name), true);
+        }
+    }
 }
 
 // The callable summary workflow now lives in the ownership owner. The body

@@ -23,7 +23,7 @@ fn build_day(): i32 ! PlannerError {
         day.push(docs);
     }
 
-    const score = try build_registry(day.clone());
+    const score = build_registry(day.clone())!;
     const last = day.pop();
 
     if slots[0] is still_first {

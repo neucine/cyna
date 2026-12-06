@@ -131,6 +131,15 @@ pub const Session = struct {
         return self.documents.getPtr(uri);
     }
 
+    pub fn documentTextForPath(self: *Session, path: []const u8) ?[]const u8 {
+        var iterator = self.documents.iterator();
+        while (iterator.next()) |entry| {
+            const document_path = entry.value_ptr.path orelse continue;
+            if (std.mem.eql(u8, document_path, path)) return entry.value_ptr.text;
+        }
+        return null;
+    }
+
     pub fn parsedDocument(self: *Session, uri: []const u8, path: []const u8) !?*const ParsedDocument {
         try self.bindDocumentPath(uri, path);
         const document = self.documents.getPtr(uri) orelse return null;
@@ -399,7 +408,7 @@ pub const Session = struct {
         self.allocator.free(removed.key);
     }
 
-    fn bindDocumentPath(self: *Session, uri: []const u8, path: []const u8) !void {
+    pub fn bindDocumentPath(self: *Session, uri: []const u8, path: []const u8) !void {
         const document = self.documents.getPtr(uri) orelse return;
         if (document.path) |existing| {
             if (std.mem.eql(u8, existing, path)) return;

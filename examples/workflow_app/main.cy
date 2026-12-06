@@ -20,7 +20,7 @@ fn build(): i32 ! WorkflowError {
 
     var slots = seed_queue();
     var tasks: List<Task> = list<Task>();
-    try push_task(&tasks, take slots[0]);
+    push_task(&tasks, take slots[0])!;
 
     const second = take slots[1];
     if second is task {
@@ -38,7 +38,7 @@ fn build(): i32 ! WorkflowError {
     }
 
     const blocked = count_blocked(tasks.view());
-    const total = try summarize(tasks.view());
+    const total = summarize(tasks.view())!;
     const last = tasks.pop();
 
     if slots[0] is first_left {

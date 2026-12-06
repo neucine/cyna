@@ -381,10 +381,49 @@ pub const SemanticHoverFact = struct {
     start: usize,
     end: usize,
     markdown: []const u8,
+    type_declaration: ?DeclarationSymbol = null,
 
     pub fn deinit(self: SemanticHoverFact, allocator: std.mem.Allocator) void {
         allocator.free(self.markdown);
+        if (self.type_declaration) |declaration| {
+            allocator.free(declaration.module_name);
+            if (declaration.owner) |owner| allocator.free(owner);
+            allocator.free(declaration.name);
+        }
     }
+};
+
+pub const SemanticSymbol = union(enum) {
+    binding: identity.BindingId,
+    declaration: DeclarationSymbol,
+    field: MemberSymbol,
+    enum_case: MemberSymbol,
+    union_case: MemberSymbol,
+};
+
+pub const DeclarationSymbol = struct {
+    module_name: []const u8,
+    owner: ?[]const u8,
+    name: []const u8,
+};
+
+pub const MemberSymbol = struct {
+    module_name: []const u8,
+    owner: []const u8,
+    name: []const u8,
+};
+
+pub const SemanticSymbolFact = struct {
+    module_name: []const u8,
+    line: usize,
+    start: usize,
+    end: usize,
+    symbol: SemanticSymbol,
+    is_declaration: bool = false,
+};
+
+pub const SemanticSymbolCollector = struct {
+    facts: *std.ArrayListUnmanaged(SemanticSymbolFact),
 };
 
 pub const SemanticHoverCollector = struct {
@@ -417,6 +456,7 @@ pub fn Context(comptime Support: type) type {
         options: BuildOptions,
         abi_layout: target_info.AbiLayout,
         semantic_hover: ?SemanticHoverCollector = null,
+        semantic_symbols: ?SemanticSymbolCollector = null,
         output: OutputState = .{},
         anonymous_function_counter: usize = 0,
         canonical: CanonicalState = .{},

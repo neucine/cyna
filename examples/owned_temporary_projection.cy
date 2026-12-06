@@ -18,7 +18,7 @@ fn fails(): i32 ! Failure {
 
 fn probe(): bool ! Failure {
     const outcome = fails() catch (code) {
-        return code == Failure.invalid and (try make_box()).value == "ready";
+        return code == Failure.invalid and make_box()!.value == "ready";
     };
     const ignored = outcome;
     return false;
