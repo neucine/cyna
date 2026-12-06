@@ -47,8 +47,8 @@ pub struct Setting<T> {
             return false;
         }
         const parse = self.parser;
-        const parsed = try parse(raw);
-        try self.set(parsed);
+        const parsed = parse(raw)!;
+        self.set(parsed)!;
         return true;
     }
 

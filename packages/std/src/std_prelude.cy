@@ -1291,7 +1291,7 @@ impl i8: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): i8 ! ParseError {
-        return (try parse_signed_decimal(text, 128, 127)) as i8;
+        return (parse_signed_decimal(text, 128, 127)!) as i8;
     }
 }
 
@@ -1299,7 +1299,7 @@ impl i16: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): i16 ! ParseError {
-        return (try parse_signed_decimal(text, 32768, 32767)) as i16;
+        return (parse_signed_decimal(text, 32768, 32767)!) as i16;
     }
 }
 
@@ -1307,7 +1307,7 @@ impl i32: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): i32 ! ParseError {
-        return (try parse_signed_decimal(text, 2147483648, 2147483647)) as i32;
+        return (parse_signed_decimal(text, 2147483648, 2147483647)!) as i32;
     }
 }
 
@@ -1315,7 +1315,7 @@ impl i64: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): i64 ! ParseError {
-        return try parse_signed_decimal(text, 9223372036854775808, 9223372036854775807);
+        return parse_signed_decimal(text, 9223372036854775808, 9223372036854775807)!;
     }
 }
 
@@ -1323,7 +1323,7 @@ impl isize: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): isize ! ParseError {
-        return (try parse_signed_decimal(text, 9223372036854775808, 9223372036854775807)) as isize;
+        return (parse_signed_decimal(text, 9223372036854775808, 9223372036854775807)!) as isize;
     }
 }
 
@@ -1331,7 +1331,7 @@ impl u8: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): u8 ! ParseError {
-        return (try parse_unsigned_decimal(text, 255)) as u8;
+        return (parse_unsigned_decimal(text, 255)!) as u8;
     }
 }
 
@@ -1339,7 +1339,7 @@ impl u16: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): u16 ! ParseError {
-        return (try parse_unsigned_decimal(text, 65535)) as u16;
+        return (parse_unsigned_decimal(text, 65535)!) as u16;
     }
 }
 
@@ -1347,7 +1347,7 @@ impl u32: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): u32 ! ParseError {
-        return (try parse_unsigned_decimal(text, 4294967295)) as u32;
+        return (parse_unsigned_decimal(text, 4294967295)!) as u32;
     }
 }
 
@@ -1355,7 +1355,7 @@ impl u64: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): u64 ! ParseError {
-        return try parse_unsigned_decimal(text, 18446744073709551615);
+        return parse_unsigned_decimal(text, 18446744073709551615)!;
     }
 }
 
@@ -1363,7 +1363,7 @@ impl usize: FromString {
     type Error = ParseError;
 
     fn from_string(text: string): usize ! ParseError {
-        return (try parse_unsigned_decimal(text, 18446744073709551615)) as usize;
+        return (parse_unsigned_decimal(text, 18446744073709551615)!) as usize;
     }
 }
 

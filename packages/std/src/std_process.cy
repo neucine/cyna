@@ -40,20 +40,20 @@ pub struct Env {
 
     pub fn load(): Env ! ProcessError {
         return Env {
-            pairs: try load_env_pairs()
+            pairs: load_env_pairs()!
         };
     }
 
     pub fn refresh(self: &Env): void ! ProcessError {
-        self.pairs = try load_env_pairs();
+        self.pairs = load_env_pairs()!;
         return;
     }
 
     pub fn clear(self: &Env): void ! ProcessError {
-        try self.refresh();
+        self.refresh()!;
         var index: usize = 0;
         while index < self.pairs.len() {
-            try env_unset(self.pairs[index].key);
+            env_unset(self.pairs[index].key)!;
             index = index + 1;
         }
         self.pairs.clear();
@@ -61,7 +61,7 @@ pub struct Env {
     }
 
     pub fn unset(self: &Env, key: string): void ! ProcessError {
-        try env_unset(key);
+        env_unset(key)!;
         if find_env_pair(&self.pairs, key) is found {
             remove_env_pair(&self.pairs, found);
         }
@@ -77,7 +77,7 @@ pub struct Env {
     }
 
     pub fn set(self: &Env, key: string, value: string): void ! ProcessError {
-        try env_set(key, value);
+        env_set(key, value)!;
         if find_env_pair(&self.pairs, key) is found {
             self.pairs.index_set(found, EnvPair {
                 key: key,
@@ -148,7 +148,7 @@ fn find_env_pair(pairs: &const List<EnvPair>, key: string): ?usize {
 }
 
 fn load_env_pairs(): List<EnvPair> !ProcessError {
-    const entries = try env_entries_dense();
+    const entries = env_entries_dense()!;
     if entries.len() % 2 != 0 {
         throw ProcessError.io_error;
     }
@@ -470,14 +470,14 @@ pub struct ProcessStdin {
     raw: c_size_t;
 
     pub fn close(self: ProcessStdin): void ! ProcessError {
-        try pipe_close_raw(self.raw);
+        pipe_close_raw(self.raw)!;
         return;
     }
 }
 
 impl ProcessStdin: io.Writer {
     fn write(self: &ProcessStdin, data: []const u8): usize ! io.IoError {
-        return try pipe_write_raw(self.raw, data);
+        return pipe_write_raw(self.raw, data)!;
     }
 }
 
@@ -486,14 +486,14 @@ pub struct ProcessStdout {
     raw: c_size_t;
 
     pub fn close(self: ProcessStdout): void ! ProcessError {
-        try pipe_close_raw(self.raw);
+        pipe_close_raw(self.raw)!;
         return;
     }
 }
 
 impl ProcessStdout: io.Reader {
     fn read(self: &ProcessStdout, dest: []u8): usize ! io.IoError {
-        return try pipe_read_raw(self.raw, dest);
+        return pipe_read_raw(self.raw, dest)!;
     }
 }
 
@@ -502,14 +502,14 @@ pub struct ProcessStderr {
     raw: c_size_t;
 
     pub fn close(self: ProcessStderr): void ! ProcessError {
-        try pipe_close_raw(self.raw);
+        pipe_close_raw(self.raw)!;
         return;
     }
 }
 
 impl ProcessStderr: io.Reader {
     fn read(self: &ProcessStderr, dest: []u8): usize ! io.IoError {
-        return try pipe_read_raw(self.raw, dest);
+        return pipe_read_raw(self.raw, dest)!;
     }
 }
 
@@ -519,19 +519,19 @@ pub struct Process {
 
     pub fn stdin(self: &Process): ProcessStdin ! ProcessError {
         return ProcessStdin {
-            raw: try take_stdin_raw(self.raw)
+            raw: take_stdin_raw(self.raw)!
         };
     }
 
     pub fn stdout(self: &Process): ProcessStdout ! ProcessError {
         return ProcessStdout {
-            raw: try take_stdout_raw(self.raw)
+            raw: take_stdout_raw(self.raw)!
         };
     }
 
     pub fn stderr(self: &Process): ProcessStderr ! ProcessError {
         return ProcessStderr {
-            raw: try take_stderr_raw(self.raw)
+            raw: take_stderr_raw(self.raw)!
         };
     }
 
@@ -540,12 +540,12 @@ pub struct Process {
     }
 
     pub fn kill(self: &Process): void ! ProcessError {
-        try kill_raw(self.raw);
+        kill_raw(self.raw)!;
         return;
     }
 
     pub fn try_wait(self: &Process): ?ExitStatus ! ProcessError {
-        return try try_wait_raw(self.raw);
+        return try_wait_raw(self.raw)!;
     }
 }
 
