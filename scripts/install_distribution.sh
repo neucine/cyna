@@ -3,7 +3,7 @@ set -eu
 
 # Update this on each release so the bootstrap script installs the current
 # public distribution by default.
-CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.6.2}"
+CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.7.0}"
 
 usage() {
     cat <<'EOF'
@@ -17,8 +17,8 @@ and updates:
 
 Examples:
   curl -fsSL https://cyna.dev/install.sh | sh
-  curl -fsSL https://cyna.dev/install.sh | sh -s -- 0.6.2
-  curl -fsSL https://cyna.dev/install.sh | sh -s -- 0.6.2 aarch64-apple-darwin
+  curl -fsSL https://cyna.dev/install.sh | sh -s -- 0.7.0
+  curl -fsSL https://cyna.dev/install.sh | sh -s -- 0.7.0 aarch64-apple-darwin
 
 Environment overrides:
   CYNA_RELEASE_VERSION        default bundled release version
