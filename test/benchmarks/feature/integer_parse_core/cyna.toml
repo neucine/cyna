@@ -1,0 +1,6 @@
+name = "feature-integer-parse-core"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

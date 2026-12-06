@@ -1,0 +1,6 @@
+name = "correctness-invalid-bounds"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

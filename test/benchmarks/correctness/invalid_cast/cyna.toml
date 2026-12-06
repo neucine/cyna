@@ -1,0 +1,6 @@
+name = "correctness-invalid-cast"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

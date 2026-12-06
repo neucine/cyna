@@ -1,0 +1,6 @@
+name = "feature-bounds_scan"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

@@ -1,0 +1,10 @@
+name = "feature-c-owned-roundtrip"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"
+
+[c]
+sources = ["shim.c"]
+flags = ["-O2"]

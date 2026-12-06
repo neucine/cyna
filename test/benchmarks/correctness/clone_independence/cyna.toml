@@ -1,0 +1,6 @@
+name = "correctness-clone_independence"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

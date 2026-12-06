@@ -1,0 +1,6 @@
+name = "benchmark-integer-hash"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

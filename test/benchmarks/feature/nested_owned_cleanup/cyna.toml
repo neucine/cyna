@@ -1,0 +1,6 @@
+name = "feature-nested_owned_cleanup"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

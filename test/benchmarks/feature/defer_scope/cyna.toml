@@ -1,0 +1,6 @@
+name = "feature-defer-scope"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"

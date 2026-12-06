@@ -1,0 +1,10 @@
+name = "feature-c-abi-call"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"
+
+[c]
+sources = ["shim.c"]
+flags = ["-O2"]

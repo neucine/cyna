@@ -1,0 +1,6 @@
+name = "feature-optional-flow"
+entry = "main.cy"
+
+[build]
+target = "native"
+opt = "release"
