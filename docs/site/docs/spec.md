@@ -4,8 +4,6 @@ outline: [1, 4]
 
 # Cyna Language Spec
 
-Version: 0.5.0
-
 Cyna is a C-compatible systems programming language with modern syntax,
 explicit memory, structured cleanup, safer defaults, and a practical C-like
 semantics model.
