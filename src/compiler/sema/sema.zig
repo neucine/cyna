@@ -250,6 +250,7 @@ const MethodInstantiation = generics.instantiation.Owner(.{
     .resolveExplicitGenericArgs = resolveExplicitGenericArgs,
     .unifyGenericBinding = unifyGenericBinding,
     .typeIsOwnedForProtocol = typeIsOwnedForProtocol,
+    .parseType = parseType,
 });
 const AbiOwner = abi_owner.Owner(.{
     .SemaContext = SemaContext,

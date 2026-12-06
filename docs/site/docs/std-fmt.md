@@ -14,7 +14,7 @@ import std.fmt;
 
 | Function | Signature | Result |
 | --- | --- | --- |
-| `format<T>` | `fn format<T>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError` | Writes a supported value with the requested layout and integer base. |
+| `format<T>` | `fn format<T: Formattable>(dest: []u8, value: T, spec: ?FormatSpec = none): usize ! FormatError` | Writes a supported value with the requested layout and integer base. |
 | `format(dest, $"...")` | `fn format(dest: []u8, value: string): usize ! FormatError` | Writes an interpolated value directly into the buffer. |
 
 `fmt.format(dest, $"...")` uses the same format rules as `print` and
@@ -39,8 +39,10 @@ buffer. The single-value `format<T>` form keeps its all-or-nothing contract.
 The generic parameter is inferred from `value`. Omitting `spec` uses the
 default alignment, width, and decimal integer style. The supported types are
 `string`, byte slices, `bool`, `u64`, and `i64`. Text is copied, Booleans become
-`true` or `false`, and integers default to decimal notation. Other types produce
-a compile-time error.
+`true` or `false`, and integers default to decimal notation. These types are
+listed by the closed `Formattable` union in the public signature. Other types
+are rejected at the call site with that union and its alternatives in the
+diagnostic.
 
 The single-value form returns `FormatError.buffer_too_small` if the destination
 is too short. In that case it leaves the destination unchanged. Byte slices

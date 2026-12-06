@@ -310,13 +310,13 @@ struct Parser {
                 } else if escaped == 116 {
                     self.append_byte(&decoded, 9);
                 } else if escaped == 117 {
-                    var codepoint = try self.parse_hex_quad();
+                    var codepoint = self.parse_hex_quad()!;
                     if codepoint >= 55296 and codepoint <= 56319 {
                         if self.pos + 2 > source.len() or source[self.pos] != backslash or source[self.pos + 1] != 117 {
                             throw Error.invalid_unicode;
                         }
                         self.pos = self.pos + 2;
-                        const low = try self.parse_hex_quad();
+                        const low = self.parse_hex_quad()!;
                         if low < 56320 or low > 57343 {
                             throw Error.invalid_unicode;
                         }
@@ -404,7 +404,7 @@ struct Parser {
         }
 
         while true {
-            const value = try self.parse_value(depth + 1);
+            const value = self.parse_value(depth + 1)!;
             items.push(value);
             self.skip_whitespace();
             if self.pos >= self.text.len() {
@@ -452,7 +452,7 @@ struct Parser {
         }
 
         while true {
-            const key = try self.parse_string();
+            const key = self.parse_string()!;
             if self.has_member(&members, key) {
                 throw Error.duplicate_key;
             }
@@ -463,7 +463,7 @@ struct Parser {
             self.pos = self.pos + 1;
             self.skip_whitespace();
 
-            const value = try self.parse_value(depth + 1);
+            const value = self.parse_value(depth + 1)!;
             members.push(Member {
                 key: key,
                 value: value
@@ -499,22 +499,22 @@ struct Parser {
 
         const byte = self.text.bytes()[self.pos];
         if byte == 123 {
-            const object = try self.parse_object(depth);
+            const object = self.parse_object(depth)!;
             const value: Value = .object(object);
             return value;
         }
         if byte == 91 {
-            const array = try self.parse_array(depth);
+            const array = self.parse_array(depth)!;
             const value: Value = .array(array);
             return value;
         }
         if byte == quote {
-            const text = try self.parse_string();
+            const text = self.parse_string()!;
             const value: Value = .string(text);
             return value;
         }
         if byte == 45 or is_digit(byte) {
-            const number = try self.parse_number();
+            const number = self.parse_number()!;
             const value: Value = .number(number);
             return value;
         }
@@ -534,13 +534,13 @@ struct Parser {
     }
 }
 
-pub fn parse(text: string): Value ! Error {
+fn parse_utf8(text: string): Value ! Error {
     var parser = Parser {
         text: text,
         pos: 0
     };
     parser.skip_whitespace();
-    const value = try parser.parse_value(0);
+    const value = parser.parse_value(0)!;
     parser.skip_whitespace();
     if parser.pos != text.len() {
         throw Error.trailing_data;
@@ -548,22 +548,28 @@ pub fn parse(text: string): Value ! Error {
     return value;
 }
 
-pub fn parse_bytes(text: []const u8): Value ! Error {
-    try validate_utf8_bytes(text);
+fn parse_bytes(text: []const u8): Value ! Error {
+    validate_utf8_bytes(text)!;
     const decoded = string.from(text) catch (code) {
         const ignored = code;
         throw Error.invalid_utf8;
     };
-    return try parse(decoded);
+    return parse_utf8(decoded)!;
 }
 
-pub fn validate(text: string): void ! Error {
-    const ignored = try parse(text);
-    return;
+pub union JSONText = string | []u8 | []const u8;
+
+pub fn parse<T: JSONText>(text: T): Value ! Error {
+    if (T == string) {
+        return parse_bytes(text.bytes())!;
+    } else {
+        const bytes: []const u8 = text;
+        return parse_bytes(bytes)!;
+    }
 }
 
-pub fn validate_bytes(text: []const u8): void ! Error {
-    const ignored = try parse_bytes(text);
+pub fn validate<T: JSONText>(text: T): void ! Error {
+    const ignored = parse(text)!;
     return;
 }
 
@@ -713,23 +719,10 @@ struct Encoder {
     }
 }
 
-pub fn encode(value: &const Value): string {
+pub fn stringify(value: &const Value, pretty: bool = true): string {
     var encoder = Encoder {
         out: list<u8>(),
-        pretty: false
-    };
-    encoder.emit_value(value, 0);
-    return string.from(encoder.out.view()) catch (code) {
-        const ignored = code;
-        panic("JSON encoder produced invalid UTF-8");
-        return "";
-    };
-}
-
-pub fn encode_pretty(value: &const Value): string {
-    var encoder = Encoder {
-        out: list<u8>(),
-        pretty: true
+        pretty: pretty
     };
     encoder.emit_value(value, 0);
     return string.from(encoder.out.view()) catch (code) {

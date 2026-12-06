@@ -2156,13 +2156,14 @@ test "generic type conditions select only reachable arms" {
     const source =
         \\type Count = u64;
         \\type UserId = distinct u64;
-        \\fn classify<T>(value: T, zero: bool): i32 {
+        \\union Number = u64 | UserId | u32;
+        \\fn classify<T: Number>(value: T, zero: bool): i32 {
         \\    if (T == u64) { return 1; }
         \\    else if (T == UserId) { return 2; }
         \\    else if zero { return 3; }
         \\    else { return missing(value); }
         \\}
-        \\fn mixed<T>(value: T, choose_second: bool): i32 {
+        \\fn mixed<T: Number>(value: T, choose_second: bool): i32 {
         \\    if (T == u64) { return 1; }
         \\    else if choose_second { return 2; }
         \\    else { return 3; }
@@ -2178,7 +2179,8 @@ test "generic type conditions select only reachable arms" {
 
 test "generic struct methods select type conditions" {
     const source =
-        \\struct Box<T> {
+        \\union Number = u64 | usize;
+        \\struct Box<T: Number> {
         \\    value: T;
         \\    fn kind(self: &const Box<T>): i32 {
         \\        if (T == u64) { return 1; }
@@ -2198,7 +2200,8 @@ test "generic instance aliases compare by concrete type" {
     const source =
         \\struct Box<T> { value: T; }
         \\type U64Box = Box<u64>;
-        \\fn classify<T>(value: T): i32 {
+        \\union Boxes = Box<u64> | Box<usize>;
+        \\fn classify<T: Boxes>(value: T): i32 {
         \\    if (T == U64Box) { return 1; }
         \\    else { return 2; }
         \\}
@@ -2208,4 +2211,19 @@ test "generic instance aliases compare by concrete type" {
         \\}
     ;
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "generic_instance_type_condition", "generic_instance_type_condition.cy", source, 1);
+}
+
+test "closed generic skips an else after covering every alternative" {
+    const source =
+        \\union Number = u64 | usize;
+        \\fn classify<T: Number>(value: T): i32 {
+        \\    if (T == u64) { return 1; }
+        \\    else if (T == usize) { return 2; }
+        \\    else { compile_error("all Number alternatives are covered"); }
+        \\}
+        \\fn main(): i32 {
+        \\    return classify<u64>(1 as u64) * 10 + classify<usize>(1 as usize);
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "closed_generic_covered_else", "closed_generic_covered_else.cy", source, 12);
 }

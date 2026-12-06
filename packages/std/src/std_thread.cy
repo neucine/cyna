@@ -119,7 +119,7 @@ pub c struct TaskGroup {
     }
 
     pub fn init(capacity: u32): TaskGroup ! TaskGroupError {
-        return try task_group_init_raw(capacity);
+        return task_group_init_raw(capacity)!;
     }
 
     // Terminal operation: close admission and wait for admitted work.

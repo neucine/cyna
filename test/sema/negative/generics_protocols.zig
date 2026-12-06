@@ -935,3 +935,136 @@ test "a compiler-looking filename does not grant primitive impl authority" {
 
     try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "std_core", source, "impl target must name a struct or type union owned by this package");
 }
+
+test "exact type tests require a closed generic constraint" {
+    const source =
+        \\fn inspect<T>(value: T): i32 {
+        \\    if (T == u64) { return 1; }
+        \\    else { return 0; }
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "open_exact_type_test", source, "requires a closed type-union constraint");
+}
+
+test "closed generic type test must name a union alternative" {
+    const source =
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number>(value: T): i32 {
+        \\    if (T == u32) { return 1; }
+        \\    else { return 0; }
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_nonmember_type_test", source, "does not include that type");
+}
+
+test "closed generic rejects duplicate exact type tests" {
+    const source =
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number>(value: T): i32 {
+        \\    if (T == u64) { return 1; }
+        \\    else if (T == u64) { return 2; }
+        \\    else { return 0; }
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_duplicate_type_test", source, "cannot reach it");
+}
+
+test "closed generic rejects type tests outside the current branch path" {
+    const source =
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number>(value: T): i32 {
+        \\    if (T == u64) {
+        \\        if (T == usize) { return 2; }
+        \\        return 1;
+        \\    } else { return 0; }
+        \\}
+        \\fn main(): i32 { return 0; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_branch_excluded_type_test", source, "cannot reach it");
+}
+
+test "closed generic cannot mix a type union with a protocol" {
+    const source =
+        \\protocol Writer { fn write(self: &const Self): i32; }
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number & Writer>(value: T): i32 { return 0; }
+        \\fn main(): i32 { return 0; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "mixed_closed_open_constraint", source, "closed type-union constraint cannot be combined with other constraints");
+}
+
+test "closed generic cannot combine two type unions" {
+    const source =
+        \\union First = u64 | usize;
+        \\union Second = i32 | i64;
+        \\fn inspect<T: First & Second>(value: T): i32 { return 0; }
+        \\fn main(): i32 { return 0; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "two_closed_constraints", source, "closed type-union constraint cannot be combined");
+}
+
+test "named-case and c unions cannot be generic constraints" {
+    for ([_][]const u8{
+        \\union Token { ident: string; eof; }
+        \\fn inspect<T: Token>(value: T): i32 { return 0; }
+        \\fn main(): i32 { return 0; }
+        ,
+        \\c union Raw { value: u64; }
+        \\fn inspect<T: Raw>(value: T): i32 { return 0; }
+        \\fn main(): i32 { return 0; }
+        ,
+    }) |source| {
+        try helpers.expectSemanticFailedMessage(std.testing.allocator, "runtime_union_constraint", source, "is not a type union");
+    }
+}
+
+test "closed generic rejects the union type as a substitution" {
+    const source =
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number>(): i32 { return 0; }
+        \\fn main(): i32 { return inspect<Number>(); }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_union_type_substitution", source, "accepts its alternatives, not the union type");
+}
+
+test "closed generic rejects a non-member substitution at the call site" {
+    const source =
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number>(value: T): T { return value; }
+        \\fn main(): i32 { return inspect<u32>(1 as u32) as i32; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_nonmember_substitution", source, "is not an alternative of closed generic set");
+}
+
+test "closed generic keeps a distinct alias separate from its target" {
+    const source =
+        \\type UserId = distinct u64;
+        \\union Number = u64 | usize;
+        \\fn inspect<T: Number>(value: T): T { return value; }
+        \\fn main(): i32 { return inspect<UserId>(1 as UserId) as i32; }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_distinct_alias_substitution", source, "is not an alternative of closed generic set");
+}
+
+test "closed generic does not flatten a nested type union" {
+    const source =
+        \\union Small = u8 | u16;
+        \\union Outer = Small | u32;
+        \\fn inspect<T: Outer>(): i32 { return 0; }
+        \\fn main(): i32 { return inspect<u8>(); }
+    ;
+
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "closed_nested_union_substitution", source, "is not an alternative of closed generic set");
+}

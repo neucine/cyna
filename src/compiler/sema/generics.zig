@@ -9,6 +9,20 @@ const diagnostics = @import("../diagnostics.zig");
 const protocols = @import("protocols.zig");
 const lexer = @import("../lexer/lexer.zig");
 
+fn ConstraintParser(comptime SemaContext: type, comptime Support: anytype) type {
+    return struct {
+        fn parse(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            type_name: ast.TypeName,
+        ) error{ SemanticFailed, OutOfMemory }!semantic_types.TypeId {
+            return Support.parseTypeDepth(context, path, program, current_module, type_name, null, &.{}, &.{}, 0);
+        }
+    };
+}
+
 pub fn typeNameContainsArrowCallable(type_name: ast.TypeName) bool {
     if (type_name.is_arrow_callable) return true;
     if (type_name.raw_target) |target| {
@@ -313,7 +327,7 @@ pub fn instantiateTypeAlias(
     for (type_args, 0..) |arg, i| {
         lowered_args[i] = try resolveArgument(SemaContext, Support.parseTypeDepth, context, path, program, current_module, arg, alias.type_params[i], self_type, generic_params, generic_args, depth + 1);
         if (!alias.type_params[i].is_const_value) {
-            try protocols.expectGenericParamProtocolConformance(SemaContext, Support.typeIsOwnedForProtocol, context, path, program, alias.module_name, alias.type_params[i], arg.token, lowered_args[i].type);
+            try protocols.expectGenericParamConstraintConformance(SemaContext, Support.typeIsOwnedForProtocol, ConstraintParser(SemaContext, Support).parse, context, path, program, alias.module_name, alias.type_params[i], arg.token, lowered_args[i].type);
         }
     }
 
@@ -381,7 +395,7 @@ pub fn instantiateGenericStruct(
     for (type_args, 0..) |arg, i| {
         lowered_args[i] = try resolveArgument(SemaContext, Support.parseTypeDepth, context, path, program, current_module, arg, decl.type_params[i], self_type, generic_params, generic_args, 0);
         if (!decl.type_params[i].is_const_value) {
-            try protocols.expectGenericParamProtocolConformance(SemaContext, Support.typeIsOwnedForProtocol, context, path, program, decl.module_name, decl.type_params[i], arg.token, lowered_args[i].type);
+            try protocols.expectGenericParamConstraintConformance(SemaContext, Support.typeIsOwnedForProtocol, ConstraintParser(SemaContext, Support).parse, context, path, program, decl.module_name, decl.type_params[i], arg.token, lowered_args[i].type);
         }
     }
 
@@ -576,7 +590,7 @@ pub fn validateGenericParams(comptime SemaContext: type, context: *SemaContext, 
             }
             continue;
         }
-        try protocols.validateGenericParamProtocolConstraints(protocols.contextFromSession(SemaContext, context), path, program, current_module, param);
+        try protocols.validateGenericParamConstraints(protocols.contextFromSession(SemaContext, context), path, program, current_module, param);
     }
 }
 
@@ -907,6 +921,7 @@ pub const instantiation = struct {
             const resolveExplicitGenericArgs = host.resolveExplicitGenericArgs;
             const unifyGenericBinding = host.unifyGenericBinding;
             const typeIsOwnedForProtocol = host.typeIsOwnedForProtocol;
+            const parseType = host.parseType;
 
             pub fn instantiateMethodCall(
                 context: *SemaContext,
@@ -1000,7 +1015,7 @@ pub const instantiation = struct {
                         return SemaError.SemanticFailed;
                     };
                     if (!param.is_const_value) {
-                        try protocols.expectGenericParamProtocolConformance(SemaContext, typeIsOwnedForProtocol, context, path, program, method.module_name, param, param.name_token, ty.type);
+                        try protocols.expectGenericParamConstraintConformance(SemaContext, typeIsOwnedForProtocol, parseType, context, path, program, method.module_name, param, param.name_token, ty.type);
                     }
                     result[i] = ty;
                 }

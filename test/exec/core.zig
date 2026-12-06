@@ -78,11 +78,11 @@ test "Thread scope exit and explicit drop leave workers running" {
 
 test "copy of aggregate containing Arc retains independent shared claim" {
     try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "shared_aggregate_copy.cy",
-        \\import { Arc, arc } from std.own;
+        \\import { Arc } from std.own;
         \\struct SharedHolder { shared: Arc<i32>; label: string; }
         \\fn read(value: &i32, ignored: i32): i32 { const unused = ignored; return value; }
         \\fn main(): i32 {
-        \\    const original = SharedHolder { shared: arc<i32>(42), label: "ok" };
+        \\    const original = SharedHolder { shared: Arc.init(42 as i32), label: "ok" };
         \\    const copied = original;
         \\    drop original;
         \\    if copied.label != "ok" { return 1; }
@@ -97,11 +97,11 @@ test "copy of aggregate containing Arc retains independent shared claim" {
 
 test "take optional Arc field leaves aggregate cleanup independent" {
     try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "partial_arc_field_take.cy",
-        \\import { Arc, arc } from std.own;
+        \\import { Arc } from std.own;
         \\struct Holder { shared: ?Arc<i32>; label: string; }
         \\fn read(value: &i32, ignored: i32): i32 { const unused = ignored; return value; }
         \\fn main(): i32 {
-        \\    var holder = Holder { shared: arc<i32>(42), label: "ok" };
+        \\    var holder = Holder { shared: Arc.init(42 as i32), label: "ok" };
         \\    const removed = take holder.shared;
         \\    if removed is claim {
         \\        drop holder;

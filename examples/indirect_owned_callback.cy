@@ -1,4 +1,4 @@
-import { env_get, env_set } from std.process;
+import { Env } from std.process;
 
 fn is_ready(value: string): bool {
     return value == "ready";
@@ -10,8 +10,8 @@ struct Check {
     callback: fn (string): bool;
 }
 
-fn load(check: &Check): bool {
-    const raw = env_get(check.name.clone());
+fn load(env: &const Env, check: &Check): bool {
+    const raw = env[check.name];
     if raw is value {
         const callback = check.callback;
         check.value = callback(value);
@@ -21,7 +21,10 @@ fn load(check: &Check): bool {
 }
 
 fn main(): i32 {
-    env_set("CYNA_INDIRECT_CALLBACK_VALUE", "ready") catch (code) {
+    var env = Env.load() catch (code) {
+        return 1;
+    };
+    env.set("CYNA_INDIRECT_CALLBACK_VALUE", "ready") catch (code) {
         return 1;
     };
     var check = Check {
@@ -29,8 +32,8 @@ fn main(): i32 {
         value: false,
         callback: is_ready,
     };
-    const first = load(&check);
-    const second = load(&check);
+    const first = load(&env, &check);
+    const second = load(&env, &check);
     if first and second and check.value {
         return 42;
     }

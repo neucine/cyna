@@ -6,7 +6,7 @@ processes.
 Available on macOS arm64, Linux x86-64, and Windows x86-64.
 
 ```cyna
-import { CommandBuilder, ProcessError, Stdio, command } from std.process;
+import { CommandBuilder, Env, ProcessError, Stdio, command } from std.process;
 ```
 
 ## Types
@@ -17,6 +17,42 @@ import { CommandBuilder, ProcessError, Stdio, command } from std.process;
 | --- | --- | --- |
 | `key` | `string` | Variable name. |
 | `value` | `string` | Variable value. |
+
+### `Env`
+
+`Env` is a snapshot of the current process environment. Create it with
+`Env.load()`. Read a variable with `env[key]`; the result is the value from the
+snapshot, or `none` when the key is absent.
+
+`set()`, `unset()`, `clear()`, and `env[key] = value` change both the snapshot
+and the process environment. Indexed reads, iteration, and the `env[..]` slice
+view use the snapshot, so they stay consistent with each other. Call
+`refresh()` when something else may have changed the process environment and
+you want to read the current state again.
+
+`env[..]` returns a borrowed, read-only view of the snapshot. It does not copy
+the pairs. Clone the slice when the caller needs to keep the pairs after the
+`Env` changes or goes out of scope.
+
+Iteration keeps the environment's order:
+
+```cyna
+import { Env, ProcessError } from std.process;
+
+fn has_debug_setting(): bool ! ProcessError {
+    const env = try Env.load();
+    for pair in env {
+        if pair.key == "DEBUG" {
+            return true;
+        }
+    }
+    return false;
+}
+```
+
+The index setter cannot return an error, so `env[key] = value` panics if the
+operating system rejects the change. Use `env.set(key, value)` when the caller
+should handle that failure.
 
 ### `ExitStatus`
 
@@ -71,19 +107,16 @@ Call these through the module or an imported name.
 | --- | --- | --- |
 | `command` | `fn command(program: string): CommandBuilder` | Starts a child-process configuration. |
 | `args` | `fn args(): List<string>` | Returns an owned list of command-line arguments. |
-| `env_list` | `fn env_list(): List<EnvPair> ! ProcessError` | Returns an owned list of environment pairs. |
 | `cwd` | `fn cwd(): string ! ProcessError` | Returns the current working directory. |
 | `exe_path` | `fn exe_path(): string ! ProcessError` | Returns the current executable path. |
 | `pid` | `fn pid(): u32 ! ProcessError` | Returns the current process ID. |
 | `parent_pid` | `fn parent_pid(): ?u32 ! ProcessError` | Returns the parent process ID, if available. |
-| `env_get` | `fn env_get(key: string): ?string` | Returns an environment value, or `none`. |
-
-| `env_set` | `fn env_set(key: string, value: string): void ! ProcessError` | Changes the current environment. |
-| `env_unset` | `fn env_unset(key: string): void ! ProcessError` | Removes a variable from the current environment. |
 | `stdin_is_tty` | `fn stdin_is_tty(): bool ! ProcessError` | Reports whether standard input is a terminal. |
 | `stdout_is_tty` | `fn stdout_is_tty(): bool ! ProcessError` | Reports whether standard output is a terminal. |
 | `stderr_is_tty` | `fn stderr_is_tty(): bool ! ProcessError` | Reports whether standard error is a terminal. |
 | `exit` | `fn exit(code: i32): void` | Ends the process immediately. |
+
+Environment operations live on `Env`.
 
 Host arguments, environment names and values, the current directory, and the
 executable path are converted to UTF-8 strings. Invalid native sequences are
@@ -91,6 +124,20 @@ replaced with `�`. A path returned this way may not name the same file when
 passed back to the OS. Lossless native-string support is planned separately.
 
 ## Instance methods
+
+### `Env`
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `load` | `fn load(): Env ! ProcessError` | Reads the current process environment into a new snapshot. |
+| `refresh` | `fn refresh(self: &Env): void ! ProcessError` | Replaces the snapshot with the current process environment. |
+| `set` | `fn set(self: &Env, key: string, value: string): void ! ProcessError` | Sets a variable in the process environment and the snapshot. |
+| `unset` | `fn unset(self: &Env, key: string): void ! ProcessError` | Removes a variable from the process environment and the snapshot. |
+| `clear` | `fn clear(self: &Env): void ! ProcessError` | Removes every variable in the refreshed snapshot. |
+
+`env[key]` reads from the snapshot. `env[..]` returns a borrowed `[]const
+EnvPair` view. `env[key] = value` sets the variable through `set()` and panics
+on failure. A `for pair in env` loop visits each `EnvPair` in the snapshot.
 
 ### `CommandBuilder`
 

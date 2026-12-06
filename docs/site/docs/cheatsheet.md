@@ -783,6 +783,9 @@ impl FileWriter: Writable {
         return fs.write(self.file, bytes);
     }
 }
+
+union Event = KeyEvent | MouseEvent;
+impl Event: Code;   // bodyless; every variant must implement Code
 ```
 
 Cyna style:
@@ -791,6 +794,10 @@ Cyna style:
 generics are monomorphized
 ownership rules remain compiler-defined
 protocols are explicit capability contracts
+T: Protocol = open generic
+union Name = A | B; T: Name = closed generic
+if T == A requires a closed generic
+union dispatch = type union + derived protocol conformance
 type unions are the closed runtime dispatch path for v1
 ```
 

@@ -130,7 +130,7 @@ test "interpolated formatting supports spec fallback and ToString values" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_interpolated_fallback", "native_bounded_fmt_interpolated_fallback.cy", source, 42);
 }
 
-test "generic formatter rejects unsupported types at specialization" {
+test "generic formatter rejects unsupported types at the call site" {
     const source =
         \\import std.fmt;
         \\
@@ -145,7 +145,7 @@ test "generic formatter rejects unsupported types at specialization" {
         std.testing.allocator,
         "unsupported_fmt_type",
         source,
-        "unsupported std.fmt type",
+        "is not an alternative of closed generic set",
     );
 }
 

@@ -94,24 +94,24 @@ pub c struct File {
 
     // Closing consumes this handle, including when the final flush fails.
     pub fn close(self: File): void ! FsError {
-        try file_close_raw(self.raw);
+        file_close_raw(self.raw)!;
         return;
     }
 
     pub fn metadata(self: &File): Metadata ! FsError {
-        return metadata_from_raw(try file_metadata_raw(self.raw));
+        return metadata_from_raw(file_metadata_raw(self.raw)!);
     }
 }
 
 impl File: io.Reader {
     fn read(self: &File, dest: []u8): usize ! io.IoError {
-        return try file_read_raw(self.raw, dest);
+        return file_read_raw(self.raw, dest)!;
     }
 }
 
 impl File: io.Writer {
     fn write(self: &File, data: []const u8): usize ! io.IoError {
-        return try file_write_raw(self.raw, data);
+        return file_write_raw(self.raw, data)!;
     }
 }
 
@@ -137,7 +137,7 @@ pub struct Walker {
     raw: c_size_t;
 
     pub fn next(self: &Walker): ?WalkEntry ! FsError {
-        const raw = try walk_next_raw(self.raw);
+        const raw = walk_next_raw(self.raw)!;
         if raw is entry {
             return WalkEntry {
                 path: entry.path,
@@ -176,7 +176,7 @@ fn metadata_from_raw(raw: RawMetadata): Metadata ! FsError {
 
     var permissions: Permissions = .windows(false);
     if raw.permissions_kind == 0 {
-        permissions = .unix(try unix_mode_from_bits(raw.unix_mode));
+        permissions = .unix(unix_mode_from_bits(raw.unix_mode)!);
     } else {
         permissions = .windows(raw.windows_readonly);
     }
@@ -198,16 +198,16 @@ fn metadata_from_raw(raw: RawMetadata): Metadata ! FsError {
 }
 
 pub fn metadata(path: string, follow_symlinks: bool = true): Metadata ! FsError {
-    return metadata_from_raw(try metadata_raw(path, follow_symlinks));
+    return metadata_from_raw(metadata_raw(path, follow_symlinks)!);
 }
 
 pub fn set_permissions(path: string, permissions: Permissions): void ! FsError {
     switch permissions {
         .unix(mode) => {
-            try set_permissions_raw(path, 0, unix_mode_bits(mode), false);
+            set_permissions_raw(path, 0, unix_mode_bits(mode), false)!;
         }
         .windows(readonly) => {
-            try set_permissions_raw(path, 1, 0, readonly);
+            set_permissions_raw(path, 1, 0, readonly)!;
         }
     }
     return;
@@ -234,7 +234,7 @@ pub fn exists(path: string): bool ! FsError {
 }
 
 pub fn open(path: string, mode: OpenMode = OpenMode.read): File ! FsError {
-    const raw = try file_open_raw(path, mode as u8);
+    const raw = file_open_raw(path, mode as u8)!;
     return File {
         raw: raw
     };
@@ -250,32 +250,32 @@ pub fn open_write(path: string): File ! FsError {
 }
 
 pub fn mkdir(path: string, recursive: bool = false): void ! FsError {
-    try make_dir_raw(path, recursive);
+    make_dir_raw(path, recursive)!;
     return;
 }
 
 pub fn rmdir(path: string, recursive: bool = false): void ! FsError {
-    try remove_dir_raw(path, recursive);
+    remove_dir_raw(path, recursive)!;
     return;
 }
 
 pub fn remove(path: string): void ! FsError {
-    try remove_file_raw(path);
+    remove_file_raw(path)!;
     return;
 }
 
 pub fn copy(from: string, to: string, if_exists: CopyIfExists = CopyIfExists.error): u64 ! FsError {
-    return try copy_file_raw(from, to, if_exists == CopyIfExists.replace);
+    return copy_file_raw(from, to, if_exists == CopyIfExists.replace)!;
 }
 
 pub fn rename(from: string, to: string): void ! FsError {
-    try rename_raw(from, to);
+    rename_raw(from, to)!;
     return;
 }
 
 pub fn walk(root: string): Walker ! FsError {
     return Walker {
-        raw: try walk_open_raw(root)
+        raw: walk_open_raw(root)!
     };
 }
 
@@ -304,22 +304,22 @@ extern {
 }
 
 pub fn write_file(path: string, data: string): void ! FsError {
-    try write_bytes_raw(path, data.bytes());
+    write_bytes_raw(path, data.bytes())!;
     return;
 }
 
 pub fn write_bytes(path: string, data: []const u8): void ! FsError {
-    try write_bytes_raw(path, data);
+    write_bytes_raw(path, data)!;
     return;
 }
 
 pub fn ls(path: string = "."): List<DirEntry>!FsError {
-    const handle = try open_dir(path);
+    const handle = open_dir(path)!;
     defer close_dir(handle);
     var entries: List<DirEntry> = list<DirEntry>();
     var keep = true;
     while keep {
-        const maybe_entry = try read_dir_next(handle);
+        const maybe_entry = read_dir_next(handle)!;
         if maybe_entry is entry {
             if entry.name != "." and entry.name != ".." {
                 entries.push(DirEntry {
