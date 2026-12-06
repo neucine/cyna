@@ -15,7 +15,7 @@ fn callCalleeFunction(self: anytype, call: sir.Call) LowerError!sir.Function {
 
 pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
     const callee = try callCalleeFunction(self, call);
-    if (try lowerFmtInterpolationCall(self, call, callee)) |result| return result;
+    if (try lowerInterpolationIntrinsicCall(self, call, callee)) |result| return result;
     const args = try self.mb.allocator.alloc(lir.ValueId, call.args.len);
     errdefer self.mb.allocator.free(args);
     const params = try @TypeOf(self.*).lowerParams(self, callee.params);
@@ -73,25 +73,23 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
     return result;
 }
 
-fn lowerFmtInterpolationCall(self: anytype, call: sir.Call, callee: sir.Function) LowerError!?lir.ValueId {
-    if (call.intrinsic_id != .std_fmt_format) return null;
-    if (call.args.len < 2) return null;
-    if (call.args[1].value.* != .interpolated_string) return null;
-    if (call.args.len > 2) switch (call.args[2].value.*) {
-        .none => {},
-        else => return null,
-    };
-
+fn lowerInterpolationIntrinsicCall(self: anytype, call: sir.Call, callee: sir.Function) LowerError!?lir.ValueId {
+    if (call.intrinsic_id != .std_interpolate and call.intrinsic_id != .std_interpolate_into) return null;
+    const cleanup_start = self.ownership.cleanup_entries.items.len;
+    if (call.intrinsic_id == .std_interpolate) {
+        if (call.args.len != 1 or call.args[0].value.* != .interpolated_string) return error.InvalidIdentity;
+        const result = try @TypeOf(self.*).lowerInterpolatedStringExpr(self, call.args[0].value.interpolated_string);
+        try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "fmt_interpolate");
+        return result;
+    }
+    if (call.args.len != 2 or call.args[1].value.* != .interpolated_string) return error.InvalidIdentity;
     const params = try @TypeOf(self.*).lowerParams(self, callee.params);
     defer self.mb.allocator.free(params);
-    if (params.len < 2) return error.InvalidIdentity;
-
-    const cleanup_start = self.ownership.cleanup_entries.items.len;
+    if (params.len != 2) return error.InvalidIdentity;
     const dest = try @TypeOf(self.*).lowerExprForTarget(self, call.args[0].value, params[0].ty);
     const return_ty = try self.mb.lowerCanonicalType(callee.return_type_id orelse return error.InvalidIdentity);
-    const parts = call.args[1].value.interpolated_string;
-    const result = try @TypeOf(self.*).lowerInterpolatedStringToBuffer(self, dest, parts, return_ty);
-    try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "fmt_interpolation");
+    const result = try @TypeOf(self.*).lowerInterpolatedStringToBuffer(self, dest, call.args[1].value.interpolated_string, return_ty);
+    try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "fmt_interpolate_into");
     return result;
 }
 
