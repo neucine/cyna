@@ -556,6 +556,187 @@ test "module-qualified type calls follow aliases and local shadowing" {
     try std.testing.expect(sema.findFunction(module, "main") != null);
 }
 
+test "qualified path scanning does not capture runtime field chains" {
+    const model_source =
+        \\pub struct InnerValue {
+        \\    pub value: i32;
+        \\
+        \\    pub fn read(self: &const InnerValue): i32 {
+        \\        return self.value;
+        \\    }
+        \\}
+        \\
+        \\pub struct Holder {
+        \\    pub f32: [2]i32;
+        \\    pub Values: [2]i32;
+        \\    pub Inner: InnerValue;
+        \\}
+        \\
+        \\pub enum Color { red, blue }
+        \\
+        \\pub fn holder(): Holder {
+        \\    return Holder {
+        \\        f32: [7, 8],
+        \\        Values: [9, 10],
+        \\        Inner: InnerValue { value: 31 },
+        \\    };
+        \\}
+        \\
+        \\pub const DEFAULT: Holder = Holder {
+        \\    f32: [7, 8],
+        \\    Values: [9, 10],
+        \\    Inner: InnerValue { value: 31 },
+        \\};
+        \\
+        \\pub struct Point {
+        \\    pub coords: [2]i32;
+        \\
+        \\    pub const ORIGIN: Point = Point { coords: [3, 4] };
+        \\}
+        \\
+        \\pub struct Arrays {
+        \\    pub const VALUES: [2]i32 = [3, 4];
+        \\}
+    ;
+    const cases = [_][]const u8{
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const holder = model.holder();
+        \\    if holder.f32[0] != 7 { return 1; }
+        \\    return 0;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const holder = model.holder();
+        \\    if holder.Values[1] != 10 { return 1; }
+        \\    return 0;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const holder = model.holder();
+        \\    if holder.Inner.value != 31 { return 1; }
+        \\    return holder.Inner.read();
+        \\}
+        ,
+        \\import .model as holder;
+        \\
+        \\fn main(): i32 {
+        \\    const holder = holder.holder();
+        \\    if holder.Values[1] != 10 { return 1; }
+        \\    return holder.Inner.read() - 31;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn read(holder: model.Holder): i32 {
+        \\    if holder.f32[0] != 7 { return 1; }
+        \\    if holder.Values[1] != 10 { return 2; }
+        \\    return holder.Inner.value;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return read(model.holder()) - 31;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const color = model.Color.red;
+        \\    if color == model.Color.red {
+        \\        return 0;
+        \\    }
+        \\    return 1;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    return model.DEFAULT.Inner.value - 31;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    return model.DEFAULT.Values[1] - 10;
+        \\}
+        ,
+        \\import { DEFAULT } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    return DEFAULT.Inner.value - 31;
+        \\}
+        ,
+        \\import { DEFAULT } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    return DEFAULT.Values[1] - 10;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    return model.DEFAULT.Inner.read() - 31;
+        \\}
+        ,
+        \\import { DEFAULT } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    return DEFAULT.Inner.read() - 31;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    const Holder = model.holder();
+        \\    return Holder.Inner.value - 31;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    if true {
+        \\        const holder = model.holder();
+        \\        if holder.Values[1] != 10 { return 1; }
+        \\    }
+        \\    return 0;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    return model.Point.ORIGIN.coords[0] - 3;
+        \\}
+        ,
+        \\import { Point } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    return Point.ORIGIN.coords[0] - 3;
+        \\}
+        ,
+        \\import .model;
+        \\
+        \\fn main(): i32 {
+        \\    return model.Arrays.VALUES[1] - 4;
+        \\}
+        ,
+        \\import { Arrays } from .model;
+        \\
+        \\fn main(): i32 {
+        \\    return Arrays.VALUES[1] - 4;
+        \\}
+        ,
+    };
+
+    for (cases) |source| {
+        try expectImportParitySource(std.testing.allocator, model_source, source);
+    }
+}
+
 test "module-qualified type namespace calls reject private types" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
