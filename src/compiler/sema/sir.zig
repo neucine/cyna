@@ -3894,6 +3894,7 @@ pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
 pub fn intrinsicMatchesBuiltinExpr(expr: *const Expr, intrinsic_id: ?IntrinsicId) bool {
     if (intrinsicForBuiltinExpr(expr) == intrinsic_id) return true;
     return switch (expr.*) {
+        .interpolated_string => intrinsic_id == .std_interpolate,
         .string_slice => intrinsic_id == .string_slice or intrinsic_id == .string_try_slice,
         .from_raw => intrinsic_id == .resource_from_raw,
         .unary => |unary| switch (unary.op) {

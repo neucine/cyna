@@ -64,6 +64,8 @@ pub const Id = enum {
     std_own_arc_type,
     std_shared_handle_protocol,
     std_fmt_format,
+    std_interpolate,
+    std_interpolate_into,
 };
 
 pub const Category = enum {
@@ -153,6 +155,8 @@ pub const definitions = [_]Definition{
     .{ .id = .std_own_arc_type, .category = .standard_type, .module_name = "std.own", .name = "Arc" },
     .{ .id = .std_shared_handle_protocol, .category = .standard_type, .module_name = "std.prelude", .name = "SharedHandle" },
     .{ .id = .std_fmt_format, .category = .standard_library, .module_name = "std.fmt", .name = "format" },
+    .{ .id = .std_interpolate, .category = .compiler_primitive, .module_name = "std.prelude", .name = "interpolate" },
+    .{ .id = .std_interpolate_into, .category = .compiler_primitive, .module_name = "std.fmt", .name = "interpolate_into" },
 };
 
 comptime {
