@@ -165,7 +165,7 @@ typedef struct {
     uint8_t is_ok;
     CynaDense *ok;
     int32_t err;
-} CynaResultListEnvPairProcessError;
+} CynaResultListStringProcessError;
 
 typedef struct {
     uint8_t is_ok;
@@ -196,58 +196,6 @@ typedef struct {
     size_t ok;
     int32_t err;
 } CynaResultSizeIoError;
-
-static void cyna_copy_env_pair(void *dst, const void *src, const CynaTypeDesc *desc) {
-    (void)desc;
-    const CynaEnvPair *in = (const CynaEnvPair *)src;
-    CynaEnvPair *out = (CynaEnvPair *)dst;
-    out->key = cyna_string_copy(in->key);
-    out->value = cyna_string_copy(in->value);
-}
-
-static void cyna_drop_env_pair(void *value, const CynaTypeDesc *desc) {
-    (void)desc;
-    CynaEnvPair *pair = (CynaEnvPair *)value;
-    cyna_string_release(pair->key);
-    cyna_string_release(pair->value);
-}
-
-static uint8_t cyna_eq_env_pair(const void *lhs, const void *rhs, const CynaTypeDesc *desc) {
-    (void)desc;
-    const CynaEnvPair *a = (const CynaEnvPair *)lhs;
-    const CynaEnvPair *b = (const CynaEnvPair *)rhs;
-    return cyna_string_eq(a->key.ptr, a->key.len, b->key.ptr, b->key.len) &&
-        cyna_string_eq(a->value.ptr, a->value.len, b->value.ptr, b->value.len);
-}
-
-static uint64_t cyna_hash_env_pair(const void *value, const CynaTypeDesc *desc) {
-    (void)desc;
-    const CynaEnvPair *pair = (const CynaEnvPair *)value;
-    uint64_t left = 1469598103934665603ULL;
-    uint64_t right = 1469598103934665603ULL;
-    const int64_t key_len = cyna_string_logical_len(pair->key);
-    const int64_t value_len = cyna_string_logical_len(pair->value);
-    for (int64_t i = 0; i < key_len; i += 1) {
-        left ^= (uint8_t)pair->key.ptr[i];
-        left *= 1099511628211ULL;
-    }
-    for (int64_t i = 0; i < value_len; i += 1) {
-        right ^= (uint8_t)pair->value.ptr[i];
-        right *= 1099511628211ULL;
-    }
-    return left ^ (right + 0x9e3779b97f4a7c15ULL + (left << 6) + (left >> 2));
-}
-
-static const CynaTypeDesc cyna_desc_env_pair = {
-    sizeof(CynaEnvPair),
-    sizeof(void *),
-    0,
-    cyna_copy_env_pair,
-    cyna_drop_env_pair,
-    cyna_eq_env_pair,
-    cyna_hash_env_pair,
-    NULL,
-};
 
 static CynaProcessError cyna_map_process_errno(int err) {
     switch (err) {
@@ -457,16 +405,16 @@ static CynaResultVoidProcessError cyna_result_void_err(CynaProcessError err) {
     return out;
 }
 
-static CynaResultListEnvPairProcessError cyna_result_list_env_pair_ok(CynaDense *value) {
-    CynaResultListEnvPairProcessError out;
+static CynaResultListStringProcessError cyna_result_list_string_ok(CynaDense *value) {
+    CynaResultListStringProcessError out;
     out.is_ok = 0;
     out.ok = value;
     out.err = CYNA_PROCESS_IO_ERROR;
     return out;
 }
 
-static CynaResultListEnvPairProcessError cyna_result_list_env_pair_err(CynaProcessError err) {
-    CynaResultListEnvPairProcessError out;
+static CynaResultListStringProcessError cyna_result_list_string_err(CynaProcessError err) {
+    CynaResultListStringProcessError out;
     out.is_ok = 1;
     out.ok = NULL;
     out.err = (int32_t)err;
@@ -665,7 +613,7 @@ static CynaDense *cyna_build_args_dense(void) {
 #endif
 }
 
-static CynaResultListEnvPairProcessError cyna_build_env_list(void) {
+static CynaResultListStringProcessError cyna_build_env_entries(void) {
 #ifdef _WIN32
     char **envp = _environ;
 #elif defined(__APPLE__)
@@ -677,20 +625,21 @@ static CynaResultListEnvPairProcessError cyna_build_env_list(void) {
     if (envp != NULL) {
         while (envp[count] != NULL) count += 1;
     }
-    CynaOwnedDense dense = cyna_alloc_dense(sizeof(CynaEnvPair), count);
-    if (count != 0 && dense.data == NULL) return cyna_result_list_env_pair_err(CYNA_PROCESS_IO_ERROR);
-    CynaEnvPair *items = dense.data != NULL ? (CynaEnvPair *)dense.data : NULL;
+    if (count > INT64_MAX / 2) return cyna_result_list_string_err(CYNA_PROCESS_IO_ERROR);
+    CynaOwnedDense dense = cyna_alloc_dense(sizeof(CynaString), count * 2);
+    if (count != 0 && dense.data == NULL) return cyna_result_list_string_err(CYNA_PROCESS_IO_ERROR);
+    CynaString *items = dense.data != NULL ? (CynaString *)dense.data : NULL;
     for (int64_t i = 0; i < count; i += 1) {
         const char *entry = envp[i];
         const char *sep = strchr(entry, '=');
         int64_t key_len = sep == NULL ? (int64_t)strlen(entry) : (int64_t)(sep - entry);
         int64_t value_len = sep == NULL ? 0 : (int64_t)strlen(sep + 1);
-        items[i].key = cyna_copy_bytes_as_string(entry, key_len);
-        items[i].value = cyna_copy_bytes_as_string(sep == NULL ? "" : sep + 1, value_len);
+        items[i * 2] = cyna_copy_bytes_as_string(entry, key_len);
+        items[i * 2 + 1] = cyna_copy_bytes_as_string(sep == NULL ? "" : sep + 1, value_len);
     }
-    CynaDense *out = cyna_export_dense(&cyna_desc_env_pair, dense);
-    if (out == NULL) return cyna_result_list_env_pair_err(CYNA_PROCESS_IO_ERROR);
-    return cyna_result_list_env_pair_ok(out);
+    CynaDense *out = cyna_export_dense(&cyna_desc_string, dense);
+    if (out == NULL) return cyna_result_list_string_err(CYNA_PROCESS_IO_ERROR);
+    return cyna_result_list_string_ok(out);
 }
 
 static char **cyna_command_argv(CynaCommandBuilder command) {
@@ -1649,16 +1598,6 @@ CynaResultOptionalU32ProcessError cyna_std_process_parent_pid(void) {
 #endif
 }
 
-CynaOptionalString cyna_std_process_env_get(CynaString key) {
-    CynaOptionalString out = cyna_optional_string_none();
-    char *key_buf = cyna_path_buf(key);
-    if (key_buf == NULL) return out;
-    const char *value = getenv(key_buf);
-    free(key_buf);
-    if (value == NULL) return out;
-    return cyna_optional_string_some(cyna_copy_bytes_as_string(value, (int64_t)strlen(value)));
-}
-
 CynaResultVoidProcessError cyna_std_process_env_set(CynaString key, CynaString value) {
     char *key_buf = cyna_path_buf(key);
     char *value_buf = cyna_path_buf(value);
@@ -1700,8 +1639,8 @@ CynaResultVoidProcessError cyna_std_process_env_unset(CynaString key) {
     return cyna_result_void_ok();
 }
 
-CynaResultListEnvPairProcessError cyna_std_process_env_list_dense(void) {
-    return cyna_build_env_list();
+CynaResultListStringProcessError cyna_std_process_env_entries_dense(void) {
+    return cyna_build_env_entries();
 }
 
 CynaResultBoolProcessError cyna_std_process_stdin_is_tty(void) {

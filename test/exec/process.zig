@@ -18,3 +18,12 @@ test "native std.process running handles" {
         42,
     );
 }
+
+test "native std.process environment snapshot" {
+    try helpers.expectNativeSourceExitCode(
+        std.testing.allocator,
+        "native_std_process_env.cy",
+        @embedFile("process_env_fixture.cy"),
+        0,
+    );
+}

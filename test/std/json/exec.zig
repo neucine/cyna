@@ -34,18 +34,14 @@ test "std.json round-trips nested values and exposes ordered accessors" {
         \\fn main(): i32 {{
         \\    var input: [:]u8 = {s};
         \\    var expected: [:]u8 = {s};
-        \\    const input_text = owned(input[..]) catch (problem) {{
-        \\        const ignored = problem;
-        \\        return 30;
-        \\    }};
         \\    const expected_text = owned(expected[..]) catch (problem) {{
         \\        const ignored = problem;
         \\        return 31;
         \\    }};
-        \\    const value = json.parse(input_text) catch (problem) {{
+        \\    const value = json.parse(input[..]) catch (problem) {{
         \\        return (problem as i32) + 10;
         \\    }};
-        \\        const encoded = json.encode(&value);
+        \\        const encoded = json.stringify(&value, false);
         \\        if encoded != expected_text {{
         \\            return 1;
         \\        }}
@@ -126,7 +122,7 @@ test "std.json decodes escapes and surrogate pairs" {
         \\    const value = json.parse(input_text) catch (problem) {{
         \\        return (problem as i32) + 10;
         \\    }};
-        \\        const encoded = json.encode(&value);
+        \\        const encoded = json.stringify(&value, false);
         \\        if encoded != expected_text {{
         \\            return 1;
         \\        }}
@@ -173,14 +169,14 @@ test "std.json rejects malformed input without leaks" {
         \\}}
         \\
         \\fn rejects_bytes(raw: []const u8, expected: Error): bool {{
-        \\    const value = json.parse_bytes(raw) catch (problem) {{
+        \\    const value = json.parse(raw) catch (problem) {{
         \\        return problem == expected;
         \\    }};
         \\    const ignored = value;
         \\    return false;
         \\}}
         \\
-        \\fn validate_rejects(raw: string, expected: Error): bool {{
+        \\fn validate_rejects<T>(raw: T, expected: Error): bool {{
         \\    json.validate(raw) catch (problem) {{
         \\        return problem == expected;
         \\    }};
@@ -208,6 +204,7 @@ test "std.json rejects malformed input without leaks" {
         \\        return 30;
         \\    }};
         \\    if not validate_rejects(trailing_text, Error.trailing_data) {{ return 31; }}
+        \\    if not validate_rejects(trailing[..], Error.trailing_data) {{ return 32; }}
         \\    var surrogate: [:]u8 = {s};
         \\    if not rejects(surrogate[..], Error.invalid_unicode) {{
         \\        return 4;
@@ -271,9 +268,13 @@ test "std.json pretty output preserves value order" {
         \\    const value = json.parse(input_text) catch (problem) {{
         \\        return (problem as i32) + 10;
         \\    }};
-        \\        const pretty = json.encode_pretty(&value);
+        \\        const pretty = json.stringify(&value);
         \\        if pretty != expected_text {{
         \\            return 1;
+        \\        }}
+        \\        const compact = json.stringify(&value, false);
+        \\        if compact != "[1,{{\"a\":2}}]" {{
+        \\            return 2;
         \\        }}
         \\        return 42;
         \\}}

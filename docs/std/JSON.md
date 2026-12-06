@@ -6,7 +6,7 @@ comments, trailing commas, `NaN`, or `Infinity`.
 Available on all bundled targets.
 
 ```cyna
-import { Error, Value, encode, parse } from std.json;
+import { Error, Value, parse, stringify } from std.json;
 ```
 
 ## Types
@@ -42,23 +42,30 @@ A closed union with these cases:
 `Object.members` is an ordered `List<Member>`; `Array.items` is a
 `List<Value>`. Objects preserve source order.
 
+### `JSONText`
+
+`JSONText` is the closed input union for parsing and validation:
+`string | []u8 | []const u8`.
+
 ## Static functions
 
 Call these through the module or an imported name.
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `parse` | `fn parse(text: string): Value ! Error` | Parses a string into an owned value. |
-| `parse_bytes` | `fn parse_bytes(text: []const u8): Value ! Error` | Validates UTF-8, then parses bytes. |
-| `validate` | `fn validate(text: string): void ! Error` | Parses and discards the result. |
-| `validate_bytes` | `fn validate_bytes(text: []const u8): void ! Error` | Validates bytes and discards the result. |
-| `encode` | `fn encode(value: &const Value): string` | Serializes to compact JSON. |
-| `encode_pretty` | `fn encode_pretty(value: &const Value): string` | Serializes with a two-space indent. |
+| `parse` | `fn parse<T: JSONText>(text: T): Value ! Error` | Parses a `string` or byte slice into an owned value. |
+| `validate` | `fn validate<T: JSONText>(text: T): void ! Error` | Parses and discards the result. |
+| `stringify` | `fn stringify(value: &const Value, pretty: bool = true): string` | Serializes JSON, pretty by default. |
 
-`parse` and `validate` accept a Cyna `string`, so malformed UTF-8 is rejected
-earlier by `string.from` or by any other string-construction path. The
-`parse_bytes` and `validate_bytes` entry points keep their own UTF-8 check for
-arbitrary byte input.
+`parse` and `validate` accept a Cyna `string`, `[]u8`, or `[]const u8`. Every
+form is checked as UTF-8 and returns `Error.invalid_utf8` for malformed input.
+
+`stringify` uses a two-space indent by default. Pass `false` for compact output:
+
+```cyna
+const readably = stringify(&value);
+const compact = stringify(&value, false);
+```
 
 ## Instance methods
 

@@ -1236,6 +1236,267 @@ pub fn Owner(comptime host: anytype) type {
             return false;
         }
 
+        const TypeTest = struct {
+            param: ast.GenericParam,
+            target: *const ast.Expr,
+            op: ast.BinaryOp,
+        };
+
+        fn typeTestParam(params: []const ast.GenericParam, condition: *const ast.Expr) ?TypeTest {
+            if (condition.* != .binary) return null;
+            const binary = condition.binary;
+            if (binary.op != .eq and binary.op != .ne) return null;
+            if (binary.left.* != .name or binary.right.* != .name) return null;
+            const left = for (params) |param| {
+                if (!param.is_const_value and std.mem.eql(u8, param.name, binary.left.name.text)) break param;
+            } else null;
+            const right = for (params) |param| {
+                if (!param.is_const_value and std.mem.eql(u8, param.name, binary.right.name.text)) break param;
+            } else null;
+            if (left) |param| {
+                if (right == null) return .{ .param = param, .target = binary.right, .op = binary.op };
+            }
+            if (right) |param| {
+                if (left == null) return .{ .param = param, .target = binary.left, .op = binary.op };
+            }
+            return null;
+        }
+
+        const ClosedDomain = struct {
+            param_name: []const u8,
+            alternatives: []const semantic_types.TypeId,
+        };
+
+        const ConditionDomains = struct {
+            remaining: [][]semantic_types.TypeId,
+        };
+
+        fn deinitClosedDomains(context: *SemaContext, domains: []ClosedDomain) void {
+            for (domains) |domain| context.allocator.free(domain.alternatives);
+            context.allocator.free(domains);
+        }
+
+        fn collectClosedDomains(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            params: []const ast.GenericParam,
+        ) SemaError![]ClosedDomain {
+            var domains: std.ArrayListUnmanaged(ClosedDomain) = .empty;
+            errdefer {
+                for (domains.items) |domain| context.allocator.free(domain.alternatives);
+                domains.deinit(context.allocator);
+            }
+            for (params) |param| {
+                if (param.is_const_value or param.constraint == null) continue;
+                const constraint = switch (try protocols.resolveGenericConstraint(
+                    protocols.contextFromSession(SemaContext, context),
+                    path,
+                    program,
+                    current_module,
+                    param.constraint.?,
+                )) {
+                    .protocol => continue,
+                    .type_union => |union_decl| union_decl,
+                };
+                const alternatives = try context.allocator.alloc(semantic_types.TypeId, constraint.variants.len);
+                errdefer context.allocator.free(alternatives);
+                for (constraint.variants, 0..) |variant_name, index| {
+                    alternatives[index] = try parseType(context, path, program, constraint.module_name, variant_name);
+                }
+                try domains.append(context.allocator, .{
+                    .param_name = param.name,
+                    .alternatives = alternatives,
+                });
+            }
+            return domains.toOwnedSlice(context.allocator);
+        }
+
+        fn initConditionDomains(context: *SemaContext, domains: []const ClosedDomain) SemaError!ConditionDomains {
+            const remaining = try context.allocator.alloc([]semantic_types.TypeId, domains.len);
+            errdefer context.allocator.free(remaining);
+            var initialized: usize = 0;
+            errdefer for (remaining[0..initialized]) |domain| context.allocator.free(domain);
+            for (domains, 0..) |domain, index| {
+                remaining[index] = try context.allocator.dupe(semantic_types.TypeId, domain.alternatives);
+                initialized += 1;
+            }
+            return .{ .remaining = remaining };
+        }
+
+        fn deinitConditionDomains(context: *SemaContext, domains: *ConditionDomains) void {
+            for (domains.remaining) |remaining| context.allocator.free(remaining);
+            context.allocator.free(domains.remaining);
+            domains.* = undefined;
+        }
+
+        fn cloneConditionDomains(context: *SemaContext, domains: *const ConditionDomains) SemaError!ConditionDomains {
+            const remaining = try context.allocator.alloc([]semantic_types.TypeId, domains.remaining.len);
+            errdefer context.allocator.free(remaining);
+            var initialized: usize = 0;
+            errdefer for (remaining[0..initialized]) |domain| context.allocator.free(domain);
+            for (domains.remaining, 0..) |domain, index| {
+                remaining[index] = try context.allocator.dupe(semantic_types.TypeId, domain);
+                initialized += 1;
+            }
+            return .{ .remaining = remaining };
+        }
+
+        fn validateTypeConditionConstraints(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            params: []const ast.GenericParam,
+            body: []const ast.Stmt,
+        ) SemaError!void {
+            const closed_domains = try collectClosedDomains(context, path, program, current_module, params);
+            defer deinitClosedDomains(context, closed_domains);
+            var domains = try initConditionDomains(context, closed_domains);
+            defer deinitConditionDomains(context, &domains);
+            try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, &domains, body);
+        }
+
+        fn validateTypeConditionBody(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            params: []const ast.GenericParam,
+            closed_domains: []const ClosedDomain,
+            domains: *const ConditionDomains,
+            body: []const ast.Stmt,
+        ) SemaError!void {
+            for (body) |stmt| {
+                switch (stmt) {
+                    .@"if" => |branch| try validateTypeConditionIf(context, path, program, current_module, params, closed_domains, domains, branch),
+                    .@"while" => |loop| try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, domains, loop.body),
+                    .@"for" => |loop| try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, domains, loop.body),
+                    .unchecked => |nested| try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, domains, nested),
+                    .using_alloc => |nested| try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, domains, nested.body),
+                    .@"switch" => |selection| {
+                        for (selection.cases) |case| {
+                            try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, domains, case.body);
+                        }
+                        try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, domains, selection.else_body);
+                    },
+                    else => {},
+                }
+            }
+        }
+
+        fn validateTypeConditionIf(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            params: []const ast.GenericParam,
+            closed_domains: []const ClosedDomain,
+            domains: *const ConditionDomains,
+            branch: ast.If,
+        ) SemaError!void {
+            var then_domains = try cloneConditionDomains(context, domains);
+            defer deinitConditionDomains(context, &then_domains);
+            var else_domains = try cloneConditionDomains(context, domains);
+            defer deinitConditionDomains(context, &else_domains);
+            var skip_then = false;
+            var skip_else = false;
+
+            if (typeTestParam(params, branch.condition)) |type_test| {
+                const domain_index = findClosedDomain(closed_domains, type_test.param.name) orelse {
+                    try context.diagnostic_context.emitTokenWith(path, ast.firstExprToken(branch.condition), .{
+                        .code = .generic_constraint,
+                        .help = "add a type-union bound such as `T: Number`, or use a protocol method instead",
+                    }, "exact type test on open generic parameter `{s}` requires a closed type-union constraint", .{type_test.param.name});
+                    return SemaError.SemanticFailed;
+                };
+                const domain = closed_domains[domain_index];
+                const target = try parseTypeTestTarget(context, path, program, current_module, type_test.target);
+                if (!containsType(domain.alternatives, target)) {
+                    try context.diagnostic_context.emitTokenWith(path, type_test.target.name.token, .{
+                        .code = .generic_constraint,
+                        .help = "test one of the alternatives named by the closed union",
+                    }, "type test for `{s}` is unreachable: `{s}` is constrained by type union `{s}`, which does not include that type", .{ type_test.target.name.text, type_test.param.name, domain.param_name });
+                    return SemaError.SemanticFailed;
+                }
+
+                const target_remaining = containsType(domains.remaining[domain_index], target);
+                switch (type_test.op) {
+                    .eq => {
+                        if (!target_remaining) {
+                            try context.diagnostic_context.emitTokenWith(path, type_test.target.name.token, .{
+                                .code = .generic_constraint,
+                                .help = "remove the repeated test or move it before the condition that already excludes this alternative",
+                            }, "type test for `{s}` is unreachable: an earlier condition in this chain already determined that `{s}` cannot reach it", .{ type_test.target.name.text, type_test.param.name });
+                            return SemaError.SemanticFailed;
+                        }
+                        const only_target = try context.allocator.alloc(semantic_types.TypeId, 1);
+                        only_target[0] = target;
+                        context.allocator.free(then_domains.remaining[domain_index]);
+                        then_domains.remaining[domain_index] = only_target;
+                        try removeType(context, &else_domains.remaining[domain_index], target);
+                    },
+                    .ne => {
+                        try removeType(context, &then_domains.remaining[domain_index], target);
+                        const else_target = try context.allocator.alloc(semantic_types.TypeId, if (target_remaining) 1 else 0);
+                        if (target_remaining) else_target[0] = target;
+                        context.allocator.free(else_domains.remaining[domain_index]);
+                        else_domains.remaining[domain_index] = else_target;
+                    },
+                    else => unreachable,
+                }
+                skip_then = then_domains.remaining[domain_index].len == 0;
+                skip_else = else_domains.remaining[domain_index].len == 0;
+            }
+
+            if (!skip_then) {
+                try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, &then_domains, branch.then_body);
+            }
+            if (!skip_else) {
+                try validateTypeConditionBody(context, path, program, current_module, params, closed_domains, &else_domains, branch.else_body);
+            }
+        }
+
+        fn findClosedDomain(domains: []const ClosedDomain, param_name: []const u8) ?usize {
+            for (domains, 0..) |domain, index| {
+                if (std.mem.eql(u8, domain.param_name, param_name)) return index;
+            }
+            return null;
+        }
+
+        fn parseTypeTestTarget(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            target: *const ast.Expr,
+        ) SemaError!semantic_types.TypeId {
+            return parseType(context, path, program, current_module, .{
+                .name = target.name.text,
+                .args = &.{},
+                .token = target.name.token,
+            });
+        }
+
+        fn containsType(types: []const semantic_types.TypeId, target: semantic_types.TypeId) bool {
+            for (types) |type_id| {
+                if (type_id == target) return true;
+            }
+            return false;
+        }
+
+        fn removeType(context: *SemaContext, types: *[]semantic_types.TypeId, target: semantic_types.TypeId) SemaError!void {
+            var remaining: std.ArrayListUnmanaged(semantic_types.TypeId) = .empty;
+            errdefer remaining.deinit(context.allocator);
+            for (types.*) |type_id| {
+                if (type_id != target) try remaining.append(context.allocator, type_id);
+            }
+            const next = try remaining.toOwnedSlice(context.allocator);
+            context.allocator.free(types.*);
+            types.* = next;
+        }
+
         fn knownTypeCondition(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, locals: []const LocalBinding, condition: *const ast.Expr) SemaError!?bool {
             if (condition.* != .binary) return null;
             const binary = condition.binary;
@@ -1276,6 +1537,7 @@ pub fn Owner(comptime host: anytype) type {
         ) SemaError!void {
             // A type-dependent branch has no single definition-site body flow.
             // Its reachable body is checked when concrete arguments are supplied.
+            try validateTypeConditionConstraints(context, path, program, function.module_name, generic_params, function.body);
             if (bodyHasTypeCondition(function.body, generic_params)) return;
             definitionSiteTrace("attempt", lowered_owner, lowered_name, "");
             if (context.generic.generic_admission_failure) |failure| failure.deinit(allocator);
@@ -8590,9 +8852,10 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 };
                 if (!param.is_const_value) {
-                    try protocols.expectGenericParamProtocolConformance(
+                    try protocols.expectGenericParamConstraintConformance(
                         SemaContext,
                         typeIsOwnedForProtocol,
+                        parseType,
                         context,
                         path,
                         program,
@@ -10987,7 +11250,7 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 };
                 if (!param.is_const_value) {
-                    try protocols.expectGenericParamProtocolConformance(SemaContext, typeIsOwnedForProtocol, context, path, program, function.module_name, param, param.name_token, ty.type);
+                    try protocols.expectGenericParamConstraintConformance(SemaContext, typeIsOwnedForProtocol, parseType, context, path, program, function.module_name, param, param.name_token, ty.type);
                 }
                 result[i] = ty;
             }
@@ -12787,7 +13050,7 @@ pub fn Owner(comptime host: anytype) type {
                         return SemaError.SemanticFailed;
                     };
                 }
-                if (!try protocols.genericConditionsSatisfied(SemaContext, typeIsOwnedForProtocol, context, path, program, factory.module_name, factory.type_params, args)) continue;
+                if (!try protocols.genericConditionsSatisfied(SemaContext, typeIsOwnedForProtocol, parseType, context, path, program, factory.module_name, factory.type_params, args)) continue;
                 if (try parseTypeWithBindings(context, path, program, factory.module_name, factory.return_type.?, null, factory.type_params, args) != target) continue;
                 if (selected) |previous| {
                     try context.diagnostic_context.emitToken(path, literal.token, "ambiguous sequence literal: factories `{s}.{s}` and `{s}.{s}`", .{ previous.module_name, previous.name, factory.module_name, factory.name });
@@ -12798,7 +13061,7 @@ pub fn Owner(comptime host: anytype) type {
             }
             const factory = selected orelse return null;
             for (factory.type_params, selected_args) |param, arg| {
-                if (arg == .type) try protocols.expectGenericParamProtocolConformance(SemaContext, typeIsOwnedForProtocol, context, path, program, factory.module_name, param, literal.token, arg.type);
+                if (arg == .type) try protocols.expectGenericParamConstraintConformance(SemaContext, typeIsOwnedForProtocol, parseType, context, path, program, factory.module_name, param, literal.token, arg.type);
             }
             const storage_type = try parseTypeWithBindings(context, path, program, factory.module_name, factory.params[0].type_name, null, factory.type_params, selected_args);
             var storage_ast: ast.Expr = .{ .array_literal = literal };
@@ -14181,13 +14444,15 @@ pub fn Owner(comptime host: anytype) type {
             const constraints = [_]?ast.TypeName{parameter.constraint};
             for (constraints) |maybe_constraint| {
                 if (maybe_constraint) |constraint| {
-                    const protocol = try protocols.resolveProtocolConstraint(protocols.contextFromSession(SemaContext, context), path, program, origin.module_name, constraint);
-                    try appendDeclaredMethodProtocol(context.allocator, &candidates, protocol, call, qualified);
+                    if (try protocols.resolveProtocolConstraintIfProtocol(protocols.contextFromSession(SemaContext, context), path, program, origin.module_name, constraint)) |protocol| {
+                        try appendDeclaredMethodProtocol(context.allocator, &candidates, protocol, call, qualified);
+                    }
                 }
             }
             for (parameter.extra_constraints) |constraint| {
-                const protocol = try protocols.resolveProtocolConstraint(protocols.contextFromSession(SemaContext, context), path, program, origin.module_name, constraint);
-                try appendDeclaredMethodProtocol(context.allocator, &candidates, protocol, call, qualified);
+                if (try protocols.resolveProtocolConstraintIfProtocol(protocols.contextFromSession(SemaContext, context), path, program, origin.module_name, constraint)) |protocol| {
+                    try appendDeclaredMethodProtocol(context.allocator, &candidates, protocol, call, qualified);
+                }
             }
             if (candidates.items.len == 1) return candidates.items[0].id;
             if (candidates.items.len > 1) {
@@ -15364,7 +15629,7 @@ pub fn Owner(comptime host: anytype) type {
 
             const primitive_contract = intrinsics.definition(.std_own_arc_new_boxed);
             const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name.?, primitive_contract.owner, primitive_contract.name) orelse {
-                try context.diagnostic_context.emitToken(path, callee.name_token, "std.own.arc requires hosted primitive `arc_new_boxed`", .{});
+                try context.diagnostic_context.emitToken(path, callee.name_token, "Arc.init requires hosted primitive `arc_new_boxed`", .{});
                 return SemaError.SemanticFailed;
             };
             const primitive = resolved_primitive.decl;
@@ -15541,7 +15806,7 @@ pub fn Owner(comptime host: anytype) type {
             for (explicit_type_args, function.type_params, 0..) |arg, param, i| {
                 resolved[i] = try resolveGenericArgument(context, path, program, current_module, arg, param, null, context.function_state.current_generic_params, context.function_state.current_generic_args, 0);
                 if (!param.is_const_value) {
-                    try protocols.expectGenericParamProtocolConformance(SemaContext, typeIsOwnedForProtocol, context, path, program, function.module_name, param, arg.token, resolved[i].type);
+                    try protocols.expectGenericParamConstraintConformance(SemaContext, typeIsOwnedForProtocol, parseType, context, path, program, function.module_name, param, arg.token, resolved[i].type);
                 }
             }
             return resolved;
@@ -16332,7 +16597,7 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 };
                 if (!param.is_const_value) {
-                    try protocols.expectGenericParamProtocolConformance(SemaContext, typeIsOwnedForProtocol, context, path, program, function.module_name, param, param.name_token, ty.type);
+                    try protocols.expectGenericParamConstraintConformance(SemaContext, typeIsOwnedForProtocol, parseType, context, path, program, function.module_name, param, param.name_token, ty.type);
                 }
                 result[i] = ty;
             }

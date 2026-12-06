@@ -35,6 +35,142 @@ impl EnvPair: Clone {
     }
 }
 
+pub struct Env {
+    pairs: List<EnvPair>;
+
+    pub fn load(): Env ! ProcessError {
+        return Env {
+            pairs: try load_env_pairs()
+        };
+    }
+
+    pub fn refresh(self: &Env): void ! ProcessError {
+        self.pairs = try load_env_pairs();
+        return;
+    }
+
+    pub fn clear(self: &Env): void ! ProcessError {
+        try self.refresh();
+        var index: usize = 0;
+        while index < self.pairs.len() {
+            try env_unset(self.pairs[index].key);
+            index = index + 1;
+        }
+        self.pairs.clear();
+        return;
+    }
+
+    pub fn unset(self: &Env, key: string): void ! ProcessError {
+        try env_unset(key);
+        if find_env_pair(&self.pairs, key) is found {
+            remove_env_pair(&self.pairs, found);
+        }
+        return;
+    }
+
+    @syntax.index
+    pub fn index(self: &const Env, key: string): ?string {
+        if find_env_pair(&self.pairs, key) is found {
+            return self.pairs.storage[found].value.clone();
+        }
+        return none;
+    }
+
+    pub fn set(self: &Env, key: string, value: string): void ! ProcessError {
+        try env_set(key, value);
+        if find_env_pair(&self.pairs, key) is found {
+            self.pairs.index_set(found, EnvPair {
+                key: key,
+                value: value
+            });
+        } else {
+            self.pairs.push(EnvPair {
+                key: key,
+                value: value
+            });
+        }
+        return;
+    }
+
+    @syntax.index_set
+    pub fn index_set(self: &Env, key: string, value: string): void {
+        self.set(key, value) catch (problem) {
+            const ignored = problem;
+            panic("std.process Env index assignment failed");
+        };
+    }
+
+    @syntax.slice_view
+    pub fn view(self: &const Env): []const EnvPair {
+        return self.pairs.view();
+    }
+
+    @syntax.iter
+    pub fn iter(self: &const Env): EnvIter {
+        return EnvIter {
+            length: self.pairs.len(),
+            index: 0
+        };
+    }
+
+    @syntax.iter_has_next
+    pub fn iter_has_next(self: &const Env, state: &const EnvIter): bool {
+        return state.index < state.length;
+    }
+
+    @syntax.iter_next
+    pub fn iter_next(self: &const Env, state: &EnvIter): usize {
+        const value = state.index;
+        state.index = state.index + 1;
+        return value;
+    }
+
+    @syntax.iter_item
+    pub fn iter_item(self: &const Env, cursor: usize): &const EnvPair {
+        return &self.pairs.storage[cursor];
+    }
+}
+
+pub struct EnvIter {
+    pub length: usize;
+    pub index: usize;
+}
+
+fn find_env_pair(pairs: &const List<EnvPair>, key: string): ?usize {
+    var index: usize = 0;
+    while index < pairs.len() {
+        if pairs.storage[index].key == key {
+            return index;
+        }
+        index = index + 1;
+    }
+    return none;
+}
+
+fn load_env_pairs(): List<EnvPair> !ProcessError {
+    const entries = try env_entries_dense();
+    if entries.len() % 2 != 0 {
+        throw ProcessError.io_error;
+    }
+    var pairs: List<EnvPair> = [];
+    var index: usize = 0;
+    while index < entries.len() {
+        pairs.push(EnvPair {
+            key: entries[index].clone(),
+            value: entries[index + 1].clone(),
+        });
+        index = index + 2;
+    }
+    return pairs;
+}
+
+fn remove_env_pair(pairs: &List<EnvPair>, index: usize): void {
+    const last = pairs.pop();
+    if index < pairs.len() {
+        pairs.storage[index] = last;
+    }
+}
+
 pub struct ExitStatus {
     pub code: ?i32;
     pub success: bool;
@@ -417,10 +553,8 @@ pub extern c fn cwd(): string ! ProcessError;
 pub extern c fn exe_path(): string ! ProcessError;
 pub extern c fn pid(): u32 ! ProcessError;
 pub extern c fn parent_pid(): ?u32 ! ProcessError;
-@concurrency.trusted_extern
-pub extern c fn env_get(key: string): ?string;
-pub extern c fn env_set(key: string, value: string): void ! ProcessError;
-pub extern c fn env_unset(key: string): void ! ProcessError;
+extern c fn env_set(key: string, value: string): void ! ProcessError;
+extern c fn env_unset(key: string): void ! ProcessError;
 pub extern c fn stdin_is_tty(): bool ! ProcessError;
 pub extern c fn stdout_is_tty(): bool ! ProcessError;
 pub extern c fn stderr_is_tty(): bool ! ProcessError;
@@ -428,7 +562,7 @@ pub extern c fn exit(code: i32): void;
 
 extern {
     c fn args_dense(): [:]string;
-    c fn env_list_dense(): [:]EnvPair ! ProcessError;
+    c fn env_entries_dense(): [:]string ! ProcessError;
     c fn run_raw(command: RawCommandBuilder): ExitStatus ! ProcessError;
     c fn run_with_input_raw(command: RawCommandBuilder, input: []const u8): ExitStatus ! ProcessError;
     c fn run_with_output_raw(
@@ -456,15 +590,6 @@ pub fn args(): List<string> {
     const storage = args_dense();
     const capacity = storage.len();
     return List<string> {
-        storage: storage,
-        capacity: capacity,
-    };
-}
-
-pub fn env_list(): List<EnvPair>!ProcessError {
-    const storage = try env_list_dense();
-    const capacity = storage.len();
-    return List<EnvPair> {
         storage: storage,
         capacity: capacity,
     };

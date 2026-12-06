@@ -534,7 +534,7 @@ struct Parser {
     }
 }
 
-pub fn parse(text: string): Value ! Error {
+fn parse_utf8(text: string): Value ! Error {
     var parser = Parser {
         text: text,
         pos: 0
@@ -548,22 +548,28 @@ pub fn parse(text: string): Value ! Error {
     return value;
 }
 
-pub fn parse_bytes(text: []const u8): Value ! Error {
+fn parse_bytes(text: []const u8): Value ! Error {
     try validate_utf8_bytes(text);
     const decoded = string.from(text) catch (code) {
         const ignored = code;
         throw Error.invalid_utf8;
     };
-    return try parse(decoded);
+    return try parse_utf8(decoded);
 }
 
-pub fn validate(text: string): void ! Error {
+pub union JSONText = string | []u8 | []const u8;
+
+pub fn parse<T: JSONText>(text: T): Value ! Error {
+    if (T == string) {
+        return try parse_bytes(text.bytes());
+    } else {
+        const bytes: []const u8 = text;
+        return try parse_bytes(bytes);
+    }
+}
+
+pub fn validate<T: JSONText>(text: T): void ! Error {
     const ignored = try parse(text);
-    return;
-}
-
-pub fn validate_bytes(text: []const u8): void ! Error {
-    const ignored = try parse_bytes(text);
     return;
 }
 
@@ -713,23 +719,10 @@ struct Encoder {
     }
 }
 
-pub fn encode(value: &const Value): string {
+pub fn stringify(value: &const Value, pretty: bool = true): string {
     var encoder = Encoder {
         out: list<u8>(),
-        pretty: false
-    };
-    encoder.emit_value(value, 0);
-    return string.from(encoder.out.view()) catch (code) {
-        const ignored = code;
-        panic("JSON encoder produced invalid UTF-8");
-        return "";
-    };
-}
-
-pub fn encode_pretty(value: &const Value): string {
-    var encoder = Encoder {
-        out: list<u8>(),
-        pretty: true
+        pretty: pretty
     };
     encoder.emit_value(value, 0);
     return string.from(encoder.out.view()) catch (code) {

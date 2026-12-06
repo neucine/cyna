@@ -751,18 +751,28 @@ fn sort_by<T>(items: []T, compare: fn(&const T, &const T): Ordering, stability: 
 
 Endian-aware integer encoding and decoding for byte sequences.
 
+### Types
+
+#### `BinaryError`
+
+```cyna
+pub enum BinaryError: i32
+```
+
+- `truncated = 0`
+
 ### Functions
 
 ##### `u16_from_be`
 
 ```cyna
-fn u16_from_be(bytes: [2]u8): u16
+fn u16_from_be(bytes: []const u8): u16 ! BinaryError
 ```
 
 ##### `u16_from_le`
 
 ```cyna
-fn u16_from_le(bytes: [2]u8): u16
+fn u16_from_le(bytes: []const u8): u16 ! BinaryError
 ```
 
 ##### `u16_to_be`
@@ -780,13 +790,13 @@ fn u16_to_le(value: u16): [2]u8
 ##### `u32_from_be`
 
 ```cyna
-fn u32_from_be(bytes: [4]u8): u32
+fn u32_from_be(bytes: []const u8): u32 ! BinaryError
 ```
 
 ##### `u32_from_le`
 
 ```cyna
-fn u32_from_le(bytes: [4]u8): u32
+fn u32_from_le(bytes: []const u8): u32 ! BinaryError
 ```
 
 ##### `u32_to_be`
@@ -1120,12 +1130,20 @@ pub enum Style
 - `binary`
 - `octal`
 
+#### `Formattable`
+
+```cyna
+pub union Formattable = ByteSlice | bool | u64 | i64 | string;
+```
+
+The closed set of values accepted by the generic `format` function.
+
 ### Functions
 
 ##### `format`
 
 ```cyna
-fn format<T>(dest: []u8, value: T, spec: ?FormatSpec): usize ! FormatError
+fn format<T: Formattable>(dest: []u8, value: T, spec: ?FormatSpec): usize ! FormatError
 ```
 
 Writes a value into `dest`. An interpolated string uses the same format
@@ -1273,42 +1291,30 @@ pub union Value
 - `array: Array`
 - `object: Object`
 
+#### `JSONText`
+
+```cyna
+pub union JSONText = string | []u8 | []const u8;
+```
+
 ### Functions
 
 ##### `parse`
 
 ```cyna
-fn parse(text: string): Value ! Error
-```
-
-##### `parse_bytes`
-
-```cyna
-fn parse_bytes(text: []const u8): Value ! Error
+fn parse<T: JSONText>(text: T): Value ! Error
 ```
 
 ##### `validate`
 
 ```cyna
-fn validate(text: string): void ! Error
+fn validate<T: JSONText>(text: T): void ! Error
 ```
 
-##### `validate_bytes`
+##### `stringify`
 
 ```cyna
-fn validate_bytes(text: []const u8): void ! Error
-```
-
-##### `encode`
-
-```cyna
-fn encode(value: &const Value): string
-```
-
-##### `encode_pretty`
-
-```cyna
-fn encode_pretty(value: &const Value): string
+fn stringify(value: &const Value, pretty: bool = true): string
 ```
 
 ## `std.encoding`
@@ -2008,6 +2014,97 @@ pub struct EnvPair
 - `pub key: string`
 - `pub value: string`
 
+#### `Env`
+
+```cyna
+pub struct Env
+```
+
+**Methods**
+
+##### `Env.load`
+
+```cyna
+fn load(): Env ! ProcessError
+```
+
+##### `Env.refresh`
+
+```cyna
+fn refresh(self: &Env): void ! ProcessError
+```
+
+##### `Env.clear`
+
+```cyna
+fn clear(self: &Env): void ! ProcessError
+```
+
+##### `Env.unset`
+
+```cyna
+fn unset(self: &Env, key: string): void ! ProcessError
+```
+
+##### `Env.index`
+
+```cyna
+fn index(self: &const Env, key: string): ?string
+```
+
+##### `Env.set`
+
+```cyna
+fn set(self: &Env, key: string, value: string): void ! ProcessError
+```
+
+##### `Env.index_set`
+
+```cyna
+fn index_set(self: &Env, key: string, value: string): void
+```
+
+##### `Env.view`
+
+```cyna
+fn view(self: &const Env): []const EnvPair
+```
+
+##### `Env.iter`
+
+```cyna
+fn iter(self: &const Env): EnvIter
+```
+
+##### `Env.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const Env, state: &const EnvIter): bool
+```
+
+##### `Env.iter_next`
+
+```cyna
+fn iter_next(self: &const Env, state: &EnvIter): usize
+```
+
+##### `Env.iter_item`
+
+```cyna
+fn iter_item(self: &const Env, cursor: usize): &const EnvPair
+```
+
+#### `EnvIter`
+
+```cyna
+pub struct EnvIter
+```
+
+**Fields**
+
+- `pub length: usize`
+- `pub index: usize`
+
 #### `ExitStatus`
 
 ```cyna
@@ -2272,24 +2369,6 @@ fn pid(): u32 ! ProcessError
 fn parent_pid(): ?u32 ! ProcessError
 ```
 
-##### `env_get`
-
-```cyna
-fn env_get(key: string): ?string
-```
-
-##### `env_set`
-
-```cyna
-fn env_set(key: string, value: string): void ! ProcessError
-```
-
-##### `env_unset`
-
-```cyna
-fn env_unset(key: string): void ! ProcessError
-```
-
 ##### `stdin_is_tty`
 
 ```cyna
@@ -2318,12 +2397,6 @@ fn exit(code: i32): void
 
 ```cyna
 fn args(): List<string>
-```
-
-##### `env_list`
-
-```cyna
-fn env_list(): List<EnvPair> ! ProcessError
 ```
 
 ##### `command`
@@ -3466,6 +3539,12 @@ pub struct Arc<T>
 
 **Methods**
 
+##### `Arc.init`
+
+```cyna
+fn init(value: T): Arc<T>
+```
+
 ##### `Arc.is_valid`
 
 ```cyna
@@ -3482,12 +3561,4 @@ fn with<U>(self: Arc<T>, context: U, action: fn(&T, U): void): SyncStatus
 
 ```cyna
 fn with_result<U, R>(self: Arc<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
-```
-
-### Functions
-
-##### `arc`
-
-```cyna
-fn arc<T>(value: T): Arc<T>
 ```
