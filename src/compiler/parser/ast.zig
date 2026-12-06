@@ -891,7 +891,10 @@ pub const Expr = union(enum) {
                 allocator.free(call.args);
             },
             .function_expr => |function_expr| function_expr.deinit(allocator),
-            .enum_case => |case| case.type_path.deinit(allocator),
+            .enum_case => |case| {
+                case.type_path.deinit(allocator);
+                if (case.fallback) |fallback| fallback.destroy(allocator);
+            },
             .union_case => |case| {
                 if (case.value) |value| value.destroy(allocator);
                 if (case.throw_message) |message| if (message.owns_text) allocator.free(message.text);
@@ -918,6 +921,7 @@ pub const Expr = union(enum) {
                 literal.target.deinit(allocator);
                 for (literal.items) |item| item.destroy(allocator);
                 allocator.free(literal.items);
+                if (literal.fallback) |fallback| fallback.destroy(allocator);
             },
             .keyed_literal => |literal| {
                 if (literal.target) |target| target.deinit(allocator);
@@ -1177,6 +1181,7 @@ pub const EnumCaseExpr = struct {
     type_path: TypeName,
     case_name: []const u8,
     token: lexer.Token,
+    fallback: ?*Expr = null,
 };
 
 pub const UnionCaseExpr = struct {
@@ -1216,6 +1221,7 @@ pub const TypedSequenceLiteral = struct {
     target: TypeName,
     storage_capacity: ?usize = null,
     items: []*Expr,
+    fallback: ?*Expr = null,
 };
 
 pub const KeyedLiteral = struct {

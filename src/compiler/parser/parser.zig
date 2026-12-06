@@ -41,6 +41,8 @@ pub fn parseWithDiagnostics(
         .structs = .empty,
         .functions = .empty,
         .tests = .empty,
+        .local_names = .empty,
+        .local_scope_starts = .empty,
     };
     return p.parseProgram();
 }
@@ -64,6 +66,8 @@ const Parser = struct {
     structs: std.ArrayListUnmanaged(ast.StructDecl),
     functions: std.ArrayListUnmanaged(ast.Function),
     tests: std.ArrayListUnmanaged(ast.InlineTest),
+    local_names: std.ArrayListUnmanaged([]const u8),
+    local_scope_starts: std.ArrayListUnmanaged(usize),
 
     const DeclAttrs = struct {
         abi_c: bool = false,
@@ -89,6 +93,10 @@ const Parser = struct {
     };
 
     fn parseProgram(self: *Parser) ParseError!ast.Program {
+        defer {
+            self.local_names.deinit(self.allocator);
+            self.local_scope_starts.deinit(self.allocator);
+        }
         const module_doc = doc_comments.moduleSpan(self.source, self.peek().offset);
         errdefer {
             for (self.imports.items) |decl| decl.deinit(self.allocator);
@@ -1679,6 +1687,9 @@ const Parser = struct {
 
         const body = if (expect_body) blk: {
             _ = try self.expect(.l_brace, "expected function body");
+            try self.pushLocalScope();
+            defer self.popLocalScope();
+            for (params) |param| try self.addLocalName(param.name);
             break :blk try self.parseBlockBody();
         } else try self.allocator.alloc(ast.Stmt, 0);
 
@@ -1862,7 +1873,31 @@ const Parser = struct {
         return params.toOwnedSlice(self.allocator);
     }
 
+    fn pushLocalScope(self: *Parser) ParseError!void {
+        try self.local_scope_starts.append(self.allocator, self.local_names.items.len);
+    }
+
+    fn popLocalScope(self: *Parser) void {
+        const start = self.local_scope_starts.pop().?;
+        self.local_names.shrinkRetainingCapacity(start);
+    }
+
+    fn addLocalName(self: *Parser, name: []const u8) ParseError!void {
+        if (std.mem.eql(u8, name, "_")) return;
+        try self.local_names.append(self.allocator, name);
+    }
+
+    fn hasLocalName(self: *const Parser, name: []const u8) bool {
+        for (self.local_names.items) |local_name| {
+            if (std.mem.eql(u8, local_name, name)) return true;
+        }
+        return false;
+    }
+
     fn parseBlockBody(self: *Parser) ParseError![]ast.Stmt {
+        try self.pushLocalScope();
+        defer self.popLocalScope();
+
         var stmts: std.ArrayListUnmanaged(ast.Stmt) = .empty;
         errdefer {
             for (stmts.items) |stmt| stmt.deinit(self.allocator);
@@ -2052,6 +2087,9 @@ const Parser = struct {
                 base_name = name;
             }
         }
+        for (leaves.items) |leaf| {
+            try self.addLocalName(leaf.name.lexeme);
+        }
     }
 
     const DestructureInit = struct {
@@ -2182,6 +2220,7 @@ const Parser = struct {
                 break :blk .{ .name = name.lexeme, .name_token = name, .is_mutable = is_mutable };
             } else null;
             _ = try self.expect(.semicolon, "expected `;` after assignment");
+            if (capture) |bound| try self.addLocalName(bound.name);
             if (capture != null and expr.* != .field) {
                 try self.diagnostic_context.emitToken(self.path, capture.?.name_token, "assignment capture currently requires a struct field target", .{});
                 expr.destroy(self.allocator);
@@ -2251,12 +2290,17 @@ const Parser = struct {
         }
         _ = try self.expect(.equal, "expected `=` in local declaration");
         const init = try self.parseExpr();
+        var init_owned = true;
+        errdefer if (init_owned) init.destroy(self.allocator);
         _ = try self.expect(.semicolon, "expected `;` after local declaration");
 
         if (!is_mutable and std.mem.eql(u8, name.lexeme, "_")) {
+            init_owned = false;
             return .{ .discard = init };
         }
 
+        try self.addLocalName(name.lexeme);
+        init_owned = false;
         return .{ .local = .{
             .is_mutable = is_mutable,
             .name = name.lexeme,
@@ -3050,6 +3094,11 @@ const Parser = struct {
         errdefer condition.destroy(self.allocator);
 
         _ = try self.expect(.l_brace, "expected `{` after if condition");
+        try self.pushLocalScope();
+        defer self.popLocalScope();
+        if (condition.* == .is_test) {
+            if (condition.is_test.capture_name) |capture_name| try self.addLocalName(capture_name);
+        }
         const then_body = try self.parseBlockBody();
         errdefer {
             for (then_body) |stmt| stmt.deinit(self.allocator);
@@ -3082,6 +3131,9 @@ const Parser = struct {
         errdefer iterable.destroy(self.allocator);
 
         _ = try self.expect(.l_brace, "expected `{` after for iterable");
+        try self.pushLocalScope();
+        defer self.popLocalScope();
+        try self.addLocalName(name.lexeme);
         const body = try self.parseBlockBody();
         errdefer {
             for (body) |stmt| stmt.deinit(self.allocator);
@@ -3148,7 +3200,7 @@ const Parser = struct {
                 }
                 has_else = true;
                 _ = try self.expect(.fat_arrow, "expected `=>` after switch wildcard");
-                else_body = try self.parseSwitchArmBody();
+                else_body = try self.parseSwitchArmBodyWithBinding(null);
                 if (!self.check(.r_brace)) {
                     try self.diagnostic_context.emitToken(self.path, wildcard_token, "switch wildcard must be the final arm", .{});
                     return ParseError.ParseFailed;
@@ -3164,7 +3216,7 @@ const Parser = struct {
                 const pattern = try self.parseExpr();
                 errdefer pattern.destroy(self.allocator);
                 _ = try self.expect(.fat_arrow, "expected `=>` after switch pattern");
-                const body = try self.parseSwitchArmBody();
+                const body = try self.parseSwitchArmBodyWithBinding(null);
                 errdefer {
                     for (body) |stmt| stmt.deinit(self.allocator);
                     self.allocator.free(body);
@@ -3202,7 +3254,7 @@ const Parser = struct {
                 break :blk binding.lexeme;
             } else null;
             _ = try self.expect(.fat_arrow, "expected `=>` after switch pattern");
-            const body = try self.parseSwitchArmBody();
+            const body = try self.parseSwitchArmBodyWithBinding(payload_name);
             errdefer {
                 for (body) |stmt| stmt.deinit(self.allocator);
                 self.allocator.free(body);
@@ -3229,6 +3281,13 @@ const Parser = struct {
             .has_else = has_else,
             .else_body = else_body orelse try self.allocator.alloc(ast.Stmt, 0),
         };
+    }
+
+    fn parseSwitchArmBodyWithBinding(self: *Parser, binding: ?[]const u8) ParseError![]ast.Stmt {
+        try self.pushLocalScope();
+        defer self.popLocalScope();
+        if (binding) |name| try self.addLocalName(name);
+        return self.parseSwitchArmBody();
     }
 
     fn parseSwitchArmBody(self: *Parser) ParseError![]ast.Stmt {
@@ -3866,7 +3925,7 @@ const Parser = struct {
 
                 try self.parseCallArgs(&args);
                 _ = try self.expect(.r_paren, "expected `)` after method call arguments");
-                if (expr.* == .name and isTypeLikeName(expr.name.text)) {
+                if (expr.* == .name and isTypeLikeName(expr.name.text) and self.isKnownTypePathRoot(expr.name.text)) {
                     const owner = expr.name.text;
                     expr.destroy(self.allocator);
                     parent.* = .{ .call = .{
@@ -3890,7 +3949,7 @@ const Parser = struct {
                     try self.diagnostic_context.emitToken(self.path, field, "expected `(` after explicit type arguments", .{});
                     return ParseError.ParseFailed;
                 }
-                if (expr.* == .name and isTypeLikeName(expr.name.text)) {
+                if (expr.* == .name and isTypeLikeName(expr.name.text) and self.isKnownTypePathRoot(expr.name.text)) {
                     const owner = expr.name.text;
                     expr.destroy(self.allocator);
                     parent.* = .{ .enum_case = .{
@@ -3939,6 +3998,44 @@ const Parser = struct {
         type_segment_count: usize,
         kind: TypePathExpressionKind,
     };
+
+    fn importLocalName(decl: ast.ImportDecl) []const u8 {
+        if (decl.local_name) |local_name| return local_name;
+        const last_dot = std.mem.lastIndexOfScalar(u8, decl.path, '.') orelse return decl.path;
+        return decl.path[last_dot + 1 ..];
+    }
+
+    fn isKnownTypePathRoot(self: *const Parser, name: []const u8) bool {
+        if (self.hasLocalName(name)) return false;
+        for (self.globals.items) |global| {
+            if (std.mem.eql(u8, global.name, name)) return false;
+        }
+        for (self.imports.items) |decl| {
+            if (decl.items.len == 0) {
+                if (std.mem.eql(u8, importLocalName(decl), name)) return true;
+                continue;
+            }
+            for (decl.items) |item| {
+                if (std.mem.eql(u8, item.local_name orelse item.name, name)) return true;
+            }
+        }
+        for (self.aliases.items) |decl| {
+            if (std.mem.eql(u8, decl.name, name)) return true;
+        }
+        for (self.enums.items) |decl| {
+            if (std.mem.eql(u8, decl.name, name)) return true;
+        }
+        for (self.unions.items) |decl| {
+            if (std.mem.eql(u8, decl.name, name)) return true;
+        }
+        for (self.protocols.items) |decl| {
+            if (std.mem.eql(u8, decl.name, name)) return true;
+        }
+        for (self.structs.items) |decl| {
+            if (std.mem.eql(u8, decl.name, name)) return true;
+        }
+        return std.mem.eql(u8, name, "Self") or isTypeLikeName(name);
+    }
 
     fn typeNameFromSegments(
         self: *Parser,
@@ -4027,8 +4124,13 @@ const Parser = struct {
 
     fn scanTypePathExpression(self: *const Parser) ?TypePathExpressionShape {
         const chain = self.scanTypePathChain() orelse return null;
+        if (!self.isKnownTypePathRoot(chain.segments[0].token.lexeme)) return null;
         const terminator = self.tokens[chain.end].tag;
-        if ((terminator == .l_brace or terminator == .l_bracket) and isTypeLikeName(chain.segments[chain.count - 1].token.lexeme)) {
+        const last_name = chain.segments[chain.count - 1].token.lexeme;
+        const starts_struct_literal = terminator == .l_brace and
+            isTypeLikeName(last_name) and !isPrimitiveTypeName(last_name);
+        const starts_typed_sequence = terminator == .l_bracket and isTypeLikeName(last_name);
+        if (starts_struct_literal or starts_typed_sequence) {
             return .{
                 .chain = chain,
                 .type_segment_count = chain.count,
@@ -4037,6 +4139,7 @@ const Parser = struct {
         }
 
         if (chain.count < 2) return null;
+        if (terminator == .l_bracket) return null;
         if (!isTypeLikeName(chain.segments[chain.count - 2].token.lexeme)) return null;
         return .{
             .chain = chain,
@@ -4058,10 +4161,12 @@ const Parser = struct {
                 const actual_member = try self.expectPathSegment("expected type member name");
                 if (actual_member.offset != member.offset) return ParseError.ParseFailed;
                 const expr = try self.allocator.create(ast.Expr);
+                errdefer self.allocator.destroy(expr);
                 expr.* = .{ .enum_case = .{
                     .type_path = type_path,
                     .case_name = actual_member.lexeme,
                     .token = actual_member,
+                    .fallback = try self.typePathFallback(shape.chain),
                 } };
                 path_owned = false;
                 return expr;
@@ -4079,15 +4184,41 @@ const Parser = struct {
                 return expr;
             },
             .typed_sequence => {
-                _ = try self.expect(.l_bracket, "expected `[` after sequence type");
+                const bracket = try self.expect(.l_bracket, "expected `[` after sequence type");
+                const content_start = self.index;
                 const items = try self.parseBracketSequenceItems();
+                const after_bracket = self.index;
+                var items_owned = true;
+                errdefer if (items_owned) {
+                    for (items) |item| item.destroy(self.allocator);
+                    self.allocator.free(items);
+                };
+                var fallback: ?*ast.Expr = null;
+                var fallback_owned = false;
+                errdefer if (fallback_owned) fallback.?.destroy(self.allocator);
+                if (items.len == 1 and self.tokens[after_bracket - 2].tag != .comma) {
+                    self.index = content_start;
+                    const index_value = try self.parseExpr();
+                    const usable_index = self.check(.r_bracket);
+                    self.index = after_bracket;
+                    if (usable_index) {
+                        fallback = try self.indexPathFallback(shape.chain, index_value, bracket);
+                        fallback_owned = true;
+                    } else {
+                        index_value.destroy(self.allocator);
+                    }
+                }
                 const expr = try self.allocator.create(ast.Expr);
+                errdefer self.allocator.destroy(expr);
                 expr.* = .{ .typed_sequence_literal = .{
                     .token = type_path.token,
                     .target = type_path,
                     .items = items,
+                    .fallback = fallback,
                 } };
                 path_owned = false;
+                items_owned = false;
+                fallback_owned = false;
                 return expr;
             },
         }
@@ -4116,6 +4247,7 @@ const Parser = struct {
             const member = chain.segments[segment_index + 1];
             if (self.tokens[member.after_args].tag != .l_paren) continue;
             if (!isTypeLikeName(chain.segments[segment_index].token.lexeme)) return null;
+            if (!self.isKnownTypePathRoot(chain.segments[0].token.lexeme)) return null;
             return .{
                 .chain = chain,
                 .subject_count = segment_index + 1,
@@ -4198,6 +4330,7 @@ const Parser = struct {
         _ = try self.expect(.r_paren, "expected `)` after type-qualified call arguments");
 
         const expr = try self.allocator.create(ast.Expr);
+        errdefer self.allocator.destroy(expr);
         expr.* = .{ .call = .{
             .owner = subject.name,
             .subject = subject,
@@ -4231,6 +4364,36 @@ const Parser = struct {
             } };
             expr = field;
         }
+        return expr;
+    }
+
+    fn typePathFallback(self: *Parser, chain: TypePathChain) ParseError!*ast.Expr {
+        var segments: [64]lexer.Token = undefined;
+        for (0..chain.count) |index| {
+            segments[index] = chain.segments[index].token;
+        }
+        return self.typeSubjectFallback(segments[0..chain.count]);
+    }
+
+    fn indexPathFallback(
+        self: *Parser,
+        chain: TypePathChain,
+        index_value: *ast.Expr,
+        bracket: lexer.Token,
+    ) ParseError!*ast.Expr {
+        var index_owned = true;
+        errdefer if (index_owned) index_value.destroy(self.allocator);
+        const object = try self.typePathFallback(chain);
+        var object_owned = true;
+        errdefer if (object_owned) object.destroy(self.allocator);
+        const expr = try self.allocator.create(ast.Expr);
+        expr.* = .{ .index = .{
+            .object = object,
+            .index = index_value,
+            .token = bracket,
+        } };
+        object_owned = false;
+        index_owned = false;
         return expr;
     }
 
@@ -4359,7 +4522,9 @@ const Parser = struct {
             _ = self.advance();
             const name = self.previous();
 
-            if (isTypeLikeName(name.lexeme) and (self.check(.less) or self.check(.l_brace) or self.check(.l_bracket))) {
+            if (isTypeLikeName(name.lexeme) and self.isKnownTypePathRoot(name.lexeme) and
+                (self.check(.less) or self.check(.l_brace) or self.check(.l_bracket)))
+            {
                 const type_args = try self.parseTypeArgsForName(name);
                 errdefer {
                     for (type_args) |arg| arg.deinit(self.allocator);
@@ -4949,6 +5114,9 @@ const Parser = struct {
         errdefer if (return_type) |ty| ty.deinit(self.allocator);
 
         _ = try self.expect(.l_brace, "expected lambda body");
+        try self.pushLocalScope();
+        defer self.popLocalScope();
+        for (params.items) |param| try self.addLocalName(param.name);
         const body = try self.parseBlockBody();
         errdefer {
             for (body) |stmt| stmt.deinit(self.allocator);
@@ -4981,6 +5149,9 @@ const Parser = struct {
         errdefer if (return_type) |ty| ty.deinit(self.allocator);
 
         _ = try self.expect(.l_brace, "expected function expression body");
+        try self.pushLocalScope();
+        defer self.popLocalScope();
+        for (params) |param| try self.addLocalName(param.name);
         const body = try self.parseBlockBody();
         errdefer {
             for (body) |stmt| stmt.deinit(self.allocator);
@@ -5737,6 +5908,10 @@ fn stripSeparatorsAlloc(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 
 fn isTypeLikeName(name: []const u8) bool {
     if (name.len > 0 and std.ascii.isUpper(name[0])) return true;
+    return isPrimitiveTypeName(name);
+}
+
+fn isPrimitiveTypeName(name: []const u8) bool {
     if (isFixedWidthIntegerName(name)) return true;
     const primitive_names = [_][]const u8{
         "bool",   "rune",    "char",        "void",    "string",     "usize",   "isize",

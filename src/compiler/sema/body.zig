@@ -180,6 +180,7 @@ pub fn Owner(comptime host: anytype) type {
         const findImportedModulePath = lookup.findImportedModulePath;
         const findInstantiatedStruct = lookup.findInstantiatedStruct;
         const findLiteralField = host.findLiteralField;
+        const findNestedStructInModule = lookup.findNestedStructInModule;
         const findStructInModule = lookup.findStructInModule;
         const firstExprToken = ast.firstExprToken;
         const formatCanonicalTypeDisplay = canonical.formatType;
@@ -6374,7 +6375,7 @@ pub fn Owner(comptime host: anytype) type {
                     } };
                     return makeTypedExprFromId(out, raw.target);
                 },
-                .enum_case => |case| return lowerEnumCase(context, path, program, current_module, globals, out, case),
+                .enum_case => |case| return lowerEnumCase(context, allocator, path, program, current_module, globals, out, case),
                 .union_case => |case| return lowerUnionCase(context, allocator, path, program, current_module, globals, locals, out, case, expected_type_id),
                 .asm_expr => |asm_expr| {
                     const target = try parseType(context, path, program, current_module, asm_expr.result_type);
@@ -8811,6 +8812,17 @@ pub fn Owner(comptime host: anytype) type {
                     protocol_call.subject_fallback = null;
                     protocol_call.owner = subject.name;
                     return lowerCall(context, allocator, path, program, current_module, globals, locals, out, protocol_call, expected_type_id);
+                }
+                if (call.subject_fallback) |fallback| {
+                    if (qualifiedPathStartsWithValue(context, program, current_module, globals, subject)) {
+                        return lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, .{
+                            .object = fallback,
+                            .method = call.callee,
+                            .method_token = call.callee_token,
+                            .type_args = call.type_args,
+                            .args = call.args,
+                        }, null);
+                    }
                 }
                 if (subjectLeadingName(subject)) |leading_name| {
                     if (subject.module_name != null and findLocal(locals, leading_name) != null) {
@@ -11505,6 +11517,40 @@ pub fn Owner(comptime host: anytype) type {
             var reversed_steps: std.ArrayListUnmanaged(TakeAstStep) = .empty;
             defer reversed_steps.deinit(allocator);
             const root_name = try collectPlaceRootAndSteps(context, allocator, path, source_expr, &reversed_steps, "borrowed receiver requires an addressable place");
+            if (findImportedModulePath(program, current_module, root_name.text)) |module_name| {
+                if (reversed_steps.items.len != 0) {
+                    const root_step = reversed_steps.items[reversed_steps.items.len - 1];
+                    if (root_step == .field) {
+                        const field = root_step.field;
+                        if (findGlobalInModule(globals, module_name, field.field)) |global| {
+                            if (!global.is_pub) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "global `{s}` in module `{s}` is not public", .{ field.field, module_name });
+                                return SemaError.SemanticFailed;
+                            }
+                            if (global.is_mutable or global.is_extern) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "module-qualified value access only supports public compile-time constants", .{});
+                                return SemaError.SemanticFailed;
+                            }
+                            if (!allow_const_root) {
+                                try context.diagnostic_context.emitToken(path, field.field_token, "cannot create alias to const receiver `{s}`", .{field.field});
+                                return SemaError.SemanticFailed;
+                            }
+                            lowered_expr.destroy(allocator);
+                            owns_expr.* = false;
+                            return try lowerBorrowedGlobalFieldReceiver(
+                                context,
+                                allocator,
+                                path,
+                                program,
+                                current_module,
+                                .{ .text = global.name, .token = field.field_token },
+                                global,
+                                reversed_steps.items[0 .. reversed_steps.items.len - 1],
+                            );
+                        }
+                    }
+                }
+            }
             const place = resolvePlace(context, program, current_module, globals, locals, source_expr) orelse
                 return SemaError.SemanticFailed;
             const local = findLocal(locals, root_name.text) orelse {
@@ -12091,6 +12137,13 @@ pub fn Owner(comptime host: anytype) type {
             literal: ast.TypedSequenceLiteral,
             expected_type_id: ?semantic_types.TypeId,
         ) SemaError!TypedExpr {
+            if (literal.fallback) |fallback| {
+                if (qualifiedPathStartsWithValue(context, program, current_module, globals, literal.target)) {
+                    const value = try lowerExpr(context, allocator, path, program, current_module, globals, locals, fallback, null);
+                    allocator.destroy(out);
+                    return value;
+                }
+            }
             const target_type_id = try storageMarkerTargetType(context, path, program, current_module, literal.target, expected_type_id);
 
             if (type_resolution.denseStorageLiteralItemType(typeConstructionContext(context), target_type_id)) |item_type_id| {
@@ -13471,8 +13524,63 @@ pub fn Owner(comptime host: anytype) type {
             return SemaError.SemanticFailed;
         }
 
+        fn qualifiedPathStartsWithValue(
+            context: *SemaContext,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            type_path: ast.TypeName,
+        ) bool {
+            var segments: [64][]const u8 = undefined;
+            var count: usize = 0;
+            if (type_path.module_name) |qualifier| {
+                var start: usize = 0;
+                while (start < qualifier.len and count < segments.len) {
+                    const end = std.mem.indexOfScalarPos(u8, qualifier, start, '.') orelse qualifier.len;
+                    segments[count] = qualifier[start..end];
+                    count += 1;
+                    start = end + 1;
+                }
+            }
+            if (count == segments.len) return false;
+            segments[count] = type_path.name;
+            count += 1;
+
+            var index: usize = 0;
+            var module_name = current_module;
+            if (findImportedModulePath(program, current_module, segments[0])) |imported_module| {
+                module_name = imported_module;
+                index = 1;
+            } else {
+                if (findGlobal(context, program, globals, current_module, segments[0]) != null) return true;
+                const decl = findAccessibleStruct(context, program, current_module, segments[0]) orelse return false;
+                module_name = decl.module_name;
+                index = 1;
+                var owner_name = decl.name;
+                while (index < count) : (index += 1) {
+                    if (findGlobalMemberInModule(globals, module_name, owner_name, segments[index]) != null) return true;
+                    const nested = findNestedStructInModule(program, module_name, owner_name, segments[index]) orelse return false;
+                    owner_name = nested.name;
+                }
+                return false;
+            }
+
+            if (index >= count) return false;
+            if (findGlobalInModule(globals, module_name, segments[index]) != null) return true;
+            const decl = findStructInModule(program, module_name, segments[index]) orelse return false;
+            index += 1;
+            var owner_name = decl.name;
+            while (index < count) : (index += 1) {
+                if (findGlobalMemberInModule(globals, module_name, owner_name, segments[index]) != null) return true;
+                const nested = findNestedStructInModule(program, module_name, owner_name, segments[index]) orelse return false;
+                owner_name = nested.name;
+            }
+            return false;
+        }
+
         pub fn lowerEnumCase(
             context: *SemaContext,
+            allocator: std.mem.Allocator,
             path: []const u8,
             program: ast.Program,
             current_module: []const u8,
@@ -13480,6 +13588,13 @@ pub fn Owner(comptime host: anytype) type {
             out: *sir.Expr,
             case: ast.EnumCaseExpr,
         ) SemaError!TypedExpr {
+            if (case.fallback) |fallback| {
+                if (qualifiedPathStartsWithValue(context, program, current_module, globals, case.type_path)) {
+                    const value = try lowerExpr(context, allocator, path, program, current_module, globals, &.{}, fallback, null);
+                    allocator.destroy(out);
+                    return value;
+                }
+            }
             const type_id = try parseType(context, path, program, current_module, case.type_path);
             const type_name = case.type_path.name;
             if (canonicalTypeKind(context, type_id) == .@"enum") {
@@ -13641,6 +13756,15 @@ pub fn Owner(comptime host: anytype) type {
                 .owner = global.owner,
                 .name = global.name,
             } };
+            if (reversed_steps.len != 0) {
+                var root_typed = try makeTypedExprWithProvenance(
+                    context,
+                    current_expr,
+                    try canonicalRefTypeIdForAccess(context, current_type, .read_only),
+                    .none(),
+                );
+                try finalizeAndRecordExprSemantics(context, path, program, current_module, &root_typed);
+            }
 
             var i: usize = reversed_steps.len;
             while (i > 0) {
@@ -13662,6 +13786,15 @@ pub fn Owner(comptime host: anytype) type {
                         } };
                         current_expr = next_expr;
                         current_type = resolved.field_type_id;
+                        if (i != 0) {
+                            var projected = try makeTypedExprWithProvenance(
+                                context,
+                                current_expr,
+                                try canonicalRefTypeIdForAccess(context, current_type, .read_only),
+                                .none(),
+                            );
+                            try finalizeAndRecordExprSemantics(context, path, program, current_module, &projected);
+                        }
                     },
                     .index => {
                         try context.diagnostic_context.emitToken(path, root_name.token, "global receiver aliases require a field projection", .{});

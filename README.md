@@ -79,6 +79,7 @@ Cyna is used in different kinds of projects:
 
 | Project | Application |
 | --- | --- |
+| [Affon](https://github.com/neucine/affon) | Cyna-native runtime for TypeScript scientific computing and machine learning |
 | [Cava](https://github.com/neucine/cava) | Java bytecode interpreter and virtual machine |
 | [Lightcept](https://github.com/neucine/lightcept) | macOS desktop app for editing RAW photos |
 | [Cory](https://github.com/neucine/cory) | Kernel for AArch64 and RISC-V |
