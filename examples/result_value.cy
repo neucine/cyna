@@ -8,7 +8,7 @@ fn produce(): i32 ! Status {
 }
 
 fn run(): i32 ! Status {
-    const value = try produce();
+    const value = produce()!;
     return value;
 }
 

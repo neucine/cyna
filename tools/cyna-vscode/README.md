@@ -23,7 +23,11 @@ VS Code language support for Cyna.
 - Find references across loaded modules
 - Rename from verified compiler symbol identity, including cross-module edits
 - Go to implementation for protocol methods and protocol types
+- Call hierarchy for incoming and outgoing function and method calls
 - Document symbols for the outline view
+- Workspace symbol search across `.cy` files, including declarations and members
+- Semantic highlighting for declarations, references, members, parameters, keywords, strings, and numbers
+- Quick fixes for compiler diagnostics with machine applicable edits
 - Line comments with `//`
 - Bracket and quote auto-closing
 - Basic folding markers with `// region` and `// endregion`
@@ -79,6 +83,13 @@ Formatting, folding, selection ranges, import links, signature help, inlay
 hints, references, rename, and implementation navigation use the language
 server. The extension still keeps a same-file index as a fallback when the
 language server cannot answer.
+
+Signature help shows declaration comments. Quick fixes can import public
+declarations from other source files in the same package, add a missing
+protocol method stub, or add a reported missing enum or union switch arm.
+Auto-import reads saved source files; save a new declaration before expecting
+it in suggestions. Each switch fix adds one reported arm, so repeat it if
+the switch is missing more than one case.
 
 ## Local Development
 

@@ -28,7 +28,7 @@ fn build(): i32 ! PipelineError {
         append<WorkItem>(&items, item);
     }
 
-    const total = try total_points<WorkItem>(items.view());
+    const total = total_points<WorkItem>(items.view())!;
     const last = items.pop();
 
     if last.owner != "ops" {

@@ -377,6 +377,7 @@ const internCallableType = canonical.internCallableType;
 pub const SemanticHoverFact = session.SemanticHoverFact;
 pub const SemanticSymbol = session.SemanticSymbol;
 pub const SemanticSymbolFact = session.SemanticSymbolFact;
+pub const DeclarationSymbol = session.DeclarationSymbol;
 pub const MemberSymbol = session.MemberSymbol;
 
 pub const SemanticFacts = struct {

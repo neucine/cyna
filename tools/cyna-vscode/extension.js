@@ -6,6 +6,25 @@ const vscode = require("vscode");
 const DIAGNOSTIC_SOURCE = "cyna";
 const CHECK_DEBOUNCE_MS = 300;
 const WORD_PATTERN = /[A-Za-z_][A-Za-z0-9_]*/;
+const CYNA_SEMANTIC_TOKEN_TYPES = [
+  "namespace",
+  "type",
+  "struct",
+  "enum",
+  "interface",
+  "typeParameter",
+  "parameter",
+  "variable",
+  "property",
+  "enumMember",
+  "function",
+  "method",
+  "keyword",
+  "string",
+  "number",
+  "operator",
+];
+const CYNA_SEMANTIC_TOKEN_MODIFIERS = ["declaration", "readonly"];
 const LSP_METHODS = {
   initialize: "initialize",
   initialized: "initialized",
@@ -15,6 +34,9 @@ const LSP_METHODS = {
   didChange: "textDocument/didChange",
   didClose: "textDocument/didClose",
   documentSymbol: "textDocument/documentSymbol",
+  workspaceSymbol: "workspace/symbol",
+  semanticTokensFull: "textDocument/semanticTokens/full",
+  codeAction: "textDocument/codeAction",
   hover: "textDocument/hover",
   definition: "textDocument/definition",
   references: "textDocument/references",
@@ -96,6 +118,12 @@ function activate(context) {
     vscode.languages.registerDefinitionProvider({ language: "cyna" }, createDefinitionProvider()),
     vscode.languages.registerHoverProvider({ language: "cyna" }, createHoverProvider()),
     vscode.languages.registerDocumentSymbolProvider({ language: "cyna" }, createDocumentSymbolProvider()),
+    vscode.languages.registerWorkspaceSymbolProvider(createWorkspaceSymbolProvider()),
+    vscode.languages.registerDocumentSemanticTokensProvider(
+      { language: "cyna" },
+      createSemanticTokensProvider(),
+      new vscode.SemanticTokensLegend(CYNA_SEMANTIC_TOKEN_TYPES, CYNA_SEMANTIC_TOKEN_MODIFIERS)
+    ),
     vscode.languages.registerCompletionItemProvider({ language: "cyna" }, createCompletionProvider(), "."),
     vscode.languages.registerSignatureHelpProvider({ language: "cyna" }, createSignatureHelpProvider(), "(", ","),
     vscode.languages.registerDocumentFormattingEditProvider({ language: "cyna" }, createFormattingProvider()),
@@ -105,6 +133,11 @@ function activate(context) {
     vscode.languages.registerDocumentHighlightProvider({ language: "cyna" }, createDocumentHighlightProvider()),
     vscode.languages.registerReferenceProvider({ language: "cyna" }, createReferenceProvider()),
     vscode.languages.registerRenameProvider({ language: "cyna" }, createRenameProvider())
+  );
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider({ language: "cyna" }, createCodeActionsProvider(), {
+      providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
+    })
   );
 
   context.subscriptions.push(
@@ -314,6 +347,31 @@ class CynaLspClient {
     return Array.isArray(result) ? result.map(reviveDocumentSymbol) : null;
   }
 
+  async workspaceSymbols(query) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.workspaceSymbol, { query });
+    return Array.isArray(result) ? result.map(reviveWorkspaceSymbol).filter(Boolean) : [];
+  }
+
+  async semanticTokens(document) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.semanticTokensFull, {
+      textDocument: { uri: document.uri.toString() },
+    });
+    return reviveSemanticTokens(result);
+  }
+
+  async codeActions(document, range) {
+    await this.ensureStarted();
+    const result = await this.sendRequest(LSP_METHODS.codeAction, {
+      textDocument: { uri: document.uri.toString() },
+      range: { start: { line: range.start.line, character: range.start.character },
+        end: { line: range.end.line, character: range.end.character } },
+      context: { diagnostics: [] },
+    });
+    return Array.isArray(result) ? result.map(reviveCodeAction).filter(Boolean) : [];
+  }
+
   async hover(document, position) {
     await this.ensureStarted();
     const result = await this.sendRequest(LSP_METHODS.hover, {
@@ -498,6 +556,9 @@ class CynaLspClient {
         vscode.DiagnosticSeverity.Error
       );
       diagnostic.source = item.source || DIAGNOSTIC_SOURCE;
+      diagnostic.code = item.code;
+      diagnostic.cynaFixes = Array.isArray(item.data?.fixes) ? item.data.fixes : [];
+      diagnostic.cynaVersion = Number.isInteger(params.version) ? params.version : undefined;
       return diagnostic;
     });
     this.collection.set(uri, diagnostics);
@@ -506,6 +567,49 @@ class CynaLspClient {
   reportTransportError(uri, error) {
     this.collection.set(uri, [diagnosticAtStart(error.message || "Unable to communicate with cyna lsp.")]);
   }
+}
+
+function createCodeActionsProvider() {
+  return {
+    async provideCodeActions(document, range, context) {
+      const version = document.version;
+      const actions = [];
+      for (const diagnostic of context.diagnostics) {
+        if (diagnostic.cynaVersion !== document.version) continue;
+        for (const fix of diagnostic.cynaFixes || []) {
+          if (fix.applicability !== "machine_applicable" || typeof fix.replacement !== "string") continue;
+          if (fix.path !== document.uri.fsPath) continue;
+          const bytes = Buffer.from(document.getText(), "utf8");
+          if (!Number.isInteger(fix.startByte) || !Number.isInteger(fix.endByte) ||
+              fix.startByte < 0 || fix.endByte < fix.startByte || fix.endByte > bytes.length) continue;
+          const startText = bytes.subarray(0, fix.startByte).toString("utf8");
+          const endText = bytes.subarray(0, fix.endByte).toString("utf8");
+          if (Buffer.byteLength(startText) !== fix.startByte || Buffer.byteLength(endText) !== fix.endByte) continue;
+          const action = new vscode.CodeAction(`Apply Cyna fix: ${diagnostic.message}`, vscode.CodeActionKind.QuickFix);
+          action.diagnostics = [diagnostic];
+          action.edit = new vscode.WorkspaceEdit();
+          action.edit.replace(document.uri, new vscode.Range(
+            document.positionAt(startText.length), document.positionAt(endText.length)
+          ), fix.replacement);
+          actions.push(action);
+        }
+      }
+      if (lspClient?.shouldUseLsp(document)) {
+        try {
+          const serverActions = await lspClient.codeActions(document, range);
+          if (document.version === version) actions.push(...serverActions);
+        } catch {}
+      }
+      return actions;
+    },
+  };
+}
+
+function reviveCodeAction(item) {
+  if (!item?.title || !item?.edit) return null;
+  const action = new vscode.CodeAction(item.title, vscode.CodeActionKind.QuickFix);
+  action.edit = reviveWorkspaceEdit(item.edit);
+  return action.edit ? action : null;
 }
 
 function reviveDocumentSymbol(item) {
@@ -520,6 +624,24 @@ function reviveDocumentSymbol(item) {
     symbol.children = item.children.map(reviveDocumentSymbol);
   }
   return symbol;
+}
+
+function reviveWorkspaceSymbol(item) {
+  if (!item?.name || !item?.location?.uri || !item?.location?.range) return null;
+  return new vscode.SymbolInformation(
+    item.name,
+    Number(item.kind || vscode.SymbolKind.Object),
+    typeof item.containerName === "string" ? item.containerName : "",
+    new vscode.Location(vscode.Uri.parse(item.location.uri), reviveRange(item.location.range))
+  );
+}
+
+function reviveSemanticTokens(result) {
+  if (!result || !Array.isArray(result.data)) return null;
+  return new vscode.SemanticTokens(
+    Uint32Array.from(result.data.map((value) => Number(value) >>> 0)),
+    typeof result.resultId === "string" ? result.resultId : undefined
+  );
 }
 
 function reviveRange(range) {
@@ -590,6 +712,10 @@ function reviveSignatureHelp(item) {
   const signatures = item.signatures.map((signature) => {
     if (typeof signature?.label !== "string") return null;
     const information = new vscode.SignatureInformation(signature.label);
+    if (typeof signature.documentation === "string") information.documentation = signature.documentation;
+    else if (typeof signature.documentation?.value === "string") {
+      information.documentation = new vscode.MarkdownString(signature.documentation.value);
+    }
     information.parameters = Array.isArray(signature.parameters)
       ? signature.parameters.map((parameter) => {
           const label = typeof parameter?.label === "string" ? parameter.label : "";
@@ -695,6 +821,34 @@ function createDocumentSymbolProvider() {
         } catch {}
       }
       return buildDocumentIndex(document).documentSymbols;
+    },
+  };
+}
+
+function createWorkspaceSymbolProvider() {
+  return {
+    async provideWorkspaceSymbols(query) {
+      if (!lspClient) return [];
+      const config = vscode.workspace.getConfiguration("cyna");
+      if (config.get("lsp.enabled") === false) return [];
+      try {
+        return await lspClient.workspaceSymbols(query);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+function createSemanticTokensProvider() {
+  return {
+    async provideDocumentSemanticTokens(document) {
+      if (!lspClient?.shouldUseLsp(document)) return null;
+      try {
+        return await lspClient.semanticTokens(document);
+      } catch {
+        return null;
+      }
     },
   };
 }

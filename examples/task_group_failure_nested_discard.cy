@@ -19,7 +19,7 @@ fn parent(context: &TaskContext, value: i32): i32 ! Failure {
     const result = child_task.join() catch (problem) {
         throw Failure.bad;
     };
-    return try result;
+    return result!;
 }
 
 fn main(): i32 {

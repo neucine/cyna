@@ -12,7 +12,7 @@ fn maybe_ok(pass: bool): void ! Status {
 }
 
 fn work(pass: bool): i32 ! Status {
-    try maybe_ok(pass);
+    maybe_ok(pass)!;
     return 42;
 }
 

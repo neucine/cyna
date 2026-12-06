@@ -14,7 +14,7 @@ fn run(): i32 ! CopyError {
         return 2;
     }
 
-    try copy_into(view, "cyna".bytes());
+    copy_into(view, "cyna".bytes())!;
 
     if data[0] != 99 or data[1] != 121 or data[2] != 110 or data[3] != 97 or data[4] != 0 {
         return 3;

@@ -1,4 +1,6 @@
 pub const analysis = @import("lsp/analysis.zig");
+pub const call_hierarchy = @import("lsp/call_hierarchy.zig");
+pub const code_actions = @import("lsp/code_actions.zig");
 pub const completion = @import("lsp/completion.zig");
 pub const diagnostics = @import("lsp/diagnostics.zig");
 pub const document_links = @import("lsp/document_links.zig");
@@ -10,8 +12,10 @@ pub const jsonrpc = @import("lsp/jsonrpc.zig");
 pub const presentation = @import("lsp/presentation.zig");
 pub const references = @import("lsp/references.zig");
 pub const selection_range = @import("lsp/selection_range.zig");
+pub const semantic_tokens = @import("lsp/semantic_tokens.zig");
 pub const server = @import("lsp/server.zig");
 pub const session = @import("lsp/session.zig");
 pub const signature_help = @import("lsp/signature_help.zig");
 pub const symbols = @import("lsp/symbols.zig");
 pub const type_definition = @import("lsp/type_definition.zig");
+pub const workspace_symbols = @import("lsp/workspace_symbols.zig");

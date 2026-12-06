@@ -24,7 +24,7 @@ fn transfer(): i32 ! Failure {
         throw Failure.bad;
     };
     group.finish();
-    return try result;
+    return result!;
 }
 
 fn main(): i32 {

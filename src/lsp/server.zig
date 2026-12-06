@@ -1,6 +1,9 @@
 const std = @import("std");
+const analysis = @import("analysis.zig");
 const build_options = @import("build_options");
 const compat = @import("../compat.zig");
+const call_hierarchy = @import("call_hierarchy.zig");
+const code_actions = @import("code_actions.zig");
 const completion = @import("completion.zig");
 const document_links = @import("document_links.zig");
 const folding = @import("folding.zig");
@@ -10,16 +13,19 @@ const inlay_hints = @import("inlay_hints.zig");
 const jsonrpc = @import("jsonrpc.zig");
 const presentation = @import("presentation.zig");
 const references = @import("references.zig");
+const sema = @import("../compiler/sema/sema.zig");
 const selection_range = @import("selection_range.zig");
+const semantic_tokens = @import("semantic_tokens.zig");
 const session_mod = @import("session.zig");
 const signature_help = @import("signature_help.zig");
 const symbols = @import("symbols.zig");
 const type_definition = @import("type_definition.zig");
+const workspace_symbols = @import("workspace_symbols.zig");
 
 const max_message_bytes = 4 * 1024 * 1024;
 const initialize_result = std.fmt.comptimePrint(
-    "{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1}},\"documentSymbolProvider\":true,\"definitionProvider\":true,\"typeDefinitionProvider\":true,\"referencesProvider\":true,\"implementationProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"hoverProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\"],\"resolveProvider\":false}},\"signatureHelpProvider\":{{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\",\"]}},\"documentFormattingProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}},\"inlayHintProvider\":true}},\"serverInfo\":{{\"name\":\"cyna\",\"version\":\"{s}\"}}}}",
-    .{build_options.cyna_version},
+    "{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1}},\"workspaceSymbolProvider\":true,\"documentSymbolProvider\":true,\"codeActionProvider\":true,\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":{s},\"tokenModifiers\":{s}}},\"full\":true}},\"definitionProvider\":true,\"typeDefinitionProvider\":true,\"referencesProvider\":true,\"implementationProvider\":true,\"callHierarchyProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"hoverProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\"],\"resolveProvider\":false}},\"signatureHelpProvider\":{{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\",\"]}},\"documentFormattingProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}},\"inlayHintProvider\":true}},\"serverInfo\":{{\"name\":\"cyna\",\"version\":\"{s}\"}}}}",
+    .{ semantic_tokens.token_types_json, semantic_tokens.token_modifiers_json, build_options.cyna_version },
 );
 
 const ErrorCode = struct {
@@ -40,6 +46,8 @@ pub fn run(allocator: std.mem.Allocator) !u8 {
     defer session.deinit();
 
     var shutdown_requested = false;
+    var workspace_root: ?[]const u8 = null;
+    defer if (workspace_root) |root| allocator.free(root);
 
     while (true) {
         var request = jsonrpc.readRequest(allocator, reader, max_message_bytes) catch |err| {
@@ -49,6 +57,11 @@ pub fn run(allocator: std.mem.Allocator) !u8 {
         defer request.deinit();
 
         if (std.mem.eql(u8, request.method, "initialize")) {
+            if (workspace_root) |root| {
+                allocator.free(root);
+                workspace_root = null;
+            }
+            workspace_root = try initializeWorkspaceRoot(allocator, request.params);
             if (request.id) |id| try jsonrpc.sendResult(writer, id, initialize_result);
             continue;
         }
@@ -73,6 +86,35 @@ pub fn run(allocator: std.mem.Allocator) !u8 {
         if (std.mem.eql(u8, request.method, "textDocument/documentSymbol")) {
             const id = request.id orelse return error.InvalidRequest;
             const result = try handleDocumentSymbol(allocator, &session, request.params orelse return error.InvalidRequest);
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "workspace/symbol")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handleWorkspaceSymbol(
+                allocator,
+                &session,
+                workspace_root,
+                request.params orelse return error.InvalidRequest,
+            );
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "textDocument/semanticTokens/full")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handleSemanticTokens(allocator, &session, request.params orelse return error.InvalidRequest);
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "textDocument/codeAction")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handleCodeAction(allocator, &session, request.params orelse return error.InvalidRequest);
             defer allocator.free(result);
             try jsonrpc.sendResult(writer, id, result);
             continue;
@@ -113,6 +155,30 @@ pub fn run(allocator: std.mem.Allocator) !u8 {
         if (std.mem.eql(u8, request.method, "textDocument/typeDefinition")) {
             const id = request.id orelse return error.InvalidRequest;
             const result = try handleTypeDefinition(allocator, &session, request.params orelse return error.InvalidRequest);
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "textDocument/prepareCallHierarchy")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handlePrepareCallHierarchy(allocator, &session, request.params orelse return error.InvalidRequest);
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "callHierarchy/incomingCalls")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handleIncomingCalls(allocator, &session, request.params orelse return error.InvalidRequest);
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "callHierarchy/outgoingCalls")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handleOutgoingCalls(allocator, &session, request.params orelse return error.InvalidRequest);
             defer allocator.free(result);
             try jsonrpc.sendResult(writer, id, result);
             continue;
@@ -234,6 +300,9 @@ fn handleDidOpen(
     const version = try requireIntField(text_document, "version");
 
     _ = try session.putDocument(uri, version, text);
+    const path = uriToPath(allocator, uri) catch null;
+    defer if (path) |value| allocator.free(value);
+    if (path) |value| try session.bindDocumentPath(uri, value);
     try publishDiagnostics(allocator, session, uri, writer);
 }
 
@@ -319,7 +388,7 @@ fn publishDiagnostics(
         else
             try presentation.pathToUriAlloc(allocator, group.path);
         defer allocator.free(group_uri);
-        try sendDocumentDiagnostics(allocator, writer, group_uri, group.diagnostics.items);
+        try sendDocumentDiagnostics(allocator, writer, group_uri, group.diagnostics.items, if (std.mem.eql(u8, group.path, path)) document.version else null);
         try published_paths.append(allocator, group.path);
         if (std.mem.eql(u8, group.path, path)) requested_document_published = true;
     }
@@ -355,10 +424,17 @@ fn sendDocumentDiagnostics(
     writer: anytype,
     uri: []const u8,
     items: []const presentation.DocumentDiagnostic,
+    version: ?i64,
 ) !void {
     const payload = try presentation.documentPayloadAlloc(allocator, uri, items);
     defer allocator.free(payload);
-    try jsonrpc.sendNotification(writer, "textDocument/publishDiagnostics", payload);
+    if (version) |value| {
+        const versioned = try std.fmt.allocPrint(allocator, "{s},\"version\":{}}}", .{ payload[0 .. payload.len - 1], value });
+        defer allocator.free(versioned);
+        try jsonrpc.sendNotification(writer, "textDocument/publishDiagnostics", versioned);
+    } else {
+        try jsonrpc.sendNotification(writer, "textDocument/publishDiagnostics", payload);
+    }
 }
 
 fn sendWorkspaceDiagnostic(
@@ -389,6 +465,73 @@ fn handleDocumentSymbol(
     const text = compat.readFileAlloc(allocator, path, max_message_bytes) catch return try allocator.dupe(u8, "[]");
     defer allocator.free(text);
     return try symbols.documentSymbolsJson(allocator, path, text);
+}
+
+fn handleWorkspaceSymbol(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    workspace_root: ?[]const u8,
+    params: std.json.Value,
+) ![]u8 {
+    const query = switch (params) {
+        .object => |object| requireStringField(object, "query") catch "",
+        else => "",
+    };
+    const root = workspace_root orelse return try allocator.dupe(u8, "[]");
+    return try workspace_symbols.json(allocator, root, query, session);
+}
+
+fn handleCodeAction(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) ![]u8 {
+    const text_document = try requireObjectField(params, "textDocument");
+    const uri = try requireStringField(text_document, "uri");
+    const path = try uriToPath(allocator, uri);
+    defer allocator.free(path);
+    const document = session.getDocument(uri) orelse return try allocator.dupe(u8, "[]");
+    const matches_disk = documentMatchesDisk(allocator, path, document.text) catch false;
+    const snapshot = (try session.semanticDocument(uri, path, matches_disk)).?;
+    const range_value = try requireObjectField(params, "range");
+    const start = try requireObjectMapField(range_value, "start");
+    const end = try requireObjectMapField(range_value, "end");
+    return code_actions.jsonWithRange(allocator, path, document.text, snapshot, .{
+        .start = .{
+            .line = @intCast(try requireIntField(start, "line")),
+            .character = @intCast(try requireIntField(start, "character")),
+        },
+        .end = .{
+            .line = @intCast(try requireIntField(end, "line")),
+            .character = @intCast(try requireIntField(end, "character")),
+        },
+    });
+}
+
+fn handleSemanticTokens(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) ![]u8 {
+    const text_document = try requireObjectField(params, "textDocument");
+    const uri = try requireStringField(text_document, "uri");
+    const path = try uriToPath(allocator, uri);
+    defer allocator.free(path);
+
+    if (session.getDocument(uri)) |document| {
+        const parsed = session.parsedDocument(uri, path) catch null;
+        if (parsed) |value| {
+            const matches_disk = documentMatchesDisk(allocator, path, document.text) catch false;
+            const semantic = session.semanticDocument(uri, path, matches_disk) catch null;
+            return try semantic_tokens.json(allocator, document.text, value.program, semantic);
+        }
+        return try semantic_tokens.jsonForText(allocator, path, document.text);
+    }
+
+    const text = compat.readFileAlloc(allocator, path, max_message_bytes) catch
+        return try allocator.dupe(u8, "{\"data\":[]}");
+    defer allocator.free(text);
+    return try semantic_tokens.jsonForText(allocator, path, text);
 }
 
 fn handleHover(
@@ -531,6 +674,97 @@ fn handleTypeDefinition(
         document.line,
         document.character,
     );
+}
+
+fn handlePrepareCallHierarchy(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) ![]u8 {
+    const document = try requestDocumentPosition(params, allocator);
+    defer allocator.free(document.path);
+    if (session.getDocument(document.uri) == null) return try allocator.dupe(u8, "[]");
+
+    const open = session.getDocument(document.uri).?;
+    const matches_disk = documentMatchesDisk(allocator, document.path, open.text) catch false;
+    const semantic = (try session.semanticDocument(document.uri, document.path, matches_disk)).?;
+    return try call_hierarchy.prepareJson(
+        allocator,
+        semantic,
+        document.line,
+        document.character,
+        document.uri,
+    );
+}
+
+fn handleIncomingCalls(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) ![]u8 {
+    const call = try callHierarchyRequest(allocator, session, params);
+    defer allocator.free(call.path);
+    return try call_hierarchy.incomingCallsJson(
+        allocator,
+        call.snapshot,
+        call.declaration,
+        call.root_uri,
+    );
+}
+
+fn handleOutgoingCalls(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) ![]u8 {
+    const call = try callHierarchyRequest(allocator, session, params);
+    defer allocator.free(call.path);
+    return try call_hierarchy.outgoingCallsJson(
+        allocator,
+        call.snapshot,
+        call.declaration,
+        call.root_uri,
+    );
+}
+
+const CallHierarchyRequest = struct {
+    path: []const u8,
+    root_uri: []const u8,
+    declaration: sema.DeclarationSymbol,
+    snapshot: *const analysis.Snapshot,
+};
+
+fn callHierarchyRequest(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) !CallHierarchyRequest {
+    const item = try requireObjectField(params, "item");
+    const data = try requireObjectMapField(item, "data");
+    const root_uri = try requireStringField(data, "rootUri");
+    const module_name = try requireStringField(data, "moduleName");
+    const name = try requireStringField(data, "name");
+    const owner = switch (data.get("owner") orelse std.json.Value{ .null = {} }) {
+        .string => |value| value,
+        .null => null,
+        else => return error.InvalidRequest,
+    };
+    if (session.getDocument(root_uri) == null) return error.InvalidRequest;
+    const path = try uriToPath(allocator, root_uri);
+    errdefer allocator.free(path);
+    const open = session.getDocument(root_uri).?;
+    const matches_disk = documentMatchesDisk(allocator, path, open.text) catch false;
+    const snapshot = (try session.semanticDocument(root_uri, path, matches_disk)).?;
+    return .{
+        .path = path,
+        .root_uri = root_uri,
+        .declaration = .{
+            .module_name = module_name,
+            .owner = owner,
+            .name = name,
+        },
+        .snapshot = snapshot,
+    };
 }
 
 fn handlePrepareRename(
@@ -776,6 +1010,45 @@ fn documentMatchesDisk(allocator: std.mem.Allocator, path: []const u8, text: []c
     };
     defer allocator.free(on_disk);
     return std.mem.eql(u8, on_disk, text);
+}
+
+fn initializeWorkspaceRoot(allocator: std.mem.Allocator, params: ?std.json.Value) !?[]const u8 {
+    const value = params orelse return null;
+    const object = switch (value) {
+        .object => |object| object,
+        else => return null,
+    };
+
+    if (object.get("rootUri")) |root_uri| {
+        switch (root_uri) {
+            .string => |uri| return uriToPath(allocator, uri) catch null,
+            .null => {},
+            else => {},
+        }
+    }
+    if (object.get("rootPath")) |root_path| {
+        switch (root_path) {
+            .string => |path| return try allocator.dupe(u8, path),
+            .null => {},
+            else => {},
+        }
+    }
+    if (object.get("workspaceFolders")) |folders| {
+        switch (folders) {
+            .array => |array| {
+                if (array.items.len == 0) return null;
+                const first = switch (array.items[0]) {
+                    .object => |folder| folder,
+                    else => return null,
+                };
+                const uri = try requireStringField(first, "uri");
+                return uriToPath(allocator, uri) catch null;
+            },
+            .null => {},
+            else => {},
+        }
+    }
+    return null;
 }
 
 fn uriToPath(allocator: std.mem.Allocator, uri_text: []const u8) ![]const u8 {

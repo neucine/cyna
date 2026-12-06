@@ -744,7 +744,7 @@ fn findLoadedModuleLocalHoverInfo(
     }
     for (loaded.program.enums) |decl| {
         if (!std.mem.eql(u8, decl.module_name, module_name)) continue;
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "enum {s}", .{decl.name}) catch return null, null, module_source, decl.doc);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, enumHoverLabel(allocator, decl) catch return null, null, module_source, decl.doc);
         for (decl.cases) |case_decl| {
             if (std.mem.eql(u8, case_decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "{s}.{s}", .{ decl.name, case_decl.name }) catch return null, null, module_source, case_decl.doc);
         }
@@ -994,6 +994,15 @@ fn appendLocationJson(
     try out.appendSlice(allocator, "}}}");
 }
 
+fn enumHoverLabel(allocator: std.mem.Allocator, decl: ast.EnumDecl) ![]u8 {
+    const keyword: []const u8 = switch (decl.layout) {
+        .normal => "enum",
+        .c => "c enum",
+        .flags => "flags",
+    };
+    return std.fmt.allocPrint(allocator, "{s} {s}", .{ keyword, decl.name });
+}
+
 fn findHoverInfo(allocator: std.mem.Allocator, program: ast.Program, name: []const u8) ?HoverInfo {
     const source = program.source;
     for (program.aliases) |decl| {
@@ -1003,7 +1012,7 @@ fn findHoverInfo(allocator: std.mem.Allocator, program: ast.Program, name: []con
         if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, formatGlobal(allocator, decl) catch return null, hoverHelpForGlobal(allocator, decl) catch null, source, decl.doc);
     }
     for (program.enums) |decl| {
-        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "enum {s}", .{decl.name}) catch return null, null, source, decl.doc);
+        if (std.mem.eql(u8, decl.name, name)) return makeHoverInfoWithDoc(allocator, enumHoverLabel(allocator, decl) catch return null, null, source, decl.doc);
         for (decl.cases) |case_decl| {
             if (std.mem.eql(u8, case_decl.name, name)) return makeHoverInfoWithDoc(allocator, std.fmt.allocPrint(allocator, "{s}.{s}", .{ decl.name, case_decl.name }) catch return null, null, source, case_decl.doc);
         }

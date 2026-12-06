@@ -2,7 +2,7 @@
   "name": "cyna",
   "displayName": "Cyna",
   "description": "Syntax highlighting and editor support for the current Cyna language surface.",
-  "version": "0.0.16",
+  "version": "0.0.20",
   "publisher": "cyna",
   "icon": "icons/cyna-extension-icon.png",
   "license": "MPL-2.0",

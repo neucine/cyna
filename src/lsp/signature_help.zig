@@ -2,6 +2,7 @@ const std = @import("std");
 const analysis = @import("analysis.zig");
 const compat = @import("../compat.zig");
 const diagnostics = @import("../compiler/diagnostics.zig");
+const doc_comments = @import("../compiler/doc_comments.zig");
 const lexer = @import("../compiler/lexer/lexer.zig");
 const loader = @import("../compiler/loader.zig");
 const ast = @import("../compiler/parser/ast.zig");
@@ -17,6 +18,8 @@ const ActiveCall = struct {
 const View = struct {
     program: ast.Program,
     current_module: []const u8,
+    module_names: []const []const u8 = &.{},
+    module_sources: []const []const u8 = &.{},
 };
 
 pub fn fromSemanticSnapshotJson(
@@ -32,6 +35,8 @@ pub fn fromSemanticSnapshotJson(
         return buildResponse(allocator, .{
             .program = loaded.program,
             .current_module = snapshot.current_module_name orelse loaded.root_module_name,
+            .module_names = loaded.module_names,
+            .module_sources = loaded.sources,
         }, call);
     }
 
@@ -42,6 +47,8 @@ pub fn fromSemanticSnapshotJson(
         return buildResponse(allocator, .{
             .program = loaded.program,
             .current_module = loaded.root_module_name,
+            .module_names = loaded.module_names,
+            .module_sources = loaded.sources,
         }, call);
     }
     return try allocator.dupe(u8, "null");
@@ -69,6 +76,8 @@ pub fn json(
     return buildResponse(allocator, .{
         .program = loaded.program,
         .current_module = loaded.root_module_name,
+        .module_names = loaded.module_names,
+        .module_sources = loaded.sources,
     }, call);
 }
 
@@ -117,19 +126,19 @@ fn buildResponse(
             if (call.qualifier) |qualifier| {
                 if (!functionAppearsInQualifier(view, function, qualifier)) continue;
             } else if (!functionVisibleUnqualified(view, function)) continue;
-            try appendFunctionSignature(allocator, &out, &seen, &needs_comma, &signature_count, function);
+            try appendFunctionSignature(allocator, &out, &seen, &needs_comma, &signature_count, view, function);
         }
     } else {
         for (view.program.structs) |decl| {
             for (decl.methods) |method| {
                 if (!std.mem.eql(u8, method.name, call.callee)) continue;
-                try appendFunctionSignature(allocator, &out, &seen, &needs_comma, &signature_count, method);
+                try appendFunctionSignature(allocator, &out, &seen, &needs_comma, &signature_count, view, method);
             }
         }
         for (view.program.impls) |impl| {
             for (impl.methods) |method| {
                 if (!std.mem.eql(u8, method.name, call.callee)) continue;
-                try appendFunctionSignature(allocator, &out, &seen, &needs_comma, &signature_count, method);
+                try appendFunctionSignature(allocator, &out, &seen, &needs_comma, &signature_count, view, method);
             }
         }
     }
@@ -182,6 +191,7 @@ fn appendFunctionSignature(
     seen: *std.StringHashMapUnmanaged(void),
     needs_comma: *bool,
     signature_count: *usize,
+    view: View,
     function: ast.Function,
 ) !void {
     const label = try functionLabel(allocator, function);
@@ -196,6 +206,15 @@ fn appendFunctionSignature(
 
     try out.appendSlice(allocator, "{\"label\":");
     try out.print(allocator, "{f}", .{std.json.fmt(label, .{})});
+    if (function.doc) |span| {
+        for (view.module_names, view.module_sources) |name, source| {
+            if (!std.mem.eql(u8, name, function.module_name)) continue;
+            const documentation = doc_comments.render(allocator, source, span) catch break;
+            defer allocator.free(documentation);
+            try out.print(allocator, ",\"documentation\":{{\"kind\":\"markdown\",\"value\":{f}}}", .{std.json.fmt(documentation, .{})});
+            break;
+        }
+    }
     try out.appendSlice(allocator, ",\"parameters\":[");
     for (function.params, 0..) |param, index| {
         if (index != 0) try out.append(allocator, ',');
