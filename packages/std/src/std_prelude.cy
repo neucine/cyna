@@ -262,6 +262,9 @@ impl char: Clone {
 @intrinsic("value.eq")
 fn value_eq<T>(left: &const T, right: &const T): bool;
 
+@intrinsic("interpolate")
+fn interpolate(text: string): string;
+
 impl i8: Equal {
     fn equal(self: &const i8, other: &const i8): bool {
         return value_eq(self, other);

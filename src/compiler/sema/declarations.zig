@@ -388,6 +388,7 @@ fn checkFunctionNames(diagnostic_context: *diagnostics.Context, path: []const u8
                     try diagnostic_context.emitToken(path, function.name_token, "intrinsic `value.eq` must have signature `fn <T>(&const T, &const T): bool`", .{});
                     return CheckError.SemanticFailed;
                 },
+                .std_interpolate, .std_interpolate_into => {},
                 else => unreachable,
             }
         }

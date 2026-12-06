@@ -5,6 +5,7 @@ const sir = @import("../sema/sir.zig");
 const lexer = @import("../lexer/lexer.zig");
 const runtime_symbols = @import("../../runtime/symbols.zig");
 const generated_names = @import("../generated_names.zig");
+const intrinsics = @import("../intrinsics.zig");
 const language_contracts = @import("../language_contracts.zig");
 const identity = @import("../sema/identity.zig");
 const semantic_types = @import("../sema/types.zig");
@@ -386,6 +387,7 @@ const ModuleBuilder = struct {
     pub fn lowerFunctions(self: *ModuleBuilder) LowerError!void {
         for (self.sir_mod.functions) |sir_fn| {
             if (sir_fn.decl_id == null) return LowerError.InvalidIdentity;
+            if (!sir_fn.is_extern and sir_fn.body.len == 0 and intrinsics.resolveDeclaration(sir_fn.module_name, sir_fn.owner, sir_fn.name) != null) continue;
             const is_local = self.options.module_name == null or
                 std.mem.eql(u8, self.options.module_name.?, sir_fn.module_name);
             var lowered_source = sir_fn;

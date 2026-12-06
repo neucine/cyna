@@ -6603,7 +6603,7 @@ pub fn Owner(comptime host: anytype) type {
                     out.* = .{ .string = literal.text };
                     return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string));
                 },
-                .interpolated_string => |interpolated| return lowerInterpolatedString(context, allocator, path, program, current_module, globals, locals, out, interpolated),
+                .interpolated_string => |interpolated| return withIntrinsic(try lowerInterpolatedString(context, allocator, path, program, current_module, globals, locals, out, interpolated), .std_interpolate),
                 .bool => |literal| {
                     out.* = .{ .bool = literal.value };
                     return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool));
@@ -9212,6 +9212,23 @@ pub fn Owner(comptime host: anytype) type {
                     break;
                 }
             }
+            if (intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name) == .std_fmt_format and
+                call.type_args.len == 0 and
+                call.args.len >= 2 and call.args.len <= 3 and
+                call.args[1].value.* == .interpolated_string and
+                (call.args.len == 2 or call.args[2].value.* == .none))
+            {
+                const resolved = findAstFunctionExact(context, program, "std.fmt", null, "interpolate_into") orelse return error.SemanticFailed;
+                var args = [_]ast.CallArg{ call.args[0], call.args[1] };
+                const synthetic = ast.Call{
+                    .owner = null,
+                    .callee = "interpolate_into",
+                    .callee_token = call.callee_token,
+                    .type_args = &.{},
+                    .args = &args,
+                };
+                return lowerExplicitIntrinsicCall(context, allocator, path, program, current_module, globals, locals, out, synthetic, resolved.decl);
+            }
             if (callee.type_params.len == 0 and call.type_args.len != 0) {
                 try context.diagnostic_context.emitToken(path, call.callee_token, "function `{s}` does not accept explicit type arguments", .{call.callee});
                 return SemaError.SemanticFailed;
@@ -9540,6 +9557,9 @@ pub fn Owner(comptime host: anytype) type {
                 return SemaError.SemanticFailed;
             }
             const intrinsic_id = intrinsics.resolveExplicit(callee.intrinsic_name.?) orelse return SemaError.SemanticFailed;
+            if (intrinsic_id == .std_interpolate_into) {
+                return lowerFmtInterpolateIntoIntrinsic(context, allocator, path, program, current_module, globals, locals, out, call, callee);
+            }
             switch (intrinsic_id) {
                 .value_eq => {},
                 else => unreachable,
@@ -9578,6 +9598,50 @@ pub fn Owner(comptime host: anytype) type {
                 .right = right,
             } };
             return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool));
+        }
+
+        fn lowerFmtInterpolateIntoIntrinsic(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            callee: ast.Function,
+        ) SemaError!TypedExpr {
+            if (call.type_args.len != 0 or call.args.len != 2 or call.args[1].value.* != .interpolated_string) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "interpolate_into intrinsic expects a destination and one interpolated string", .{});
+                return SemaError.SemanticFailed;
+            }
+            const dest_type = try parseCanonicalType(context, path, program, callee.module_name, callee.params[0].type_name);
+            const dest = try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.args[0].value, dest_type);
+            errdefer dest.expr.destroy(allocator);
+            try expectType(context, path, firstExprToken(call.args[0].value), dest_type, dest.type_id);
+            const literal_out = try allocator.create(sir.Expr);
+            literal_out.* = .none;
+            errdefer literal_out.destroy(allocator);
+            var literal = try lowerInterpolatedString(context, allocator, path, program, current_module, globals, locals, literal_out, call.args[1].value.interpolated_string);
+            errdefer literal.expr.destroy(allocator);
+            try finalizeAndRecordExprSemantics(context, path, program, current_module, &literal);
+            const resolved = findAstFunctionExact(context, program, callee.module_name, callee.owner, callee.name) orelse return SemaError.SemanticFailed;
+            const args = try allocator.alloc(sir.CallArg, 2);
+            errdefer allocator.free(args);
+            args[0] = .{ .value = dest.expr };
+            args[1] = .{ .value = literal.expr };
+            out.* = .{ .call = .{
+                .intrinsic_id = .std_interpolate_into,
+                .decl_id = resolved.id,
+                .module_name = callee.module_name,
+                .owner = callee.owner,
+                .callee = callee.name,
+                .args = args,
+            } };
+            const return_type = try parseCanonicalType(context, path, program, callee.module_name, callee.return_type orelse return SemaError.SemanticFailed);
+            try attachCheckedCallUse(context, out, return_type, context.function_state.active_source_decl_id, call.callee_token.offset);
+            return makeTypedExprFromId(out, return_type);
         }
 
         pub fn lowerIndirectCall(
