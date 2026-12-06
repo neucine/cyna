@@ -581,7 +581,7 @@ test "inferred bang error cache releases failures" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "inferred_bang_cache_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "inferred bang unannotated local releases failures" {
