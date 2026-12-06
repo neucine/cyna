@@ -4028,7 +4028,11 @@ const Parser = struct {
     fn scanTypePathExpression(self: *const Parser) ?TypePathExpressionShape {
         const chain = self.scanTypePathChain() orelse return null;
         const terminator = self.tokens[chain.end].tag;
-        if ((terminator == .l_brace or terminator == .l_bracket) and isTypeLikeName(chain.segments[chain.count - 1].token.lexeme)) {
+        const last_name = chain.segments[chain.count - 1].token.lexeme;
+        const starts_struct_literal = terminator == .l_brace and
+            isTypeLikeName(last_name) and !isPrimitiveTypeName(last_name);
+        const starts_typed_sequence = terminator == .l_bracket and isTypeLikeName(last_name);
+        if (starts_struct_literal or starts_typed_sequence) {
             return .{
                 .chain = chain,
                 .type_segment_count = chain.count,
@@ -5737,6 +5741,10 @@ fn stripSeparatorsAlloc(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 
 fn isTypeLikeName(name: []const u8) bool {
     if (name.len > 0 and std.ascii.isUpper(name[0])) return true;
+    return isPrimitiveTypeName(name);
+}
+
+fn isPrimitiveTypeName(name: []const u8) bool {
     if (isFixedWidthIntegerName(name)) return true;
     const primitive_names = [_][]const u8{
         "bool",   "rune",    "char",        "void",    "string",     "usize",   "isize",

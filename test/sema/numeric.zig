@@ -16,6 +16,26 @@ test "comparison chain with cast does not parse as generic call" {
     );
 }
 
+test "primitive-named enum case before a block is not a struct literal" {
+    try helpers.expectSemanticSuccess(std.testing.allocator, "primitive_named_enum_case_block",
+        \\enum DType {
+        \\    f32,
+        \\    bf16,
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const dtype = DType.f32;
+        \\    if dtype != DType.f32 {
+        \\        return 1;
+        \\    }
+        \\    if dtype == DType.bf16 {
+        \\        return 2;
+        \\    }
+        \\    return 0;
+        \\}
+    );
+}
+
 test "enum case shorthand uses the expected enum type" {
     try helpers.expectSemanticSuccess(std.testing.allocator, "enum_case_contextual_shorthand",
         \\enum I2cStatus: i32 {
