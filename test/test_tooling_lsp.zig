@@ -6,6 +6,7 @@ const lsp_presentation = @import("tooling/lsp/presentation.zig");
 const lsp_references = @import("tooling/lsp/references.zig");
 const lsp_selection_range = @import("tooling/lsp/selection_range.zig");
 const lsp_session = @import("tooling/lsp/session.zig");
+const lsp_type_definition = @import("tooling/lsp/type_definition.zig");
 
 test {
     _ = lsp_completion;
@@ -16,4 +17,5 @@ test {
     _ = lsp_references;
     _ = lsp_selection_range;
     _ = lsp_session;
+    _ = lsp_type_definition;
 }

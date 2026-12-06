@@ -1080,12 +1080,62 @@ fn maybeRecordSemanticHoverFact(
         try markdown.print(allocator, "\n\n**Provenance:** {s}", .{prov});
     }
 
+    const type_declaration = try semanticTypeDeclaration(context, allocator, type_id);
+    errdefer if (type_declaration) |declaration| freeSemanticDeclaration(allocator, declaration);
+
     try collector.facts.append(allocator, .{
         .line = if (token.line > 0) token.line - 1 else 0,
         .start = if (token.column > 0) token.column - 1 else 0,
         .end = if (token.end_column > 0) token.end_column - 1 else @max(@as(usize, if (token.column > 0) token.column - 1 else 0) + 1, 1),
         .markdown = try markdown.toOwnedSlice(allocator),
+        .type_declaration = type_declaration,
     });
+}
+
+fn semanticTypeDeclaration(
+    context: *SemaContext,
+    allocator: std.mem.Allocator,
+    type_id: semantic_types.TypeId,
+) SemaError!?session.DeclarationSymbol {
+    if (context.declarations.registry == null or context.canonical.types == null) return null;
+    const decl_id = canonicalTypeDeclId(context, type_id) orelse return null;
+    const registry = if (context.declarations.registry) |*value| value else return null;
+    const declaration = registry.decl(decl_id) orelse return null;
+    const module = registry.module(declaration.module) orelse return null;
+
+    const module_name = try allocator.dupe(u8, module.name);
+    errdefer allocator.free(module_name);
+    const name = try allocator.dupe(u8, declaration.name);
+    errdefer allocator.free(name);
+    const owner = if (declaration.owner) |value| try allocator.dupe(u8, value) else null;
+    return .{
+        .module_name = module_name,
+        .owner = owner,
+        .name = name,
+    };
+}
+
+fn canonicalTypeDeclId(context: *SemaContext, type_id: semantic_types.TypeId) ?identity.DeclId {
+    return switch (canonicalTypeNode(context, type_id).*) {
+        .nominal => |nominal| nominal.decl_id,
+        .generic_instance => |instance| instance.base_decl_id,
+        .optional => |target| canonicalTypeDeclId(context, target),
+        .array => |array| canonicalTypeDeclId(context, array.item),
+        .dense_array => |item| canonicalTypeDeclId(context, item),
+        .sparse_array => |item| canonicalTypeDeclId(context, item),
+        .slice => |slice| canonicalTypeDeclId(context, slice.item),
+        .result => |result| canonicalTypeDeclId(context, result.ok) orelse canonicalTypeDeclId(context, result.err),
+        .ref_ => |reference| canonicalTypeDeclId(context, reference.target),
+        .owned => |target| canonicalTypeDeclId(context, target),
+        .raw => |raw| canonicalTypeDeclId(context, raw.target),
+        else => null,
+    };
+}
+
+fn freeSemanticDeclaration(allocator: std.mem.Allocator, declaration: session.DeclarationSymbol) void {
+    allocator.free(declaration.module_name);
+    if (declaration.owner) |owner| allocator.free(owner);
+    allocator.free(declaration.name);
 }
 
 fn maybeRecordSemanticSymbol(

@@ -381,9 +381,15 @@ pub const SemanticHoverFact = struct {
     start: usize,
     end: usize,
     markdown: []const u8,
+    type_declaration: ?DeclarationSymbol = null,
 
     pub fn deinit(self: SemanticHoverFact, allocator: std.mem.Allocator) void {
         allocator.free(self.markdown);
+        if (self.type_declaration) |declaration| {
+            allocator.free(declaration.module_name);
+            if (declaration.owner) |owner| allocator.free(owner);
+            allocator.free(declaration.name);
+        }
     }
 };
 

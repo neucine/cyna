@@ -14,3 +14,4 @@ pub const server = @import("lsp/server.zig");
 pub const session = @import("lsp/session.zig");
 pub const signature_help = @import("lsp/signature_help.zig");
 pub const symbols = @import("lsp/symbols.zig");
+pub const type_definition = @import("lsp/type_definition.zig");

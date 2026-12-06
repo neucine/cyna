@@ -14,10 +14,11 @@ const selection_range = @import("selection_range.zig");
 const session_mod = @import("session.zig");
 const signature_help = @import("signature_help.zig");
 const symbols = @import("symbols.zig");
+const type_definition = @import("type_definition.zig");
 
 const max_message_bytes = 4 * 1024 * 1024;
 const initialize_result = std.fmt.comptimePrint(
-    "{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1}},\"documentSymbolProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"implementationProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"hoverProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\"],\"resolveProvider\":false}},\"signatureHelpProvider\":{{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\",\"]}},\"documentFormattingProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}},\"inlayHintProvider\":true}},\"serverInfo\":{{\"name\":\"cyna\",\"version\":\"{s}\"}}}}",
+    "{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{{\"openClose\":true,\"change\":1}},\"documentSymbolProvider\":true,\"definitionProvider\":true,\"typeDefinitionProvider\":true,\"referencesProvider\":true,\"implementationProvider\":true,\"renameProvider\":{{\"prepareProvider\":true}},\"hoverProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\"],\"resolveProvider\":false}},\"signatureHelpProvider\":{{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\",\"]}},\"documentFormattingProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}},\"inlayHintProvider\":true}},\"serverInfo\":{{\"name\":\"cyna\",\"version\":\"{s}\"}}}}",
     .{build_options.cyna_version},
 );
 
@@ -104,6 +105,14 @@ pub fn run(allocator: std.mem.Allocator) !u8 {
         if (std.mem.eql(u8, request.method, "textDocument/implementation")) {
             const id = request.id orelse return error.InvalidRequest;
             const result = try handleImplementation(allocator, &session, request.params orelse return error.InvalidRequest);
+            defer allocator.free(result);
+            try jsonrpc.sendResult(writer, id, result);
+            continue;
+        }
+
+        if (std.mem.eql(u8, request.method, "textDocument/typeDefinition")) {
+            const id = request.id orelse return error.InvalidRequest;
+            const result = try handleTypeDefinition(allocator, &session, request.params orelse return error.InvalidRequest);
             defer allocator.free(result);
             try jsonrpc.sendResult(writer, id, result);
             continue;
@@ -499,6 +508,26 @@ fn handleImplementation(
         allocator,
         semantic,
         document.path,
+        document.line,
+        document.character,
+    );
+}
+
+fn handleTypeDefinition(
+    allocator: std.mem.Allocator,
+    session: *session_mod.Session,
+    params: std.json.Value,
+) ![]u8 {
+    const document = try requestDocumentPosition(params, allocator);
+    defer allocator.free(document.path);
+    if (session.getDocument(document.uri) == null) return try allocator.dupe(u8, "null");
+
+    const open = session.getDocument(document.uri).?;
+    const matches_disk = documentMatchesDisk(allocator, document.path, open.text) catch false;
+    const semantic = (try session.semanticDocument(document.uri, document.path, matches_disk)).?;
+    return try type_definition.typeDefinitionJson(
+        allocator,
+        semantic,
         document.line,
         document.character,
     );

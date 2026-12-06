@@ -9,6 +9,7 @@ VS Code language support for Cyna.
 - Distinct highlighting for `///` declaration docs and `//!` module docs
 - Compiler-backed diagnostics on open and save
 - Go-to definition for compiler-resolved symbols across loaded modules
+- Go-to type definition for inferred and imported values
 - Hover for same-file declarations, declaration docs through the language server, simple inferred local types, imported module namespaces, and selected imported public declarations
 - Semantic completion from the language server for visible locals and parameters, current-module declarations, imported module namespaces, selected imported declarations, struct fields and methods, enum cases, and core language keywords
 - Completion after `.` for module members, struct fields, methods, enum cases, and protocol members
