@@ -1,0 +1,12 @@
+name = "hal_amd_kr260"
+version = "0.1.0"
+src = "src"
+
+[dependencies]
+hal_amd_kria_k26 = { path = "../../som/k26" }
+hal_amd_xck26 = { path = "../../soc/xck26" }
+
+[[module]]
+name = "hal_amd_kr260.console"
+path = "console.cy"
+targets = ["aarch64-none-elf"]

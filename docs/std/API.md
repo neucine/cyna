@@ -1,4 +1,4 @@
-# Cyna standard library API
+# Cyna API
 
 _Generated from Cyna source by `cyna doc`._
 
@@ -102,6 +102,18 @@ type Reg32WO<T> = WriteOnlyReg<T, u32>;
 type Reg64WO<T> = WriteOnlyReg<T, u64>;
 ```
 
+#### `Reg32W1C`
+
+```cyna
+type Reg32W1C<T> = WriteOneToClearReg<T, u32>;
+```
+
+#### `Reg64W1C`
+
+```cyna
+type Reg64W1C<T> = WriteOneToClearReg<T, u64>;
+```
+
 #### `Reg`
 
 ```cyna
@@ -172,6 +184,18 @@ fn write_raw_masked(self: Reg<T, Raw>, preserve_mask: Raw, set_bits: Raw): void
 
 ```cyna
 fn set_raw_bits(self: Reg<T, Raw>, mask: Raw): void
+```
+
+##### `Reg.update_raw_bits`
+
+```cyna
+fn update_raw_bits(self: Reg<T, Raw>, clear_mask: Raw, set_mask: Raw): void
+```
+
+##### `Reg.clear_raw_bits`
+
+```cyna
+fn clear_raw_bits(self: Reg<T, Raw>, mask: Raw): void
 ```
 
 #### `ReadOnlyReg`
@@ -246,6 +270,24 @@ fn write_raw(self: WriteOnlyReg<T, Raw>, value: Raw): void
 fn write(self: WriteOnlyReg<T, Raw>, value: T): void
 ```
 
+#### `WriteOneToClearReg`
+
+```cyna
+pub struct WriteOneToClearReg<T, Raw>
+```
+
+**Fields**
+
+- `pub addr: usize`
+
+**Methods**
+
+##### `WriteOneToClearReg.clear`
+
+```cyna
+fn clear(self: WriteOneToClearReg<T, Raw>, mask: Raw): void
+```
+
 ### Functions
 
 ##### `reg`
@@ -264,6 +306,18 @@ fn reg32<T>(addr: usize): Reg<T, u32>
 
 ```cyna
 fn reg64<T>(addr: usize): Reg<T, u64>
+```
+
+##### `byte_write_view`
+
+```cyna
+fn byte_write_view<T>(register: WriteOnlyReg<T, u32>): WriteOnlyReg<u8, u8>
+```
+
+##### `byte_read_view`
+
+```cyna
+fn byte_read_view<T>(register: ReadOnlyReg<T, u32>): ReadOnlyReg<u8, u8>
 ```
 
 ##### `read_only`
@@ -300,6 +354,18 @@ fn reg32_wo<T>(addr: usize): WriteOnlyReg<T, u32>
 
 ```cyna
 fn reg64_wo<T>(addr: usize): WriteOnlyReg<T, u64>
+```
+
+##### `write_one_to_clear`
+
+```cyna
+fn write_one_to_clear<T, Raw>(addr: usize): WriteOneToClearReg<T, Raw>
+```
+
+##### `write_one_to_clear_view`
+
+```cyna
+fn write_one_to_clear_view<T, Raw>(register: WriteOnlyReg<T, Raw>): WriteOneToClearReg<T, Raw>
 ```
 
 ## `std.embedded.hal`
@@ -515,6 +581,44 @@ pub protocol UartRead
 
 ```cyna
 fn read_byte(self: &Self): u8 ! HalError
+```
+
+
+## `std.embedded.hal.spi`
+
+Byte-oriented, full-duplex SPI bus contract.
+
+### Types
+
+#### `SpiTransfer`
+
+```cyna
+pub protocol SpiTransfer
+```
+
+##### `SpiTransfer.transfer`
+
+```cyna
+fn transfer(self: &Self, tx: []const u8, rx: []u8): void ! HalError
+```
+
+
+## `std.embedded.hal.i2c`
+
+Seven-bit I²C controller transaction contract.
+
+### Types
+
+#### `I2cBus`
+
+```cyna
+pub protocol I2cBus
+```
+
+##### `I2cBus.write_read`
+
+```cyna
+fn write_read(self: &Self, address: u8, write: []const u8, read: []u8): void ! HalError
 ```
 
 

@@ -59,6 +59,16 @@ pub struct Reg<T, Raw> {
     pub fn set_raw_bits(self: Reg<T, Raw>, mask: Raw): void {
         self.write_raw(self.read_raw() | mask);
     }
+
+    // Use only on ordinary read/write registers. Read-to-clear and
+    // write-one-to-clear registers need device-specific operations.
+    pub fn update_raw_bits(self: Reg<T, Raw>, clear_mask: Raw, set_mask: Raw): void {
+        self.write_raw((self.read_raw() & ~clear_mask) | set_mask);
+    }
+
+    pub fn clear_raw_bits(self: Reg<T, Raw>, mask: Raw): void {
+        self.write_raw(self.read_raw() & ~mask);
+    }
 }
 
 pub fn reg<T, Raw>(addr: usize): Reg<T, Raw> {
@@ -77,6 +87,17 @@ pub fn reg64<T>(addr: usize): Reg<T, u64> {
 
 pub type Reg32<T> = Reg<T, u32>;
 pub type Reg64<T> = Reg<T, u64>;
+
+// Some 32-bit data registers require an 8-bit bus access for 8-bit frames.
+// These views keep the source register's address and narrow access direction.
+// Check the peripheral manual before using a subword view.
+pub fn byte_write_view<T>(register: WriteOnlyReg<T, u32>): WriteOnlyReg<u8, u8> {
+    return write_only<u8, u8>(register.addr);
+}
+
+pub fn byte_read_view<T>(register: ReadOnlyReg<T, u32>): ReadOnlyReg<u8, u8> {
+    return read_only<u8, u8>(register.addr);
+}
 
 pub struct ReadOnlyReg<T, Raw> {
     pub addr: usize;
@@ -169,3 +190,29 @@ pub fn reg64_wo<T>(addr: usize): WriteOnlyReg<T, u64> {
 
 pub type Reg32WO<T> = WriteOnlyReg<T, u32>;
 pub type Reg64WO<T> = WriteOnlyReg<T, u64>;
+
+// Writing one clears the selected hardware flags; zero leaves other flags alone.
+// This type deliberately exposes no read/modify/write operation.
+pub struct WriteOneToClearReg<T, Raw> {
+    pub addr: usize;
+
+    pub fn clear(self: WriteOneToClearReg<T, Raw>, mask: Raw): void {
+        unchecked {
+            const ptr = self.addr as~ *volatile Raw;
+            *ptr = mask;
+        }
+    }
+}
+
+pub fn write_one_to_clear<T, Raw>(addr: usize): WriteOneToClearReg<T, Raw> {
+    return WriteOneToClearReg<T, Raw> {
+        addr: addr
+    };
+}
+
+pub fn write_one_to_clear_view<T, Raw>(register: WriteOnlyReg<T, Raw>): WriteOneToClearReg<T, Raw> {
+    return write_one_to_clear<T, Raw>(register.addr);
+}
+
+pub type Reg32W1C<T> = WriteOneToClearReg<T, u32>;
+pub type Reg64W1C<T> = WriteOneToClearReg<T, u64>;

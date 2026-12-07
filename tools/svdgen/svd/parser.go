@@ -205,14 +205,14 @@ func toNumber(s string) int {
 	if s == "" {
 		return 0
 	}
-	if strings.HasPrefix(s, "0x") {
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
 		n, err := strconv.ParseInt(s[2:], 16, 64)
 		if err != nil {
 			warn("unable to covert hex %s", s)
 		}
 		return int(n)
 	}
-	if strings.HasPrefix(s, "0b") {
+	if strings.HasPrefix(s, "0b") || strings.HasPrefix(s, "0B") {
 		n, err := strconv.ParseInt(s[2:], 2, 64)
 		if err != nil {
 			warn("unable to covert binary %s", s)
@@ -554,7 +554,8 @@ func deriveRegisters(device Device, p Peripheral) []DerivedRegister {
 		typeName := baseTypeName(r.Name)
 		description := r.Description
 		addressOffset := toNumber(r.AddressOffset)
-		access := accessOrDefault(r.Access, p.Access)
+		access := effectiveRegisterAccess(r, p.Access)
+		r.ModifiedWriteValues = effectiveModifiedWriteValues(r)
 
 		if r.Size != "" {
 			size = toNumber(r.Size)
@@ -649,7 +650,8 @@ func deriveRegisters(device Device, p Peripheral) []DerivedRegister {
 				typeName := baseTypeName(clusterName + "_" + r.Name)
 				description := r.Description
 				addressOffset := toNumber(r.AddressOffset)
-				access := accessOrDefault(r.Access, p.Access)
+				access := effectiveRegisterAccess(r, p.Access)
+				r.ModifiedWriteValues = effectiveModifiedWriteValues(r)
 
 				if r.Size != "" {
 					size = toNumber(r.Size)
@@ -732,6 +734,47 @@ func accessOrDefault(access string, fallback string) string {
 		return access
 	}
 	return fallback
+}
+
+// Field access can narrow a register even when the SVD only supplies a
+// read-write peripheral default. Require every field to agree; mixed or
+// unspecified fields retain the register/peripheral access.
+func effectiveRegisterAccess(r Register, peripheralAccess string) string {
+	if r.Access != "" {
+		return r.Access
+	}
+	if len(r.Fields) != 0 {
+		access := r.Fields[0].Access
+		if access != "" {
+			uniform := true
+			for _, field := range r.Fields[1:] {
+				if field.Access != access {
+					uniform = false
+					break
+				}
+			}
+			if uniform {
+				return access
+			}
+		}
+	}
+	return peripheralAccess
+}
+
+func effectiveModifiedWriteValues(r Register) string {
+	if r.ModifiedWriteValues != "" {
+		return r.ModifiedWriteValues
+	}
+	if len(r.Fields) == 0 || r.Fields[0].ModifiedWriteValues == "" {
+		return ""
+	}
+	value := r.Fields[0].ModifiedWriteValues
+	for _, field := range r.Fields[1:] {
+		if field.ModifiedWriteValues != value {
+			return ""
+		}
+	}
+	return value
 }
 
 func baseTypeName(name string) string {

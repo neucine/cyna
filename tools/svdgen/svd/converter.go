@@ -19,6 +19,7 @@ var templateFile []byte
 type Options struct {
 	InitialiseFields bool
 	EmitFlags        bool
+	Peripherals      []string
 }
 
 type Context struct {
@@ -40,6 +41,32 @@ func Convert(r io.Reader, w io.Writer, options Options) error {
 	}
 
 	device := Parse(bytes)
+	if len(options.Peripherals) != 0 && !(len(options.Peripherals) == 1 && options.Peripherals[0] == "") {
+		requested := make(map[string]bool, len(options.Peripherals))
+		for _, name := range options.Peripherals {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				return fmt.Errorf("empty peripheral name in filter")
+			}
+			requested[name] = true
+		}
+		filtered := make([]Peripheral, 0, len(requested))
+		for _, peripheral := range device.Peripherals {
+			if requested[peripheral.Name] {
+				filtered = append(filtered, peripheral)
+				delete(requested, peripheral.Name)
+			}
+		}
+		if len(requested) != 0 {
+			missing := make([]string, 0, len(requested))
+			for name := range requested {
+				missing = append(missing, name)
+			}
+			sort.Strings(missing)
+			return fmt.Errorf("unknown peripherals: %s", strings.Join(missing, ", "))
+		}
+		device.Peripherals = filtered
+	}
 	return Write(w, device, options)
 }
 
@@ -68,8 +95,18 @@ func Write(writer io.Writer, device Device, options Options) error {
 				return "mmio.Reg"
 			}
 		},
-		"regType": func(access string, size int, qualifiedType string) string {
+		"regType": func(access string, modifiedWriteValues string, size int, qualifiedType string) string {
 			raw := rawType(size)
+			if strings.EqualFold(strings.TrimSpace(modifiedWriteValues), "oneToClear") {
+				switch raw {
+				case "u32":
+					return fmt.Sprintf("mmio.Reg32W1C<%s>", qualifiedType)
+				case "u64":
+					return fmt.Sprintf("mmio.Reg64W1C<%s>", qualifiedType)
+				default:
+					return fmt.Sprintf("mmio.WriteOneToClearReg<%s, %s>", qualifiedType, raw)
+				}
+			}
 			switch strings.ToLower(strings.TrimSpace(access)) {
 			case "read-only":
 				switch raw {
@@ -128,9 +165,12 @@ func Write(writer io.Writer, device Device, options Options) error {
 	}
 
 	output := strings.TrimRight(buffer.String(), "\n") + "\n"
+	output = trailingWhitespace.ReplaceAllString(output, "")
 	_, err = io.WriteString(writer, output)
 	return err
 }
+
+var trailingWhitespace = regexp.MustCompile(`(?m)[ \t]+$`)
 
 func registerMetadataLines(register DerivedRegister) []string {
 	lines := make([]string, 0, 5)
