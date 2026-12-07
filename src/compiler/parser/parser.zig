@@ -75,7 +75,7 @@ const Parser = struct {
         link_export: bool = false,
         asm_export: bool = false,
         isolated: bool = false,
-        concurrency_shareable: bool = false,
+        concurrency_sendable: bool = false,
         shared_value: bool = false,
         owned_value: bool = false,
         concurrency_trusted_extern: bool = false,
@@ -88,7 +88,7 @@ const Parser = struct {
         first_token: ?lexer.Token = null,
 
         fn hasAny(self: DeclAttrs) bool {
-            return self.abi_c or self.link_import or self.link_export or self.asm_export or self.isolated or self.concurrency_shareable or self.shared_value or self.owned_value or self.concurrency_trusted_extern or self.intrinsic_name != null or self.sequence_literal or self.slice_view or self.syntax_role != null;
+            return self.abi_c or self.link_import or self.link_export or self.asm_export or self.isolated or self.concurrency_sendable or self.shared_value or self.owned_value or self.concurrency_trusted_extern or self.intrinsic_name != null or self.sequence_literal or self.slice_view or self.syntax_role != null;
         }
     };
 
@@ -311,8 +311,8 @@ const Parser = struct {
         }
         if (self.match(.keyword_struct)) return self.parseStructWithAttrs(.normal, is_pub, attrs, doc);
         if (self.match(.keyword_packed)) {
-            if (attrs.concurrency_shareable and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_trusted_extern)) {
-                try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.shareable` is not supported on packed structs", .{});
+            if (attrs.concurrency_sendable and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_trusted_extern)) {
+                try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.sendable` is not supported on packed structs", .{});
                 return ParseError.ParseFailed;
             }
             try self.rejectAttrs(attrs, "structs");
@@ -512,16 +512,16 @@ const Parser = struct {
                 continue;
             }
 
-            if (std.mem.eql(u8, name, "concurrency.shareable")) {
-                if (attrs.concurrency_shareable) {
-                    try self.diagnostic_context.emitToken(self.path, at_token, "duplicate attribute `concurrency.shareable`", .{});
+            if (std.mem.eql(u8, name, "concurrency.sendable")) {
+                if (attrs.concurrency_sendable) {
+                    try self.diagnostic_context.emitToken(self.path, at_token, "duplicate attribute `concurrency.sendable`", .{});
                     return ParseError.ParseFailed;
                 }
                 if (arg_count != 0) {
-                    try self.diagnostic_context.emitToken(self.path, at_token, "attribute `concurrency.shareable` expects no arguments", .{});
+                    try self.diagnostic_context.emitToken(self.path, at_token, "attribute `concurrency.sendable` expects no arguments", .{});
                     return ParseError.ParseFailed;
                 }
-                attrs.concurrency_shareable = true;
+                attrs.concurrency_sendable = true;
                 continue;
             }
 
@@ -534,17 +534,17 @@ const Parser = struct {
                 continue;
             }
 
-            if (std.mem.eql(u8, name, "ownership.shared") or std.mem.eql(u8, name, "shared_value")) {
+            if (std.mem.eql(u8, name, "ownership.shared")) {
                 if (attrs.shared_value) {
-                    try self.diagnostic_context.emitToken(self.path, at_token, "duplicate shared ownership attribute", .{});
+                    try self.diagnostic_context.emitToken(self.path, at_token, "duplicate attribute `ownership.shared`", .{});
                     return ParseError.ParseFailed;
                 }
                 if (arg_count != 0) {
-                    try self.diagnostic_context.emitToken(self.path, at_token, "shared ownership attribute expects no arguments", .{});
+                    try self.diagnostic_context.emitToken(self.path, at_token, "attribute `ownership.shared` expects no arguments", .{});
                     return ParseError.ParseFailed;
                 }
                 if (attrs.owned_value) {
-                    try self.diagnostic_context.emitToken(self.path, at_token, "shared and owned behavior attributes cannot combine", .{});
+                    try self.diagnostic_context.emitToken(self.path, at_token, "`ownership.shared` and `ownership.owned` cannot combine", .{});
                     return ParseError.ParseFailed;
                 }
                 attrs.shared_value = true;
@@ -667,19 +667,19 @@ const Parser = struct {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.isolated` is only supported on functions", .{});
             return ParseError.ParseFailed;
         }
-        if (attrs.concurrency_shareable and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_trusted_extern)) {
-            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.shareable` is only supported on structs", .{});
+        if (attrs.concurrency_sendable and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_trusted_extern)) {
+            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.sendable` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
-        if (attrs.shared_value and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_shareable or attrs.concurrency_trusted_extern)) {
-            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `shared_value` is only supported on structs", .{});
+        if (attrs.shared_value and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_sendable or attrs.concurrency_trusted_extern)) {
+            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `ownership.shared` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
         if (attrs.owned_value) {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `ownership.owned` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
-        if (attrs.concurrency_trusted_extern and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_shareable or attrs.shared_value)) {
+        if (attrs.concurrency_trusted_extern and !(attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_sendable or attrs.shared_value)) {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.trusted_extern` is only supported on extern functions", .{});
             return ParseError.ParseFailed;
         }
@@ -1071,12 +1071,12 @@ const Parser = struct {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.isolated` is only supported on functions", .{});
             return ParseError.ParseFailed;
         }
-        if (attrs.concurrency_shareable) {
-            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.shareable` is only supported on structs", .{});
+        if (attrs.concurrency_sendable) {
+            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.sendable` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
         if (attrs.shared_value) {
-            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `shared_value` is only supported on structs", .{});
+            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `ownership.shared` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
         if (attrs.owned_value) {
@@ -1121,19 +1121,19 @@ const Parser = struct {
             try self.parseStruct(layout, is_pub, .{}, doc);
             return;
         }
-        if ((attrs.concurrency_shareable and (attrs.shared_value or attrs.owned_value)) or
+        if ((attrs.concurrency_sendable and attrs.owned_value) or
             (attrs.shared_value and attrs.owned_value) or
-            (!attrs.concurrency_shareable and !attrs.shared_value and !attrs.owned_value) or
+            (!attrs.concurrency_sendable and !attrs.shared_value and !attrs.owned_value) or
             attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_trusted_extern)
         {
             try self.rejectAttrs(attrs, "structs");
             return;
         }
-        try self.parseStruct(layout, is_pub, .{ .is_concurrency_shareable = attrs.concurrency_shareable, .is_shared_value = attrs.shared_value, .is_owned_value = attrs.owned_value }, doc);
+        try self.parseStruct(layout, is_pub, .{ .is_concurrency_sendable = attrs.concurrency_sendable, .is_shared_value = attrs.shared_value, .is_owned_value = attrs.owned_value }, doc);
     }
 
     const StructAttrFlags = struct {
-        is_concurrency_shareable: bool = false,
+        is_concurrency_sendable: bool = false,
         is_shared_value: bool = false,
         is_owned_value: bool = false,
     };
@@ -1243,7 +1243,7 @@ const Parser = struct {
             .fields = try fields.toOwnedSlice(self.allocator),
             .methods = try methods.toOwnedSlice(self.allocator),
             .is_pub = is_pub,
-            .is_concurrency_shareable = flags.is_concurrency_shareable,
+            .is_concurrency_sendable = flags.is_concurrency_sendable,
             .is_shared_value = flags.is_shared_value,
             .is_owned_value = flags.is_owned_value,
             .name_token = name,
@@ -1378,7 +1378,7 @@ const Parser = struct {
         const abi_name = try self.parseCAbiSpecifier("extern");
 
         if (self.match(.keyword_fn)) {
-            if (attrs.hasAny() and (!attrs.concurrency_trusted_extern or attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_shareable)) {
+            if (attrs.hasAny() and (!attrs.concurrency_trusted_extern or attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_sendable)) {
                 try self.rejectAttrs(attrs, "`extern` declarations");
                 return;
             }
@@ -1543,8 +1543,8 @@ const Parser = struct {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `asm.export` is only valid on constants", .{});
             return ParseError.ParseFailed;
         }
-        if (attrs.concurrency_shareable) {
-            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.shareable` is only supported on structs", .{});
+        if (attrs.concurrency_sendable) {
+            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.sendable` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
         if (attrs.owned_value) {
@@ -1562,7 +1562,7 @@ const Parser = struct {
             return;
         }
         if (attrs.intrinsic_name) |intrinsic_name| {
-            if (attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_shareable or attrs.shared_value or attrs.concurrency_trusted_extern) {
+            if (attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_sendable or attrs.shared_value or attrs.concurrency_trusted_extern) {
                 try self.diagnostic_context.emitToken(self.path, attrs.intrinsic_token.?, "attribute `intrinsic` cannot be combined with other function attributes", .{});
                 return ParseError.ParseFailed;
             }
@@ -1612,7 +1612,7 @@ const Parser = struct {
             return method;
         }
         if (attrs.slice_view) {
-            if (attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_shareable or attrs.shared_value or attrs.concurrency_trusted_extern or attrs.intrinsic_name != null or attrs.sequence_literal) {
+            if (attrs.abi_c or attrs.link_import or attrs.link_export or attrs.asm_export or attrs.isolated or attrs.concurrency_sendable or attrs.shared_value or attrs.concurrency_trusted_extern or attrs.intrinsic_name != null or attrs.sequence_literal) {
                 try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `syntax.slice_view` cannot be combined with other method attributes", .{});
                 return ParseError.ParseFailed;
             }
@@ -1627,8 +1627,8 @@ const Parser = struct {
             try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `asm.export` is only valid on constants", .{});
             return ParseError.ParseFailed;
         }
-        if (attrs.concurrency_shareable) {
-            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.shareable` is only supported on structs", .{});
+        if (attrs.concurrency_sendable) {
+            try self.diagnostic_context.emitToken(self.path, attrs.first_token.?, "attribute `concurrency.sendable` is only supported on structs", .{});
             return ParseError.ParseFailed;
         }
         if (attrs.sequence_literal) {

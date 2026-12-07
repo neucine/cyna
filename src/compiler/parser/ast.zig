@@ -367,7 +367,7 @@ pub const StructDecl = struct {
     fields: []FieldDecl,
     methods: []Function,
     is_pub: bool,
-    is_concurrency_shareable: bool = false,
+    is_concurrency_sendable: bool = false,
     is_shared_value: bool = false,
     is_owned_value: bool = false,
     owns_name: bool = false,

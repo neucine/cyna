@@ -1598,7 +1598,7 @@ pub const StructLookup = struct {
     layout: ast.StructLayout,
     is_shared_value: bool = false,
     is_owned_value: bool = false,
-    is_concurrency_shareable: bool = false,
+    is_concurrency_sendable: bool = false,
     fields: Fields,
 
     const Fields = union(enum) {
@@ -1821,7 +1821,7 @@ pub fn Lookup(comptime SemaContext: type) type {
                     .layout = decl.layout,
                     .is_shared_value = decl.is_shared_value,
                     .is_owned_value = decl.is_owned_value,
-                    .is_concurrency_shareable = decl.is_concurrency_shareable,
+                    .is_concurrency_sendable = decl.is_concurrency_sendable,
                     .fields = .{ .ast_fields = decl.fields },
                 };
             }
@@ -1832,7 +1832,7 @@ pub fn Lookup(comptime SemaContext: type) type {
                     .layout = decl.layout,
                     .is_shared_value = decl.is_shared_value,
                     .is_owned_value = decl.is_owned_value,
-                    .is_concurrency_shareable = decl.is_concurrency_shareable,
+                    .is_concurrency_sendable = decl.is_concurrency_sendable,
                     .fields = .{ .inst_fields = decl.fields },
                 };
             }
@@ -1893,7 +1893,7 @@ pub fn Lookup(comptime SemaContext: type) type {
                             .layout = decl.layout,
                             .is_shared_value = decl.is_shared_value,
                             .is_owned_value = decl.is_owned_value,
-                            .is_concurrency_shareable = decl.is_concurrency_shareable,
+                            .is_concurrency_sendable = decl.is_concurrency_sendable,
                             .fields = .{ .inst_fields = decl.fields },
                         }
                     else
@@ -2707,8 +2707,8 @@ pub const lowering = struct {
                 for (program.structs) |decl| {
                     try validateSliceViewMethods(context, path, decl);
                     try validateSyntaxMethods(context, path, decl);
-                    if (decl.is_concurrency_shareable and !intrinsics.moduleHasCapability(decl.module_name, .declare_concurrency_shareable)) {
-                        try context.diagnostic_context.emitToken(path, decl.name_token, "attribute `concurrency.shareable` is only supported in std/core modules", .{});
+                    if (decl.is_concurrency_sendable and !intrinsics.moduleHasCapability(decl.module_name, .declare_concurrency_sendable)) {
+                        try context.diagnostic_context.emitToken(path, decl.name_token, "attribute `concurrency.sendable` is only supported in std/core modules", .{});
                         return SemaError.SemanticFailed;
                     }
                     if (decl.is_shared_value and decl.type_params.len != 0) {
@@ -2719,7 +2719,7 @@ pub const lowering = struct {
                         try context.diagnostic_context.emitToken(path, decl.name_token, "shared handle type `{s}` must contain exactly one handle field", .{decl.name});
                         return SemaError.SemanticFailed;
                     }
-                    if (decl.is_owned_value and !intrinsics.moduleHasCapability(decl.module_name, .declare_concurrency_shareable)) {
+                    if (decl.is_owned_value and !intrinsics.moduleHasCapability(decl.module_name, .declare_concurrency_sendable)) {
                         try context.diagnostic_context.emitToken(path, decl.name_token, "attribute `ownership.owned` is only supported in std/core modules", .{});
                         return SemaError.SemanticFailed;
                     }

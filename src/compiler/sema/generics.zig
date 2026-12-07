@@ -480,7 +480,7 @@ pub fn instantiateGenericStructWithTypeArgs(
             .layout = decl.layout,
             .is_shared_value = decl.is_shared_value,
             .is_owned_value = decl.is_owned_value,
-            .is_concurrency_shareable = decl.is_concurrency_shareable,
+            .is_concurrency_sendable = decl.is_concurrency_sendable,
             .type_args = type_args,
             .fields = try fields.toOwnedSlice(allocator),
         };
