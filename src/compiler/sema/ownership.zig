@@ -749,11 +749,10 @@ pub fn findLiteralField(fields: []const ast.StructLiteralField, name: []const u8
     return null;
 }
 
-pub const OwnershipClass = enum(u8) {
+pub const ValueBehavior = enum(u8) {
     plain,
     shared,
     owned,
-    borrowed,
 };
 
 pub fn exprPathContainsDeref(expr: *ast.Expr) bool {
@@ -1570,7 +1569,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 .type_id = metadata.type_id,
                 .semantics = .{
                     .category = .value,
-                    .ownership = metadata.semantics.ownership,
+                    .behavior = metadata.semantics.behavior,
                     .cleanup = .transferred,
                 },
                 .consumption = .{
@@ -1588,7 +1587,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             });
         }
 
-        pub fn rejectProjectedResourceTransferForTypedValue(
+        pub fn rejectProjectedOwnedValueHandoff(
             context: *SemaContext,
             path: []const u8,
             program: ast.Program,
@@ -1598,10 +1597,10 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             action: []const u8,
         ) SemaError!void {
             // Current conservative sink gate for projected resource transfer.
-            // Live callers cover binding, assignment, return, and resource-typed
+            // Live callers cover binding, assignment, return, and owned-value
             // call-argument sinks; keeping those paths unified here avoids drifting
             // back toward older AST-shape-specific rejection behavior.
-            if (value.value_semantics.category != .borrowed_projection) return;
+            if (!value.value_semantics.projected_read) return;
             if (!try canonicalTypeIsOwnedValue(context, path, program, expected_type_id)) return;
             try emitOwnershipDiagnostic(
                 context,
@@ -1919,9 +1918,10 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 .string => query.markStatic(),
                 .name => |name| {
                     if (findLocal(locals, name.text)) |local| {
-                        const class = try ownershipClass(context, path, program, current_module, try local.canonicalTypeId(context));
+                        const features = try ownershipFeatures(context, path, program, current_module, try local.canonicalTypeId(context));
+                        const is_borrow_carrier = features.anyBorrowed() and !features.anyOwned() and !features.has_shared;
                         if (local.is_param) {
-                            if (class == .borrowed)
+                            if (is_borrow_carrier)
                                 query.markParam(name.text)
                             else
                                 query.markParamOwner(name.text);
@@ -4166,11 +4166,12 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 else => {},
             }
             if (try detailedOwnershipSummary(context, allocator, path, program, current_module, type_id)) |detail| return detail;
-            return switch (try ownershipClass(context, path, program, current_module, type_id)) {
+            if (try typeMayCarryBorrowedProvenance(context, path, program, current_module, type_id))
+                return try allocator.dupe(u8, "carries borrowed/view data");
+            return switch (try valueBehavior(context, path, program, current_module, type_id)) {
                 .plain => null,
-                .shared => try allocator.dupe(u8, "shared / copy-value"),
+                .shared => try allocator.dupe(u8, "shared value"),
                 .owned => try allocator.dupe(u8, "owns nested storage"),
-                .borrowed => try allocator.dupe(u8, "carries borrowed/view data"),
             };
         }
 
@@ -4229,7 +4230,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
         ) SemaError!?[]u8 {
             const features = try ownershipFeatures(context, path, program, current_module, type_id);
             if (!features.anyOwned() and !features.anyBorrowed()) {
-                return if (features.has_shared) try allocator.dupe(u8, "shared / copy-value") else null;
+                return if (features.has_shared) try allocator.dupe(u8, "shared value") else null;
             }
 
             var parts = std.ArrayListUnmanaged([]const u8).empty;
@@ -4264,7 +4265,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 }
                 return try std.fmt.allocPrint(allocator, "carries borrowed/view data ({s})", .{joined.items});
             }
-            return try std.fmt.allocPrint(allocator, "mixed ownership ({s})", .{joined.items});
+            return try std.fmt.allocPrint(allocator, "contains owned values and borrowed access ({s})", .{joined.items});
         }
 
         pub fn ownershipFeatures(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, type_id: semantic_types.TypeId) SemaError!OwnershipFeatures {
@@ -4463,16 +4464,15 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             };
         }
 
-        pub fn ownershipClass(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, type_id: semantic_types.TypeId) SemaError!OwnershipClass {
+        pub fn valueBehavior(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, type_id: semantic_types.TypeId) SemaError!ValueBehavior {
             const facts = try ownershipFeatures(context, path, program, current_module, type_id);
             if (facts.anyOwned()) return .owned;
             if (facts.has_shared) return .shared;
-            if (facts.anyBorrowed()) return .borrowed;
             return .plain;
         }
 
         pub fn typeIsOwnedForProtocol(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, type_id: semantic_types.TypeId) SemaError!bool {
-            return (try ownershipClass(context, path, program, current_module, type_id)) == .owned;
+            return (try valueBehavior(context, path, program, current_module, type_id)) == .owned;
         }
 
         pub fn finalizeAndRecordExprSemantics(
@@ -4482,10 +4482,9 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             current_module: []const u8,
             typed: *TypedExpr,
         ) SemaError!void {
-            if (typed.value_semantics.category != .borrowed_projection) {
-                const ownership: sir.Ownership = switch (try ownershipClass(context, path, program, current_module, typed.type_id)) {
+            if (!typed.value_semantics.projected_read) {
+                const behavior: sir.ValueBehavior = switch (try valueBehavior(context, path, program, current_module, typed.type_id)) {
                     .plain => .plain,
-                    .borrowed => .borrowed,
                     .shared => .shared,
                     .owned => .owned,
                 };
@@ -4494,19 +4493,20 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                 else
                     .value;
                 const transfers_ownership = switch (typed.expr.*) {
-                    .sparse_take, .take_index_local, .take_index_path_local, .take_path_local => ownership == .shared or ownership == .owned,
+                    .sparse_take, .take_index_local, .take_index_path_local, .take_path_local => behavior == .shared or behavior == .owned,
                     else => false,
                 };
                 const cleanup: sir.CleanupPolicy = if (transfers_ownership)
                     .transferred
-                else if (ownership == .plain or ownership == .borrowed or category == .place or try semanticExprAliasesExistingStorage(context, typed.expr))
+                else if (behavior == .plain or category == .place or try semanticExprAliasesExistingStorage(context, typed.expr))
                     .none
                 else
                     .full_expression;
                 typed.value_semantics = .{
                     .category = category,
-                    .ownership = ownership,
+                    .behavior = behavior,
                     .cleanup = cleanup,
+                    .borrowed_access = try typeMayCarryBorrowedProvenance(context, path, program, current_module, typed.type_id),
                 };
             }
             if (!typed.value_semantics.isValid()) return error.SemanticFailed;

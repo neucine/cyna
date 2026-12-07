@@ -503,7 +503,8 @@ var q: *const User = get_user();  // q can change, pointee is read-only
 Functions, types, structs, enums, and unions may be declared at top level.
 Every ordinary top-level `const` or `var` binding requires an initializer.
 The initializer must be statically constructible, and the binding must have a
-declarative, copy-valued type. Resource-valued globals are not supported.
+declarative type whose value can be copied without handing off owned data.
+Globals containing owned values are not supported.
 These rules apply equally to `const` and `var`; `var` permits subsequent
 mutation but does not permit runtime initialization. An `extern c` global is
 a declaration of storage supplied by C and has a type but no Cyna initializer.

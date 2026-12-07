@@ -254,7 +254,7 @@ test "place matrix compiler identity verifier rejects missing owned place and fo
         .{ .decl_id = global_id, .module_name = "sample", .name = "stored", .is_mutable = true, .init = null },
         .{ .decl_id = other_global_id, .module_name = "sample", .name = "other", .is_mutable = true, .init = null },
     };
-    const owned_place: sir.ValueSemantics = .{ .category = .place, .ownership = .owned, .cleanup = .scope };
+    const owned_place: sir.ValueSemantics = .{ .category = .place, .behavior = .owned, .cleanup = .scope };
     var entries = [_]sir.ExprMetadataEntry{
         .{ .expr = &local, .metadata = .{ .type_id = int_type, .semantics = owned_place, .checked_place_root = .{ .binding = binding_id } } },
         .{ .expr = &global_ref, .metadata = .{ .type_id = int_type, .semantics = owned_place, .checked_place_root = .{ .global = global_id } } },

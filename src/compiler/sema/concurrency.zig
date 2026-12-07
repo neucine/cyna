@@ -287,7 +287,7 @@ pub fn Walker(comptime host: anytype) type {
             return canonicalTypeIsThreadShareable(context, path, program, type_id, &visited);
         }
 
-        pub fn firstNonTransferableResourcePath(
+        pub fn firstNonTransferableTypePath(
             context: *SemaContext,
             allocator: std.mem.Allocator,
             path: []const u8,
@@ -299,7 +299,7 @@ pub fn Walker(comptime host: anytype) type {
 
             var visited: std.ArrayListUnmanaged(semantic_types.TypeId) = .empty;
             defer visited.deinit(allocator);
-            return canonicalFirstNonTransferableResourcePath(context, allocator, path, program, type_id, root, &visited);
+            return canonicalFirstNonTransferableTypePath(context, allocator, path, program, type_id, root, &visited);
         }
 
         fn canonicalTypeIsConcurrencySendable(context: *SemaContext, program: ast.Program, type_id: semantic_types.TypeId) bool {
@@ -468,7 +468,7 @@ pub fn Walker(comptime host: anytype) type {
             return true;
         }
 
-        fn canonicalFirstNonTransferableResourcePath(
+        fn canonicalFirstNonTransferableTypePath(
             context: *SemaContext,
             allocator: std.mem.Allocator,
             path: []const u8,
@@ -481,49 +481,49 @@ pub fn Walker(comptime host: anytype) type {
                 .primitive, .inferred_integer, .inferred_float, .integer, .float => null,
                 // A definition-site binder names no concrete resource of its own.
                 .generic_parameter => null,
-                .optional => |child| canonicalFirstNonTransferableResourcePath(context, allocator, path, program, child, prefix, visited),
-                .array => |array| canonicalFirstNonTransferableResourcePath(context, allocator, path, program, array.item, prefix, visited),
+                .optional => |child| canonicalFirstNonTransferableTypePath(context, allocator, path, program, child, prefix, visited),
+                .array => |array| canonicalFirstNonTransferableTypePath(context, allocator, path, program, array.item, prefix, visited),
                 .tuple => |members| blk: {
                     for (members) |member| {
-                        if (try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, member, prefix, visited)) |found| break :blk found;
+                        if (try canonicalFirstNonTransferableTypePath(context, allocator, path, program, member, prefix, visited)) |found| break :blk found;
                     }
                     break :blk null;
                 },
                 .result => |result| blk: {
-                    if (try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, result.ok, prefix, visited)) |found|
+                    if (try canonicalFirstNonTransferableTypePath(context, allocator, path, program, result.ok, prefix, visited)) |found|
                         break :blk found;
-                    break :blk try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, result.err, prefix, visited);
+                    break :blk try canonicalFirstNonTransferableTypePath(context, allocator, path, program, result.err, prefix, visited);
                 },
                 .error_union => |members| blk: {
                     for (members) |member| {
-                        if (try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, member, prefix, visited)) |found| break :blk found;
+                        if (try canonicalFirstNonTransferableTypePath(context, allocator, path, program, member, prefix, visited)) |found| break :blk found;
                     }
                     break :blk null;
                 },
                 .dense_array, .sparse_array => |item| blk: {
                     const item_path = try appendFieldPath(allocator, prefix, "item");
                     defer allocator.free(item_path);
-                    break :blk try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, item, item_path, visited);
+                    break :blk try canonicalFirstNonTransferableTypePath(context, allocator, path, program, item, item_path, visited);
                 },
                 .nominal => |nominal| switch (nominal.kind) {
                     .@"enum" => null,
-                    .@"struct" => canonicalStructFirstNonTransferableResourcePath(context, allocator, path, program, type_id, prefix, visited),
-                    .@"union" => canonicalUnionFirstNonTransferableResourcePath(context, allocator, path, program, type_id, prefix, visited),
+                    .@"struct" => canonicalStructFirstNonTransferableTypePath(context, allocator, path, program, type_id, prefix, visited),
+                    .@"union" => canonicalUnionFirstNonTransferableTypePath(context, allocator, path, program, type_id, prefix, visited),
                     .type_alias => if (nominal.underlying) |underlying|
-                        canonicalFirstNonTransferableResourcePath(context, allocator, path, program, underlying, prefix, visited)
+                        canonicalFirstNonTransferableTypePath(context, allocator, path, program, underlying, prefix, visited)
                     else
                         try allocator.dupe(u8, prefix),
                     else => try allocator.dupe(u8, prefix),
                 },
                 .generic_instance => |instance| switch (instance.kind) {
-                    .@"struct" => canonicalStructFirstNonTransferableResourcePath(context, allocator, path, program, type_id, prefix, visited),
+                    .@"struct" => canonicalStructFirstNonTransferableTypePath(context, allocator, path, program, type_id, prefix, visited),
                     else => try allocator.dupe(u8, prefix),
                 },
                 .slice, .ref_, .raw, .owned, .callable => try allocator.dupe(u8, prefix),
             };
         }
 
-        fn canonicalStructFirstNonTransferableResourcePath(
+        fn canonicalStructFirstNonTransferableTypePath(
             context: *SemaContext,
             allocator: std.mem.Allocator,
             path: []const u8,
@@ -533,7 +533,7 @@ pub fn Walker(comptime host: anytype) type {
             visited: *std.ArrayListUnmanaged(semantic_types.TypeId),
         ) SemaError!?[]const u8 {
             if (canonicalArcPayloadType(context, type_id)) |payload| {
-                return canonicalFirstNonTransferableResourcePath(context, allocator, path, program, payload, prefix, visited);
+                return canonicalFirstNonTransferableTypePath(context, allocator, path, program, payload, prefix, visited);
             }
             if (canonicalTypeIsConcurrencySendable(context, program, type_id)) return null;
             if (canonicalTypeVisited(visited.items, type_id)) return null;
@@ -547,7 +547,7 @@ pub fn Walker(comptime host: anytype) type {
                     const field_type = try parseType(context, path, program, decl.module_name, field.type_name);
                     const field_path = try appendFieldPath(allocator, prefix, field.name);
                     defer allocator.free(field_path);
-                    if (try canonicalFirstNonTransferableResourcePath(
+                    if (try canonicalFirstNonTransferableTypePath(
                         context,
                         allocator,
                         path,
@@ -560,7 +560,7 @@ pub fn Walker(comptime host: anytype) type {
                 .inst_fields => |fields| for (fields) |field| {
                     const field_path = try appendFieldPath(allocator, prefix, field.name);
                     defer allocator.free(field_path);
-                    if (try canonicalFirstNonTransferableResourcePath(
+                    if (try canonicalFirstNonTransferableTypePath(
                         context,
                         allocator,
                         path,
@@ -574,7 +574,7 @@ pub fn Walker(comptime host: anytype) type {
             return null;
         }
 
-        fn canonicalUnionFirstNonTransferableResourcePath(
+        fn canonicalUnionFirstNonTransferableTypePath(
             context: *SemaContext,
             allocator: std.mem.Allocator,
             path: []const u8,
@@ -593,11 +593,11 @@ pub fn Walker(comptime host: anytype) type {
                 const field_type = try parseType(context, path, program, decl.module_name, type_name);
                 const field_path = try appendFieldPath(allocator, prefix, field.name);
                 defer allocator.free(field_path);
-                if (try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, field_type, field_path, visited)) |resource| return resource;
+                if (try canonicalFirstNonTransferableTypePath(context, allocator, path, program, field_type, field_path, visited)) |resource| return resource;
             }
             for (decl.variants) |variant| {
                 const variant_type = try parseType(context, path, program, decl.module_name, variant);
-                if (try canonicalFirstNonTransferableResourcePath(context, allocator, path, program, variant_type, prefix, visited)) |resource| return resource;
+                if (try canonicalFirstNonTransferableTypePath(context, allocator, path, program, variant_type, prefix, visited)) |resource| return resource;
             }
             return null;
         }
@@ -726,15 +726,15 @@ pub fn Walker(comptime host: anytype) type {
                     if (try typeIsThreadTransferable(context, path, program, param_type_id)) continue;
                     const rendered = try formatTypeDisplay(context, param_type);
                     defer allocator.free(rendered);
-                    const resource = try firstNonTransferableResourcePath(context, allocator, path, program, param_type_id);
+                    const resource = try firstNonTransferableTypePath(context, allocator, path, program, param_type_id);
                     defer if (resource) |resource_name| allocator.free(resource_name);
                     const payload_kind = payloadKind(canonicalTypeNode(context, param_type));
                     const reason = payloadNonTransferReason(payload_kind);
                     if (resource) |resource_name| {
                         if (reason) |text| {
-                            try context.diagnostic_context.emitToken(path, firstExprToken(args[arg_index].value), "concurrency boundary `{s}.{s}` payload type `{s}` is not thread-safe to transfer; resource: {s}; reason: {s}; help: {s}", .{ owner, name, rendered, resource_name, text, payloadNonTransferHelp(payload_kind) });
+                            try context.diagnostic_context.emitToken(path, firstExprToken(args[arg_index].value), "concurrency boundary `{s}.{s}` payload type `{s}` is not thread-safe to transfer; type component: {s}; reason: {s}; help: {s}", .{ owner, name, rendered, resource_name, text, payloadNonTransferHelp(payload_kind) });
                         } else {
-                            try context.diagnostic_context.emitToken(path, firstExprToken(args[arg_index].value), "concurrency boundary `{s}.{s}` payload type `{s}` is not thread-safe to transfer; resource: {s}; help: wrap shared mutable resources in a sync resource such as Mutex, RwLock, Atomic, Channel, or a std concurrent container", .{ owner, name, rendered, resource_name });
+                            try context.diagnostic_context.emitToken(path, firstExprToken(args[arg_index].value), "concurrency boundary `{s}.{s}` payload type `{s}` is not thread-safe to transfer; type component: {s}; help: wrap shared mutable resources in a sync resource such as Mutex, RwLock, Atomic, Channel, or a std concurrent container", .{ owner, name, rendered, resource_name });
                         }
                     } else {
                         try context.diagnostic_context.emitToken(path, firstExprToken(args[arg_index].value), "concurrency boundary `{s}.{s}` payload type `{s}` is not thread-safe to transfer", .{ owner, name, rendered });
@@ -1580,7 +1580,7 @@ pub fn TrampolineOwner(comptime host: anytype) type {
             }
 
             const decl_id = (try registerGeneratedDecl(context, module_name, null, name, .function)) orelse return error.SemanticFailed;
-            if (input_metadata.semantics.ownership == .owned or input_metadata.semantics.ownership == .shared) {
+            if (input_metadata.semantics.behavior == .owned or input_metadata.semantics.behavior == .shared) {
                 const payload_index: u32 = if (with_context) 1 else 0;
                 const record: sir.Record = .{ .effect = .{ .move = .{
                     .source = .{ .generated_payload = params[1].binding_id.? },

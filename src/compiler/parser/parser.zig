@@ -2719,7 +2719,7 @@ const Parser = struct {
                 break :blk null;
             }
             if (self.match(.colon)) {
-                _ = try self.expect(.r_bracket, "expected `]` after `:` in runtime array type");
+                _ = try self.expect(.r_bracket, "expected `]` after `:` in dense storage type");
                 const item_type = try self.parseTypeName(message);
                 errdefer item_type.deinit(self.allocator);
                 const args = try self.allocator.alloc(ast.TypeName, 1);
@@ -2908,7 +2908,7 @@ const Parser = struct {
                 return ParseError.ParseFailed;
             }
             if (!typeAcceptsArgs(token.lexeme)) {
-                try self.diagnostic_context.emitToken(self.path, token, "only generic struct names accept type arguments; use `[:]T` for owned runtime arrays", .{});
+                try self.diagnostic_context.emitToken(self.path, token, "only generic struct names accept type arguments; use `[:]T` for dense storage", .{});
                 return ParseError.ParseFailed;
             }
             while (true) {
@@ -4656,9 +4656,9 @@ const Parser = struct {
             const open = self.previous();
             if (self.match(.colon)) {
                 if (self.match(.r_bracket)) {
-                    const item_type = try self.parseTypeName("expected runtime array item type");
+                    const item_type = try self.parseTypeName("expected dense storage item type");
                     errdefer item_type.deinit(self.allocator);
-                    _ = try self.expect(.l_bracket, "expected `[` after runtime array type");
+                    _ = try self.expect(.l_bracket, "expected `[` after dense storage type");
                     const items = try self.parseBracketSequenceItems();
                     const type_args = try self.allocator.alloc(ast.TypeName, 1);
                     type_args[0] = item_type;
@@ -4725,7 +4725,7 @@ const Parser = struct {
                     return expr;
                 }
 
-                const item_type = try self.parseTypeName("expected runtime array item type");
+                const item_type = try self.parseTypeName("expected dense storage item type");
                 const expr = try self.allocator.create(ast.Expr);
                 expr.* = .{ .new_array = .{
                     .token = open,

@@ -381,7 +381,7 @@ pub fn applyAssociatedProjectionShape(
     base: semantic_types.TypeId,
 ) Error!semantic_types.TypeId {
     if (type_name.args.len != 0 or type_name.array_len != null or type_name.array_len_name != null or type_name.is_slice or type_name.is_function or type_name.is_arrow_callable or type_name.is_owned or type_name.is_raw) {
-        try context.diagnostic_context.emitToken(path, type_name.token, "associated type projections support only direct values, references, and optionals", .{});
+        try context.diagnostic_context.emitToken(path, type_name.token, "associated type projections support only direct types, alias pointers, and optionals", .{});
         return Error.SemanticFailed;
     }
     var result = base;
@@ -830,7 +830,7 @@ pub fn validateAssociatedProjectionName(
         if (!candidate.is_const_value and std.mem.eql(u8, candidate.name, qualifier)) break candidate;
     } else return false;
     if (type_name.args.len != 0 or type_name.array_len != null or type_name.array_len_name != null or type_name.is_slice or type_name.is_function or type_name.is_arrow_callable or type_name.is_owned or type_name.is_raw) {
-        try context.diagnostic_context.emitToken(path, type_name.token, "associated type projections support only direct values, references, and optionals", .{});
+        try context.diagnostic_context.emitToken(path, type_name.token, "associated type projections support only direct types, alias pointers, and optionals", .{});
         return Error.SemanticFailed;
     }
     var matches: usize = 0;

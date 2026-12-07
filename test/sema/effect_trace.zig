@@ -579,7 +579,7 @@ test "straight-line trace retains nested argument order and rejects a lost child
     const args = [_]sir.CallArg{.{ .value = &nested }};
     var call: sir.Expr = .{ .call = .{ .module_name = "sample", .owner = null, .callee = "use", .args = &args } };
     const metadata = [_]sir.ExprMetadataEntry{
-        .{ .expr = &owner, .metadata = .{ .type_id = @fromBackingInt(@intCast(1)), .semantics = .{ .category = .place, .ownership = .owned, .cleanup = .full_expression }, .consumption = .{ .transfer = .move }, .checked_place_root = .{ .binding = @fromBackingInt(@intCast(1)) } } },
+        .{ .expr = &owner, .metadata = .{ .type_id = @fromBackingInt(@intCast(1)), .semantics = .{ .category = .place, .behavior = .owned, .cleanup = .full_expression }, .consumption = .{ .transfer = .move }, .checked_place_root = .{ .binding = @fromBackingInt(@intCast(1)) } } },
         .{ .expr = &scalar, .metadata = .{ .type_id = @fromBackingInt(@intCast(2)), .semantics = .plainValue() } },
         .{ .expr = &nested, .metadata = .{ .type_id = @fromBackingInt(@intCast(2)), .semantics = .plainValue() } },
         .{ .expr = &call, .metadata = .{ .type_id = @fromBackingInt(@intCast(2)), .semantics = .plainValue() } },
@@ -609,7 +609,7 @@ test "SIR verifier rejects a missing or forged handoff effect" {
     var handoff: sir.Expr = .{ .handoff_local = "owner" };
     var metadata = [_]sir.ExprMetadataEntry{.{ .expr = &handoff, .metadata = .{
         .type_id = @fromBackingInt(@intCast(1)),
-        .semantics = .{ .category = .value, .ownership = .owned, .cleanup = .transferred },
+        .semantics = .{ .category = .value, .behavior = .owned, .cleanup = .transferred },
         .consumption = .{ .transfer = .move },
         .temporary_id = @fromBackingInt(@intCast(5)),
         .checked_place_root = .{ .binding = @fromBackingInt(@intCast(1)) },
@@ -848,7 +848,7 @@ test "Task result extraction takes a shared payload from its checked raw box" {
     try trace.verifyModule(allocator, &module);
     for (module.expr_metadata) |entry| {
         if (entry.expr.* != .task_result_take) continue;
-        try std.testing.expect(entry.metadata.semantics.ownership == .shared);
+        try std.testing.expect(entry.metadata.semantics.behavior == .shared);
         try std.testing.expect(entry.metadata.temporary_id != null);
         const take = &@constCast(entry.expr).task_result_take;
         const saved = take.checked_payload_take orelse return error.TestUnexpectedResult;
@@ -996,7 +996,7 @@ test "borrowed closure capture records a borrow after evaluation" {
         const closure = &@constCast(entry.expr).closure;
         const capture = closure.captures[0];
         const metadata = module.metadataForExpr(capture) orelse return error.TestUnexpectedResult;
-        try std.testing.expect(metadata.semantics.ownership == .borrowed);
+        try std.testing.expect(metadata.semantics.borrowed_access);
         const records = closure.checked_transfers orelse return error.TestUnexpectedResult;
         const record = records[0] orelse return error.TestUnexpectedResult;
         try std.testing.expect(record.effect == .borrow);
@@ -1373,7 +1373,7 @@ test "owner aggregate constructors materialize after child transfers" {
             .array_default => 5,
             else => continue,
         };
-        if (entry.metadata.semantics.ownership != .owned and entry.metadata.semantics.ownership != .shared) continue;
+        if (entry.metadata.semantics.behavior != .owned and entry.metadata.semantics.behavior != .shared) continue;
         seen[kind] = true;
         const record = entry.metadata.checked_effect orelse return error.TestUnexpectedResult;
         try std.testing.expect(record.effect == .materialize);
@@ -1433,7 +1433,7 @@ test "string literals slices and interpolation materialize shared results" {
             else => continue,
         };
         seen[kind] = true;
-        try std.testing.expect(entry.metadata.semantics.ownership == .shared);
+        try std.testing.expect(entry.metadata.semantics.behavior == .shared);
         const record = entry.metadata.checked_effect orelse return error.TestUnexpectedResult;
         try std.testing.expect(record.effect == .materialize);
         try std.testing.expectEqual(entry.metadata.temporary_id.?, record.effect.materialize.temporary);
