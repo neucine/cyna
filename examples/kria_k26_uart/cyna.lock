@@ -1,0 +1,11 @@
+[dependency.hal_amd_kr260]
+package = "hal_amd_kr260"
+version = "0.1.0"
+
+[dependency.hal_amd_xck26]
+package = "hal_amd_xck26"
+version = "0.1.0"
+
+[dependency.hal_amd_kria_k26]
+package = "hal_amd_kria_k26"
+version = "0.1.0"

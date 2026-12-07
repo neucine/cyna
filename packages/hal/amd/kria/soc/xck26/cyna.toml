@@ -1,0 +1,13 @@
+name = "hal_amd_xck26"
+version = "0.1.0"
+src = "src"
+
+[[module]]
+name = "hal_amd_xck26.device"
+path = "device.cy"
+targets = ["aarch64-none-elf"]
+
+[[module]]
+name = "hal_amd_xck26.uartps"
+path = "uartps.cy"
+targets = ["aarch64-none-elf"]

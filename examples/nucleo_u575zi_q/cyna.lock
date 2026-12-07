@@ -1,0 +1,7 @@
+[dependency.hal_st_nucleo_u575zi_q]
+package = "hal_st_nucleo_u575zi_q"
+version = "0.1.9"
+
+[dependency.hal_st_stm32_u575]
+package = "hal_st_stm32_u575"
+version = "0.1.9"

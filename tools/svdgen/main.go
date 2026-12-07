@@ -15,12 +15,14 @@ func main() {
 	var output string
 	var initialiseFields bool
 	var emitFlags bool
+	var peripherals string
 
 	flag.StringVar(&input, "i", "", "input file *.svd")
 	flag.StringVar(&output, "o", "", "output file")
 	flag.String("soc", "", "ignored compatibility flag; Cyna output uses SVD device metadata")
 	flag.BoolVar(&initialiseFields, "initialise-fields", true, "initialise fields")
 	flag.BoolVar(&emitFlags, "emit-flags", false, "infer Cyna flags for enum values that look like bitsets")
+	flag.StringVar(&peripherals, "peripherals", "", "comma-separated peripheral names to emit (default: all)")
 	flag.Parse()
 
 	if input == "" || output == "" {
@@ -56,6 +58,7 @@ func main() {
 	err = svd.Convert(inputFile, outputFile, svd.Options{
 		InitialiseFields: initialiseFields,
 		EmitFlags:        emitFlags,
+		Peripherals:      strings.Split(peripherals, ","),
 	})
 
 	if err != nil {

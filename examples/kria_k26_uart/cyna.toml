@@ -1,0 +1,13 @@
+name = "kria-k26-uart-object"
+entry = "src/main.cy"
+
+[dependencies]
+hal_amd_kr260 = { path = "../../packages/hal/amd/kria/bsp/kr260" }
+hal_amd_xck26 = { path = "../../packages/hal/amd/kria/soc/xck26" }
+hal_amd_kria_k26 = { path = "../../packages/hal/amd/kria/som/k26" }
+
+[build]
+target = "aarch64-none-elf"
+cpu = "cortex-a53"
+opt = "release"
+emit = ["obj"]

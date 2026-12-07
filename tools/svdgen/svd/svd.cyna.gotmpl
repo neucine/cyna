@@ -14,7 +14,7 @@ pub const width: u32 = {{ .Device.Width }};
 /// {{ line $peripheral.Description }}
 pub struct {{ field $peripheral.Name }} {
 {{- range $register := $peripheral.DerivedRegisters }}
-{{- $registerType := regType $register.Access $register.Size (printf "%s.%s" (field $peripheral.Name) (type $register.TypeName)) }}
+{{- $registerType := regType $register.Access $register.ModifiedWriteValues $register.Size (printf "%s.%s" (field $peripheral.Name) (type $register.TypeName)) }}
 {{- if $register.Group }}
     /// {{ line $register.Description }}
 {{- range $meta := registerMetadata $register }}

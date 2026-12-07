@@ -12,6 +12,83 @@ func TestSafeFieldNameEscapesProtocol(t *testing.T) {
 	}
 }
 
+func TestPeripheralFilterRetainsRequestedDefinitions(t *testing.T) {
+	var out bytes.Buffer
+	if err := Convert(strings.NewReader(testSVD), &out, Options{Peripherals: []string{"GPIO1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "pub struct gpio1") || strings.Contains(out.String(), "pub struct gpio0") {
+		t.Fatalf("filter emitted wrong peripherals: %s", out.String())
+	}
+	if err := Convert(strings.NewReader(testSVD), &out, Options{Peripherals: []string{"MISSING"}}); err == nil {
+		t.Fatal("unknown peripheral should fail")
+	}
+}
+
+func TestGeneratedOutputHasNoTrailingWhitespace(t *testing.T) {
+	var out bytes.Buffer
+	if err := Convert(strings.NewReader(testSVD), &out, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for lineNumber, line := range strings.Split(out.String(), "\n") {
+		if strings.TrimRight(line, " \t") != line {
+			t.Fatalf("line %d has trailing whitespace: %q", lineNumber+1, line)
+		}
+	}
+}
+
+func TestUppercaseHexAddress(t *testing.T) {
+	if got := toNumber("0X50021000"); got != 0x50021000 {
+		t.Fatalf("uppercase hex address parsed as %#x", got)
+	}
+}
+
+func TestEffectiveRegisterAccessFromFields(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		reg  Register
+		want string
+	}{
+		{"uniform write-only", Register{Fields: []Field{{Access: "write-only"}, {Access: "write-only"}}}, "write-only"},
+		{"uniform read-only", Register{Fields: []Field{{Access: "read-only"}}}, "read-only"},
+		{"mixed fields", Register{Fields: []Field{{Access: "read-only"}, {Access: "write-only"}}}, "read-write"},
+		{"unspecified field", Register{Fields: []Field{{Access: "write-only"}, {}}}, "read-write"},
+		{"register override", Register{Access: "read-only", Fields: []Field{{Access: "write-only"}}}, "read-only"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := effectiveRegisterAccess(test.reg, "read-write"); got != test.want {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestEffectiveModifiedWriteValues(t *testing.T) {
+	uniform := Register{Fields: []Field{{ModifiedWriteValues: "oneToClear"}, {ModifiedWriteValues: "oneToClear"}}}
+	if got := effectiveModifiedWriteValues(uniform); got != "oneToClear" {
+		t.Fatalf("uniform fields: got %q", got)
+	}
+	uniform.Fields[1].ModifiedWriteValues = "oneToSet"
+	if got := effectiveModifiedWriteValues(uniform); got != "" {
+		t.Fatalf("mixed fields: got %q", got)
+	}
+	uniform.ModifiedWriteValues = "oneToClear"
+	if got := effectiveModifiedWriteValues(uniform); got != "oneToClear" {
+		t.Fatalf("register override: got %q", got)
+	}
+}
+
+func TestGenerateWriteOneToClearRegister(t *testing.T) {
+	input := strings.Replace(testSVD, "<name>OUTEN</name>", "<name>OUTEN</name><modifiedWriteValues>oneToClear</modifiedWriteValues>", 1)
+	var out bytes.Buffer
+	if err := Convert(strings.NewReader(input), &out, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "pub const outen: mmio.Reg32W1C<gpio0.Outen>") {
+		t.Fatal("oneToClear register did not use W1C wrapper")
+	}
+}
+
 func TestGenerateCynaHandlesDerivesArraysClustersAccessAndEnums(t *testing.T) {
 	var out bytes.Buffer
 	if err := Convert(strings.NewReader(testSVD), &out, Options{}); err != nil {

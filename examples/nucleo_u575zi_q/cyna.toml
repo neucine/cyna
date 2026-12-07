@@ -1,0 +1,19 @@
+name = "nucleo-u575zi-q-uart"
+entry = "src/main.cy"
+
+[dependencies]
+hal_st_nucleo_u575zi_q = { path = "../../packages/hal/st/stm32/bsp/nucleo_u575zi_q" }
+hal_st_stm32_u575 = { path = "../../packages/hal/st/stm32/soc/u575" }
+
+[build]
+target = "arm-none-eabi"
+cpu = "cortex-m33"
+opt = "release"
+emit = ["elf", "bin"]
+
+[link]
+script = "../../packages/hal/st/stm32/bsp/nucleo_u575zi_q/board/link.ld"
+entry_symbol = "Reset_Handler"
+
+[asm]
+sources = ["../../packages/hal/st/stm32/bsp/nucleo_u575zi_q/board/start.S"]

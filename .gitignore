@@ -8,3 +8,4 @@ docs/branding/.venv-branding/
 dist/
 .cyna-cache/
 .deps/
+examples/*/build/

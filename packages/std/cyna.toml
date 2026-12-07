@@ -1,5 +1,5 @@
 name = "std"
-version = "0.1.2"
+version = "0.1.3"
 src = "src"
 
 [[module]]
@@ -35,6 +35,16 @@ targets = ["aarch64-apple-darwin", "aarch64-none-elf", "riscv64-none-elf", "risc
 [[module]]
 name = "std.embedded.hal.uart"
 path = "embedded/hal/uart.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.hal.spi"
+path = "embedded/hal/spi.cy"
+targets = ["aarch64-apple-darwin", "aarch64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
+
+[[module]]
+name = "std.embedded.hal.i2c"
+path = "embedded/hal/i2c.cy"
 targets = ["aarch64-apple-darwin", "aarch64-none-elf", "riscv64-none-elf", "riscv32-none-elf", "arm-none-eabi", "thumbv7em-none-eabi"]
 
 [[module]]

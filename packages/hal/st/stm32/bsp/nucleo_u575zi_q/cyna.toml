@@ -1,0 +1,31 @@
+name = "hal_st_nucleo_u575zi_q"
+version = "0.1.9"
+src = "src"
+
+[dependencies]
+hal_st_stm32_u575 = { path = "../../soc/u575" }
+
+[[module]]
+name = "hal_st_nucleo_u575zi_q.vcp"
+path = "vcp.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_nucleo_u575zi_q.led"
+path = "led.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_nucleo_u575zi_q.button"
+path = "button.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_nucleo_u575zi_q.spi"
+path = "spi.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_nucleo_u575zi_q.i2c"
+path = "i2c.cy"
+targets = ["arm-none-eabi"]

@@ -1,0 +1,28 @@
+name = "hal_st_stm32_u575"
+version = "0.1.9"
+src = "src"
+
+[[module]]
+name = "hal_st_stm32_u575.device"
+path = "device.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_stm32_u575.usart1"
+path = "usart1.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_stm32_u575.gpio"
+path = "gpio.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_stm32_u575.spi1"
+path = "spi1.cy"
+targets = ["arm-none-eabi"]
+
+[[module]]
+name = "hal_st_stm32_u575.i2c1"
+path = "i2c1.cy"
+targets = ["arm-none-eabi"]
