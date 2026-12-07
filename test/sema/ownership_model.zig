@@ -969,9 +969,9 @@ test "nested aggregate accessors preserve borrowed child shape" {
 
 test "projected read semantics distinguish borrow-carrying results" {
     try std.testing.expect(projectedReadValueSemantics(false, false).category == .value);
-    try std.testing.expect(projectedReadValueSemantics(false, false).ownership == .plain);
+    try std.testing.expect(projectedReadValueSemantics(false, false).behavior == .plain);
     try std.testing.expect(projectedReadValueSemantics(false, true).projected_read);
-    try std.testing.expect(projectedReadValueSemantics(false, true).ownership == .plain);
+    try std.testing.expect(projectedReadValueSemantics(false, true).behavior == .plain);
     try std.testing.expect(projectedReadValueSemantics(false, true).borrowed_access);
     try std.testing.expect(projectedReadValueSemantics(true, false).projected_read);
 }

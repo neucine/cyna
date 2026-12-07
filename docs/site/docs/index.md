@@ -3,7 +3,7 @@ layout: home
 title: Cyna systems programming language
 
 hero:
-  text: Cyna 0.7.0
+  text: Cyna 0.8.0
   tagline: Clear value behavior, explicit ownership, and practical low-level control.
   actions:
     - theme: brand
