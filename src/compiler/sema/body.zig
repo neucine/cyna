@@ -246,7 +246,7 @@ pub fn Owner(comptime host: anytype) type {
         const rejectProjectedBindingWritableAliasConflict = host.rejectProjectedBindingWritableAliasConflict;
         const rejectProjectedBindingMutableAliasCreation = host.rejectProjectedBindingMutableAliasCreation;
         const rejectProjectedBindingWritableCall = host.rejectProjectedBindingWritableCall;
-        const rejectProjectedResourceTransferForTypedValue = host.rejectProjectedResourceTransferForTypedValue;
+        const rejectProjectedOwnedValueHandoff = host.rejectProjectedOwnedValueHandoff;
         const rejectScopedAllocCallEscape = host.rejectScopedAllocCallEscape;
         const rejectScopedAllocMutationEscape = host.rejectScopedAllocMutationEscape;
         const resolvePlace = host.resolvePlace;
@@ -3867,7 +3867,7 @@ pub fn Owner(comptime host: anytype) type {
                 .discard => |expr| {
                     const value = try lowerExpr(context, allocator, path, program, current_module, globals, locals.items, expr, null);
                     errdefer value.expr.destroy(allocator);
-                    try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(expr), value, value.type_id, "discard");
+                    try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(expr), value, value.type_id, "discard");
                     try lowerImplicitHandoff(context, path, program, locals.items, expr, value.type_id, value.expr);
                     try markCheckedNamedHandoff(context, path, program, locals.items, expr, value.expr, value.type_id);
                     return .{ .expr = value.expr };
@@ -3949,7 +3949,7 @@ pub fn Owner(comptime host: anytype) type {
                         try rejectProjectedBindingWritableAliasConflict(context, path, locals.items, projectedBorrowDependency(context, locals.items, place), local.name_token);
                     }
                     if (projected_place == null) {
-                        try rejectProjectedResourceTransferForTypedValue(context, path, program, local.name_token, init, final_local_type_id, "binding");
+                        try rejectProjectedOwnedValueHandoff(context, path, program, local.name_token, init, final_local_type_id, "binding");
                         try lowerImplicitHandoff(context, path, program, locals.items, local.init, final_local_type_id, init.expr);
                     }
                     try recordExprSink(context, init.expr, .initialize);
@@ -3991,7 +3991,7 @@ pub fn Owner(comptime host: anytype) type {
 
                     const init_metadata = semanticExprMetadata(context, init.expr) orelse return error.SemanticFailed;
                     const checked_effect: ?sir.Record = if (projected_place == null and init_metadata.consumption.transfer == .move and
-                        (init_metadata.semantics.ownership == .owned or init_metadata.semantics.ownership == .shared))
+                        (init_metadata.semantics.behavior == .owned or init_metadata.semantics.behavior == .shared))
                     blk: {
                         const temporary = init_metadata.temporary_id orelse return error.SemanticFailed;
                         const record: sir.Record = .{ .effect = .{ .move = .{
@@ -4161,7 +4161,7 @@ pub fn Owner(comptime host: anytype) type {
                             return SemaError.SemanticFailed;
                         }
                     }
-                    try rejectProjectedResourceTransferForTypedValue(context, path, program, assign.name_token, value, target_type, "assignment");
+                    try rejectProjectedOwnedValueHandoff(context, path, program, assign.name_token, value, target_type, "assignment");
                     try lowerImplicitHandoff(context, path, program, locals.items, assign.value, target_type, value.expr);
                     try recordExprSink(context, value.expr, .replace);
                     try markCheckedNamedHandoff(context, path, program, locals.items, assign.value, value.expr, target_type);
@@ -4188,7 +4188,7 @@ pub fn Owner(comptime host: anytype) type {
                     var checked_transfer: ?sir.Record = null;
                     if (target_root) |root| {
                         if (value_metadata.consumption.transfer == .move and
-                            (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared))
+                            (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared))
                         {
                             const temporary = value_metadata.temporary_id orelse return error.SemanticFailed;
                             const destination: sir.Subject = .{ .place = .{ .root = root, .projections = null, .non_owning = false } };
@@ -4201,7 +4201,7 @@ pub fn Owner(comptime host: anytype) type {
                     } else if (target_local) |binding| {
                         if (binding.kind(context) == .ref and
                             value_metadata.consumption.transfer == .move and
-                            (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared))
+                            (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared))
                         {
                             const destination: sir.Subject = .{ .alias_pointee = .{
                                 .root = .{ .binding = binding.binding_id orelse return error.SemanticFailed },
@@ -4327,7 +4327,7 @@ pub fn Owner(comptime host: anytype) type {
                     var checked_replace: ?sir.Record = null;
                     var checked_transfer: ?sir.Record = null;
                     if (value_metadata.consumption.transfer == .move and
-                        (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared))
+                        (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared))
                     {
                         const target_root: sir.CheckedPlaceRoot = if (target_local) |binding|
                             .{ .binding = binding.binding_id orelse return error.SemanticFailed }
@@ -4488,7 +4488,7 @@ pub fn Owner(comptime host: anytype) type {
                             .global => false,
                         };
                         if ((!object_path.non_owning or alias_destination) and value_metadata.consumption.transfer == .move and
-                            (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared))
+                            (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared))
                         {
                             const prefix = object_path.projections orelse &.{};
                             const projections = try allocator.alloc(sir.CheckedPlaceProjection, prefix.len + 1);
@@ -4564,7 +4564,7 @@ pub fn Owner(comptime host: anytype) type {
                     var checked_replace: ?sir.Record = null;
                     var checked_transfer: ?sir.Record = null;
                     if (value_metadata.consumption.transfer == .move and
-                        (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared))
+                        (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared))
                     {
                         const destination: sir.Subject = .{ .raw_pointee = .{
                             .pointer = pointer.expr,
@@ -4648,7 +4648,7 @@ pub fn Owner(comptime host: anytype) type {
                     var checked_replace: ?sir.Record = null;
                     var checked_transfer: ?sir.Record = null;
                     if (value_metadata.consumption.transfer == .move and
-                        (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared))
+                        (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared))
                     {
                         const destination: sir.Subject = .{ .raw_pointee = .{
                             .pointer = pointer.expr,
@@ -4977,7 +4977,7 @@ pub fn Owner(comptime host: anytype) type {
                             try emitScopedAllocEscape(context, path, firstExprToken(expr), null, "yield");
                             return SemaError.SemanticFailed;
                         }
-                        try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(expr), value, target.result_type_id orelse value.type_id, "yield");
+                        try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(expr), value, target.result_type_id orelse value.type_id, "yield");
                         try lowerImplicitHandoff(context, path, program, locals.items, expr, target.result_type_id orelse value.type_id, value.expr);
                         try recordExprSink(context, value.expr, .@"return");
                         try markCheckedNamedHandoff(context, path, program, locals.items, expr, value.expr, target.result_type_id orelse value.type_id);
@@ -5187,7 +5187,7 @@ pub fn Owner(comptime host: anytype) type {
                         const optional_success = canonicalTypeNode(context, result.ok).* == .optional and
                             type_resolution.compatible(canonicalTypeInterner(context), result.ok, value.type_id);
                         if (value.type_id == result.ok or optional_success) {
-                            try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(expr), value, result.ok, "return");
+                            try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(expr), value, result.ok, "return");
                             try lowerImplicitHandoff(context, path, program, locals.items, expr, result.ok, value.expr);
                             try markCheckedNamedHandoff(context, path, program, locals.items, expr, value.expr, result.ok);
                             const wrapper = try allocator.create(sir.Expr);
@@ -5219,7 +5219,7 @@ pub fn Owner(comptime host: anytype) type {
                         return SemaError.SemanticFailed;
                     }
                     if (!wrapped_success) {
-                        try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(expr), value, return_type, "return");
+                        try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(expr), value, return_type, "return");
                         try lowerImplicitHandoff(context, path, program, locals.items, expr, return_type, value.expr);
                     }
                     if (context.function_state.deferred_return_join) |joined| {
@@ -10793,7 +10793,7 @@ pub fn Owner(comptime host: anytype) type {
                     const value = try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.args[1].value, item_type_id);
                     errdefer value.expr.destroy(allocator);
                     try expectType(context, path, firstExprToken(call.args[1].value), item_type, value.type_id);
-                    try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(call.args[1].value), value, item_type, "sparse storage insertion");
+                    try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(call.args[1].value), value, item_type, "sparse storage insertion");
                     try rejectBorrowedProvenanceMutationEscape(context, path, program, current_module, globals, locals, call.object, value, item_type, firstExprToken(call.args[1].value), "sparse storage mutation");
                     try rejectScopedAllocMutationEscape(context, path, program, current_module, globals, locals, call.object, call.args[1].value, item_type, "sparse storage mutation");
                     try recordMutationProvenance(context, program, current_module, globals, @constCast(locals), call.object, value.provenance);
@@ -11175,7 +11175,7 @@ pub fn Owner(comptime host: anytype) type {
                 break :blk try lowerBorrowedReceiver(context, allocator, path, program, current_module, globals, locals, call.object, object.expr, object.type_id, &owns_object_expr, !requires_mutable_receiver);
             } else blk: {
                 try expectType(context, path, firstExprToken(call.object), self_type, object.type_id);
-                try rejectBorrowedResourceTransfer(context, path, program, object.expr, self_type, call.method_token, "method receiver");
+                try rejectBorrowedOwnedValueHandoff(context, path, program, object.expr, self_type, call.method_token, "method receiver");
                 if (std.mem.eql(u8, method.module_name, "std.thread") and
                     ((std.mem.startsWith(u8, struct_name, "Task<") and
                         (std.mem.eql(u8, call.method, "join") or std.mem.eql(u8, call.method, "discard"))) or
@@ -11186,7 +11186,7 @@ pub fn Owner(comptime host: anytype) type {
                         try context.diagnostic_context.emitToken(path, firstExprToken(call.object), "cannot consume concurrency handle through a projected place; keep the handle in a local and pass data or IDs through the aggregate", .{});
                         return error.SemanticFailed;
                     }
-                    try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(call.object), object, self_type, "consuming task method");
+                    try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(call.object), object, self_type, "consuming task method");
                 }
                 try rejectScopedAllocCallEscape(context, path, program, locals, call.object, self_type, "method call");
                 owns_object_expr = false;
@@ -11577,7 +11577,7 @@ pub fn Owner(comptime host: anytype) type {
                 // the storage lifetime of the optional payload.
                 const result_is_owned_value = try typeIsOwnedValue(context, path, program, index_role.value_type_id);
                 const result_may_carry_borrowed = try typeMayCarryBorrowedProvenance(context, path, program, current_module, index_role.value_type_id);
-                out.* = if (projectedReadValueSemantics(result_is_owned_value, result_may_carry_borrowed).category == .borrowed_projection)
+                out.* = if (projectedReadValueSemantics(result_is_owned_value, result_may_carry_borrowed).projected_read)
                     .{ .borrowed_index = .{
                         .object = object.expr,
                         .index = index_value.expr,
@@ -11597,7 +11597,7 @@ pub fn Owner(comptime host: anytype) type {
             }
             const result_has_storage_lifetime = try typeHasStorageLifetime(context, path, program, index_role.value_type_id);
             const result_may_carry_borrowed = try typeMayCarryBorrowedProvenance(context, path, program, current_module, index_role.value_type_id);
-            out.* = if (projectedReadValueSemantics(result_has_storage_lifetime, result_may_carry_borrowed).category == .borrowed_projection)
+            out.* = if (projectedReadValueSemantics(result_has_storage_lifetime, result_may_carry_borrowed).projected_read)
                 .{ .borrowed_index = .{
                     .object = object.expr,
                     .index = index_value.expr,
@@ -11727,8 +11727,8 @@ pub fn Owner(comptime host: anytype) type {
                 errdefer lowered.expr.destroy(allocator);
                 try expectTypeFrom(context, path, firstExprToken(expr), expected, lowered.type_id, expectation_origin);
                 try rejectScopedAllocCallEscape(context, path, program, locals, expr, expected, "function call");
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(expr), lowered, expected, "function call");
-                try rejectBorrowedResourceTransfer(context, path, program, lowered.expr, expected, firstExprToken(expr), "function argument");
+                try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(expr), lowered, expected, "function call");
+                try rejectBorrowedOwnedValueHandoff(context, path, program, lowered.expr, expected, firstExprToken(expr), "function argument");
                 try lowerImplicitHandoff(context, path, program, locals, expr, expected, lowered.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), expr, lowered.expr, expected);
                 return .{ .value = lowered.expr };
@@ -12628,7 +12628,7 @@ pub fn Owner(comptime host: anytype) type {
                         const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, item, item_type_id);
                         errdefer value.expr.destroy(allocator);
                         try expectType(context, path, firstExprToken(item), item_type_id, value.type_id);
-                        try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(item), value, item_type_id, "sequence literal element");
+                        try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(item), value, item_type_id, "sequence literal element");
                         try lowerImplicitHandoff(context, path, program, locals, item, item_type_id, value.expr);
                         try markCheckedNamedHandoff(context, path, program, @constCast(locals), item, value.expr, item_type_id);
                         combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -12677,7 +12677,7 @@ pub fn Owner(comptime host: anytype) type {
                         const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, item, slot_type_id);
                         errdefer value.expr.destroy(allocator);
                         try expectType(context, path, firstExprToken(item), slot_type_id, value.type_id);
-                        try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(item), value, slot_type_id, "sparse literal element");
+                        try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(item), value, slot_type_id, "sparse literal element");
                         try lowerImplicitHandoff(context, path, program, locals, item, slot_type_id, value.expr);
                         try markCheckedNamedHandoff(context, path, program, @constCast(locals), item, value.expr, slot_type_id);
                         combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -12722,7 +12722,7 @@ pub fn Owner(comptime host: anytype) type {
                 const value = if (index == 0 and first != null) first.? else try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, item, item_type_id);
                 errdefer value.expr.destroy(allocator);
                 try expectType(context, path, firstExprToken(item), item_type_id, value.type_id);
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(item), value, item_type_id, "sequence literal element");
+                try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(item), value, item_type_id, "sequence literal element");
                 try lowerImplicitHandoff(context, path, program, locals, item, item_type_id, value.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), item, value.expr, item_type_id);
                 combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -12847,7 +12847,7 @@ pub fn Owner(comptime host: anytype) type {
                 const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, entry.value, item_type);
                 errdefer value.expr.destroy(allocator);
                 try expectType(context, path, firstExprToken(entry.value), item_type, value.type_id);
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(entry.value), value, item_type, "sparse literal element");
+                try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(entry.value), value, item_type, "sparse literal element");
                 try lowerImplicitHandoff(context, path, program, locals, entry.value, item_type, value.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), entry.value, value.expr, item_type);
                 combined_provenance = Provenance.combine(Provenance.combine(combined_provenance, index.provenance), value.provenance);
@@ -12881,7 +12881,7 @@ pub fn Owner(comptime host: anytype) type {
             const value = try lowerExprInContext(context, allocator, path, program, decl.module_name, globals, &.{}, default_value, field_type);
             errdefer value.expr.destroy(allocator);
             try expectType(context, path, firstExprToken(default_value), field_type, value.type_id);
-            try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(default_value), value, field_type, "struct field default");
+            try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(default_value), value, field_type, "struct field default");
             return value;
         }
 
@@ -12964,7 +12964,7 @@ pub fn Owner(comptime host: anytype) type {
                 const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, literal_entry.value, field_type);
                 errdefer value.expr.destroy(allocator);
                 try expectType(context, path, firstExprToken(literal_entry.value), field_type, value.type_id);
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(literal_entry.value), value, field_type, "struct literal field");
+                try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(literal_entry.value), value, field_type, "struct literal field");
                 try lowerImplicitHandoff(context, path, program, locals, literal_entry.value, field_type, value.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), literal_entry.value, value.expr, field_type);
                 combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -13114,7 +13114,7 @@ pub fn Owner(comptime host: anytype) type {
                 const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, literal_field.value, field_type);
                 errdefer value.expr.destroy(allocator);
                 try expectType(context, path, literal_field.name_token, field_type, value.type_id);
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, literal_field.name_token, value, field_type, "struct literal field");
+                try rejectProjectedOwnedValueHandoff(context, path, program, literal_field.name_token, value, field_type, "struct literal field");
                 try lowerImplicitHandoff(context, path, program, locals, literal_field.value, field_type, value.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), literal_field.value, value.expr, field_type);
                 combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -13403,7 +13403,7 @@ pub fn Owner(comptime host: anytype) type {
                     const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, item, slot_type_id);
                     errdefer value.expr.destroy(allocator);
                     try expectType(context, path, firstExprToken(item), slot_type_id, value.type_id);
-                    try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(item), value, slot_type_id, "sparse literal element");
+                    try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(item), value, slot_type_id, "sparse literal element");
                     try lowerImplicitHandoff(context, path, program, locals, item, slot_type_id, value.expr);
                     try markCheckedNamedHandoff(context, path, program, @constCast(locals), item, value.expr, slot_type_id);
                     combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -13594,7 +13594,7 @@ pub fn Owner(comptime host: anytype) type {
                 const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, literal_field.value, field_type);
                 errdefer value.expr.destroy(allocator);
                 try expectType(context, path, literal_field.name_token, field_type, value.type_id);
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, literal_field.name_token, value, field_type, "struct literal field");
+                try rejectProjectedOwnedValueHandoff(context, path, program, literal_field.name_token, value, field_type, "struct literal field");
                 try lowerImplicitHandoff(context, path, program, locals, literal_field.value, field_type, value.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), literal_field.value, value.expr, field_type);
                 combined_provenance = Provenance.combine(combined_provenance, value.provenance);
@@ -13854,7 +13854,7 @@ pub fn Owner(comptime host: anytype) type {
                         .name = field.field,
                     },
                 }, false);
-                out.* = if (projectedReadValueSemantics(field_has_storage_lifetime, field_may_carry_borrowed).category == .borrowed_projection)
+                out.* = if (projectedReadValueSemantics(field_has_storage_lifetime, field_may_carry_borrowed).projected_read)
                     .{ .borrowed_field = .{
                         .object = object.expr,
                         .struct_decl_id = struct_decl_id,
@@ -13894,7 +13894,7 @@ pub fn Owner(comptime host: anytype) type {
                 }, false);
                 const resolved_field_has_storage_lifetime = try typeHasStorageLifetime(context, path, program, resolved.field_type_id);
                 const resolved_field_may_carry_borrowed = try typeMayCarryBorrowedProvenance(context, path, program, current_module, resolved.field_type_id);
-                out.* = if (projectedReadValueSemantics(resolved_field_has_storage_lifetime, resolved_field_may_carry_borrowed).category == .borrowed_projection)
+                out.* = if (projectedReadValueSemantics(resolved_field_has_storage_lifetime, resolved_field_may_carry_borrowed).projected_read)
                     .{ .borrowed_union_field = .{
                         .object = object.expr,
                         .union_decl_id = resolved.union_decl_id,
@@ -15523,14 +15523,14 @@ pub fn Owner(comptime host: anytype) type {
                 else => false,
             };
         }
-        pub fn rejectBorrowedResourceTransfer(context: *SemaContext, path: []const u8, program: ast.Program, lowered: *const sir.Expr, expected: semantic_types.TypeId, token: lexer.Token, action: []const u8) SemaError!void {
+        pub fn rejectBorrowedOwnedValueHandoff(context: *SemaContext, path: []const u8, program: ast.Program, lowered: *const sir.Expr, expected: semantic_types.TypeId, token: lexer.Token, action: []const u8) SemaError!void {
             const maybe_metadata = semanticExprMetadata(context, lowered);
             if (maybe_metadata) |metadata| {
                 if (!metadata.non_owning_place_origin) return;
             }
             if (!try typeIsOwnedValue(context, path, program, expected)) return;
             _ = maybe_metadata orelse return error.SemanticFailed;
-            try context.diagnostic_context.emitToken(path, token, "cannot consume a resource {s} through a borrowed place; move the owner or use a borrowed receiver", .{action});
+            try context.diagnostic_context.emitToken(path, token, "cannot hand off an owned value as a {s} through a borrowed place; hand off the owner or use a borrowed receiver", .{action});
             return SemaError.SemanticFailed;
         }
         pub fn expectNoExplicitMethodTypeArgs(context: *SemaContext, path: []const u8, call: ast.MethodCall) SemaError!void {
@@ -15648,7 +15648,7 @@ pub fn Owner(comptime host: anytype) type {
                 const expected = try parseType(context, path, program, function.module_name, param.type_name);
                 try expectType(context, path, firstExprToken(original.value), expected, lowered.type_id);
                 try rejectScopedAllocCallEscape(context, path, program, locals, original.value, expected, "function call");
-                try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(original.value), lowered, expected, "function call");
+                try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(original.value), lowered, expected, "function call");
                 try lowerImplicitHandoff(context, path, program, locals, original.value, expected, lowered.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), original.value, lowered.expr, expected);
                 arg_exprs[i] = lowered.expr;
@@ -15711,7 +15711,7 @@ pub fn Owner(comptime host: anytype) type {
 
             const payload_type_id = resolved_args[0].type;
             try normalizeHostedSharePayload(context, allocator, path, program, current_module, &lowered_args[0], payload_type_id);
-            try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(call.args[0].value), lowered_args[0], payload_type_id, "function call");
+            try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(call.args[0].value), lowered_args[0], payload_type_id, "function call");
             try lowerImplicitHandoff(context, path, program, locals, call.args[0].value, payload_type_id, lowered_args[0].expr);
             try markCheckedNamedHandoff(context, path, program, @constCast(locals), call.args[0].value, lowered_args[0].expr, payload_type_id);
 
@@ -15761,7 +15761,7 @@ pub fn Owner(comptime host: anytype) type {
                 return SemaError.SemanticFailed;
             }
 
-            try rejectProjectedResourceTransferForTypedValue(context, path, program, firstExprToken(call.args[0].value), lowered_args[0], payload_type_id, "function call");
+            try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(call.args[0].value), lowered_args[0], payload_type_id, "function call");
             try lowerImplicitHandoff(context, path, program, locals, call.args[0].value, payload_type_id, lowered_args[0].expr);
             try markCheckedNamedHandoff(context, path, program, @constCast(locals), call.args[0].value, lowered_args[0].expr, payload_type_id);
 

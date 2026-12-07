@@ -473,10 +473,8 @@ pub fn exprIsPlace(self: anytype, expr: *sir.Expr) LowerError!bool {
 }
 
 pub fn exprIsAddressableProjectionSource(self: anytype, expr: *sir.Expr) LowerError!bool {
-    return switch ((try self.mb.exprMetadata(expr)).semantics.category) {
-        .place, .borrowed_projection => true,
-        .value => false,
-    };
+    const semantics = (try self.mb.exprMetadata(expr)).semantics;
+    return semantics.category == .place or semantics.projected_read;
 }
 
 pub fn lowerTakeIndexLocal(self: anytype, take_index: sir.TakeIndexLocal) LowerError!lir.ValueId {

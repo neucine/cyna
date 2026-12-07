@@ -1803,8 +1803,8 @@ pub fn lowerStringSliceExpr(self: anytype, expr: *sir.Expr, slice: sir.StringSli
 }
 
 pub fn lowerStringBuiltinReceiver(self: anytype, object: *sir.Expr) LowerError!lir.ValueId {
-    const object_category = (try self.mb.exprMetadata(object)).semantics.category;
-    if (object_category == .borrowed_projection) {
+    const object_semantics = (try self.mb.exprMetadata(object)).semantics;
+    if (object_semantics.projected_read) {
         const place = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, object);
         try @TypeOf(self.*).recordOwnershipTrace(self, "borrowed_projection string_receiver_from_place", .{});
         return self.emit(.{ .load = place.ptr_value }, place.ty);

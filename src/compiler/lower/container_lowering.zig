@@ -22,7 +22,7 @@ pub const BorrowedSequenceUse = enum {
 };
 
 pub fn lowerReadableSequenceValue(self: anytype, expr: *sir.Expr, borrowed_use: BorrowedSequenceUse) LowerError!struct { value: lir.ValueId, ty: lir.TypeId } {
-    if ((try self.mb.exprMetadata(expr)).semantics.category == .borrowed_projection) {
+    if ((try self.mb.exprMetadata(expr)).semantics.projected_read) {
         const place = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, expr);
         const ptr_ty = try self.mb.appendType(.{ .pointer = place.ty });
         try @TypeOf(self.*).recordOwnershipTrace(self, "borrowed_projection {s}", .{@tagName(borrowed_use)});
@@ -39,12 +39,12 @@ pub fn lowerReadableSequenceValue(self: anytype, expr: *sir.Expr, borrowed_use: 
 }
 
 pub fn lowerMutableSequencePlace(self: anytype, expr: *sir.Expr, borrowed_use: BorrowedSequenceUse) LowerError!struct { ptr: lir.ValueId, ty: lir.TypeId } {
-    const category = (try self.mb.exprMetadata(expr)).semantics.category;
-    if (category == .place) {
+    const semantics = (try self.mb.exprMetadata(expr)).semantics;
+    if (semantics.category == .place) {
         const place = try @TypeOf(self.*).lowerAddressablePlacePointer(self, expr);
         return .{ .ptr = place.ptr_value, .ty = place.ty };
     }
-    if (category == .borrowed_projection) {
+    if (semantics.projected_read) {
         const place = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, expr);
         try @TypeOf(self.*).recordOwnershipTrace(self, "borrowed_projection {s}", .{@tagName(borrowed_use)});
         return .{ .ptr = place.ptr_value, .ty = place.ty };

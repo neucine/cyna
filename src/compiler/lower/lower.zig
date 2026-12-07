@@ -1495,22 +1495,22 @@ test "shared handle behavior follows the protocol contract rather than display n
 test "capture and container-copy decisions follow cleanup responsibility" {
     const aliased: sir.ValueSemantics = .{
         .category = .place,
-        .ownership = .shared,
+        .behavior = .shared,
         .cleanup = .none,
     };
     const temporary: sir.ValueSemantics = .{
         .category = .value,
-        .ownership = .owned,
+        .behavior = .owned,
         .cleanup = .full_expression,
     };
     const scoped: sir.ValueSemantics = .{
         .category = .value,
-        .ownership = .shared,
+        .behavior = .shared,
         .cleanup = .scope,
     };
     const transferred: sir.ValueSemantics = .{
         .category = .value,
-        .ownership = .owned,
+        .behavior = .owned,
         .cleanup = .transferred,
     };
 
@@ -1522,18 +1522,20 @@ test "capture and container-copy decisions follow cleanup responsibility" {
 
 test "match and string cleanup decisions follow value semantics" {
     const borrowed: sir.ValueSemantics = .{
-        .category = .borrowed_projection,
-        .ownership = .borrowed,
+        .category = .value,
+        .behavior = .plain,
+        .borrowed_access = true,
+        .projected_read = true,
         .cleanup = .none,
     };
     const temporary: sir.ValueSemantics = .{
         .category = .value,
-        .ownership = .shared,
+        .behavior = .shared,
         .cleanup = .full_expression,
     };
     const transferred: sir.ValueSemantics = .{
         .category = .value,
-        .ownership = .owned,
+        .behavior = .owned,
         .cleanup = .transferred,
     };
 

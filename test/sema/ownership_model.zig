@@ -970,9 +970,10 @@ test "nested aggregate accessors preserve borrowed child shape" {
 test "projected read semantics distinguish borrow-carrying results" {
     try std.testing.expect(projectedReadValueSemantics(false, false).category == .value);
     try std.testing.expect(projectedReadValueSemantics(false, false).ownership == .plain);
-    try std.testing.expect(projectedReadValueSemantics(false, true).category == .borrowed_projection);
-    try std.testing.expect(projectedReadValueSemantics(false, true).ownership == .borrowed);
-    try std.testing.expect(projectedReadValueSemantics(true, false).category == .borrowed_projection);
+    try std.testing.expect(projectedReadValueSemantics(false, true).projected_read);
+    try std.testing.expect(projectedReadValueSemantics(false, true).ownership == .plain);
+    try std.testing.expect(projectedReadValueSemantics(false, true).borrowed_access);
+    try std.testing.expect(projectedReadValueSemantics(true, false).projected_read);
 }
 
 test "provenance combine preserves single roots and marks composites" {

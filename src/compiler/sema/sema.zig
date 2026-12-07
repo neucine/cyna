@@ -91,7 +91,7 @@ const BodyOwner = body_owner.Owner(.{
     .declaration_index = declaration_index,
     .markLocalHandedOff = markLocalHandedOff,
     .parseTypeWithBindings = parseTypeWithBindings,
-    .rejectProjectedResourceTransferForTypedValue = rejectProjectedResourceTransferForTypedValue,
+    .rejectProjectedOwnedValueHandoff = rejectProjectedOwnedValueHandoff,
     .validateAsmExprPlaceholders = validateAsmExprPlaceholders,
     .expectAsmInputType = expectAsmInputType,
     .lowerImplicitHandoff = lowerImplicitHandoff,
@@ -214,7 +214,7 @@ const StructLowering = declarations.lowering.Owner(.{
     .parseType = parseType,
     .validateSliceViewMethods = SyntaxRoles.validateSliceViewMethods,
     .validateSyntaxMethods = SyntaxRoles.validateSyntaxMethods,
-    .ownershipClass = ownershipClass,
+    .valueBehavior = valueBehavior,
     .canonicalTypeIsCStructFieldType = canonicalTypeIsCStructFieldType,
     .emitCStructFieldTypeError = emitCStructFieldTypeError,
 });
@@ -807,7 +807,7 @@ const rejectIsolatedMutableGlobalAccess = BoundaryWalk.rejectIsolatedMutableGlob
 pub const rejectIsolatedCallToFunction = BoundaryWalk.rejectIsolatedCallToFunction;
 pub const typeIsThreadTransferable = BoundaryWalk.typeIsThreadTransferable;
 pub const typeIsThreadShareable = BoundaryWalk.typeIsThreadShareable;
-pub const firstNonTransferableResourcePath = BoundaryWalk.firstNonTransferableResourcePath;
+pub const firstNonTransferableTypePath = BoundaryWalk.firstNonTransferableTypePath;
 
 const LoopStmtChannels = struct {
     stmt: sir.Stmt,
@@ -1334,7 +1334,7 @@ const OwnershipTypeAnalysis = ownership_owner.TypeAnalysis(.{
 });
 pub const resolvePlace = OwnershipTypeAnalysis.resolvePlace;
 const lowerImplicitHandoff = OwnershipTypeAnalysis.lowerImplicitHandoff;
-const rejectProjectedResourceTransferForTypedValue = OwnershipTypeAnalysis.rejectProjectedResourceTransferForTypedValue;
+const rejectProjectedOwnedValueHandoff = OwnershipTypeAnalysis.rejectProjectedOwnedValueHandoff;
 const markLocalHandedOff = OwnershipTypeAnalysis.markLocalHandedOff;
 const markCheckedNamedHandoff = OwnershipTypeAnalysis.markCheckedNamedHandoff;
 const rejectScopedAllocCallEscape = OwnershipTypeAnalysis.rejectScopedAllocCallEscape;
@@ -1353,7 +1353,7 @@ const queryViewSourceBorrowRoots = OwnershipTypeAnalysis.queryViewSourceBorrowRo
 const placeRootProvenance = OwnershipTypeAnalysis.placeRootProvenance;
 const ownershipSummary = OwnershipTypeAnalysis.ownershipSummary;
 const provenanceSummary = OwnershipTypeAnalysis.provenanceSummary;
-pub const ownershipClass = OwnershipTypeAnalysis.ownershipClass;
+pub const valueBehavior = OwnershipTypeAnalysis.valueBehavior;
 const finalizeAndRecordExprSemantics = OwnershipTypeAnalysis.finalizeAndRecordExprSemantics;
 pub const typeMayCarryBorrowedProvenance = OwnershipTypeAnalysis.typeMayCarryBorrowedProvenance;
 const rootedBorrowProvenanceForType = OwnershipTypeAnalysis.rootedBorrowProvenanceForType;
@@ -1479,7 +1479,7 @@ pub const GlobalBinding = struct {
     }
 };
 
-pub const OwnershipClass = ownership_owner.OwnershipClass;
+pub const ValueBehavior = ownership_owner.ValueBehavior;
 
 pub const NormalizedBorrowRoots = ownership_owner.NormalizedBorrowRoots;
 pub const Provenance = ownership_owner.Provenance;

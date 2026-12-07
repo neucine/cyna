@@ -15,7 +15,7 @@ const validateBoundaryCall = sema.validateBoundaryCall;
 const rejectIsolatedCallToFunction = sema.rejectIsolatedCallToFunction;
 const typeIsThreadTransferable = sema.typeIsThreadTransferable;
 const typeIsThreadShareable = sema.typeIsThreadShareable;
-const firstNonTransferableResourcePath = sema.firstNonTransferableResourcePath;
+const firstNonTransferableTypePath = sema.firstNonTransferableTypePath;
 const initCanonicalTestProgram = sema.initCanonicalTestProgram;
 const deinitCanonicalTestProgram = sema.deinitCanonicalTestProgram;
 const initCanonicalTestTypes = sema.initCanonicalTestTypes;
@@ -157,7 +157,7 @@ test "task group rejects borrowed member of named union payload" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_borrowed_payload", source, "resource: Payload.borrowed");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_borrowed_payload", source, "type component: Payload.borrowed");
 }
 
 test "task group reports borrowed union member inside a struct" {
@@ -171,7 +171,7 @@ test "task group reports borrowed union member inside a struct" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_struct_union_borrowed", source, "resource: Envelope.payload.borrowed");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_struct_union_borrowed", source, "type component: Envelope.payload.borrowed");
 }
 
 test "task group accepts owned dense and sparse storage with transferable items" {
@@ -194,7 +194,7 @@ test "task group rejects owned storage containing a borrowed member" {
         \\fn launch(group: &TaskGroup, value: [:]Item): Task<void>!TaskStatus { return group.spawn(worker, value); }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_owned_storage_borrowed", source, "resource: [:]Item.item.alias");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_owned_storage_borrowed", source, "type component: [:]Item.item.alias");
 }
 
 test "task group owned storage handoff makes source unavailable" {
@@ -270,7 +270,7 @@ test "task global string alias remains available and top-level union owner is re
         \\    return 0;
         \\}
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_global_union_owner", rejected, "top-level binding type must be declarative and copy-valued");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_global_union_owner", rejected, "top-level binding type must support declarative initialization");
 }
 
 test "task group owned storage handoff rejects a live borrowed view" {
@@ -674,7 +674,7 @@ test "task group borrowed place still obeys ownership rules" {
         \\fn settle(value: &Owner): void { value.group.finish(); }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_borrowed_place_cannot_settle", source, "cannot consume a resource method receiver through a borrowed place");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_borrowed_place_cannot_settle", source, "cannot hand off an owned value as a method receiver through a borrowed place");
     const nested =
         \\import { TaskGroup } from std.thread;
         \\struct Owner { group: TaskGroup; }
@@ -682,28 +682,28 @@ test "task group borrowed place still obeys ownership rules" {
         \\fn settle(value: Borrowed): void { const owner = value.owner; owner.group.finish(); }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_nested_borrowed_place_cannot_settle", nested, "cannot consume a resource method receiver through a borrowed place");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_nested_borrowed_place_cannot_settle", nested, "cannot hand off an owned value as a method receiver through a borrowed place");
     const qualified =
         \\import { TaskGroup } from std.thread;
         \\struct Owner { group: TaskGroup; }
         \\fn settle(value: &Owner): void { TaskGroup.finish(value.group); }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_qualified_borrowed_place_cannot_settle", qualified, "cannot consume a resource function argument through a borrowed place");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_qualified_borrowed_place_cannot_settle", qualified, "cannot hand off an owned value as a function argument through a borrowed place");
     const slice =
         \\import { TaskGroup } from std.thread;
         \\struct Owner { group: TaskGroup; }
         \\fn settle(values: []Owner): void { values[0].group.finish(); }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_slice_place_cannot_settle", slice, "cannot consume a resource method receiver through a borrowed place");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_slice_place_cannot_settle", slice, "cannot hand off an owned value as a method receiver through a borrowed place");
     const qualified_slice =
         \\import { TaskGroup } from std.thread;
         \\struct Owner { group: TaskGroup; }
         \\fn settle(values: []Owner): void { TaskGroup.finish(values[0].group); }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_qualified_slice_place_cannot_settle", qualified_slice, "cannot consume a resource function argument through a borrowed place");
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_qualified_slice_place_cannot_settle", qualified_slice, "cannot hand off an owned value as a function argument through a borrowed place");
 }
 
 test "generic forwarding resolves caller bindings and releases borrow summary facts" {
@@ -1886,7 +1886,7 @@ test "thread spawn reports nested non-transferable payload resource" {
         std.testing.allocator,
         "thread_spawn_reports_nested_payload_resource",
         source,
-        "resource: VM.heap.objects.items",
+        "type component: VM.heap.objects.items",
     );
 }
 
@@ -1945,7 +1945,7 @@ test "thread spawn reports cava-like vm heap payload resource" {
         std.testing.allocator,
         "thread_spawn_reports_cava_like_vm_heap_payload_resource",
         source,
-        "resource: VM.heap.objects.items",
+        "type component: VM.heap.objects.items",
     );
 }
 
@@ -2303,7 +2303,7 @@ test "thread spawn rejects vm composed of raw mutable containers" {
         std.testing.allocator,
         "thread_spawn_rejects_vm_composed_of_raw_mutable_containers",
         source,
-        "resource: VM.heap.objects",
+        "type component: VM.heap.objects",
     );
 }
 
@@ -2500,7 +2500,7 @@ test "std shared resource is a transferable boundary" {
     const type_id = ty;
     try std.testing.expect(try typeIsThreadTransferable(context, "", program, type_id));
     try std.testing.expect(try typeIsThreadShareable(context, "", program, type_id));
-    const resource = try firstNonTransferableResourcePath(context, std.testing.allocator, "", program, type_id);
+    const resource = try firstNonTransferableTypePath(context, std.testing.allocator, "", program, type_id);
     defer if (resource) |name| std.testing.allocator.free(name);
     try std.testing.expect(resource == null);
 }
@@ -2590,7 +2590,7 @@ test "non-transferable resource path reports nested payload field" {
     try initCanonicalTestProgram(context, "thread-resource-path.cy", program);
     defer deinitCanonicalTestProgram(context);
     const ty = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "std.sync", null, "VM", .@"struct"), null);
-    const resource = try firstNonTransferableResourcePath(
+    const resource = try firstNonTransferableTypePath(
         context,
         std.testing.allocator,
         "",
@@ -2661,7 +2661,7 @@ test "non-transferable resource path stops at sync resource" {
     try initCanonicalTestProgram(context, "thread-safe-resource-path.cy", program);
     defer deinitCanonicalTestProgram(context);
     const ty = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "", null, "VM", .@"struct"), null);
-    const resource = try firstNonTransferableResourcePath(
+    const resource = try firstNonTransferableTypePath(
         context,
         std.testing.allocator,
         "",

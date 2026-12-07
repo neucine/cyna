@@ -2080,7 +2080,7 @@ pub const global_lowering = struct {
                     const declared_type_id = try parseCanonicalType(context, path, program, global.module_name, declared_type_name);
                     try rejectArrowCallableStorageType(context, path, global.name_token, declared_type_id, "extern global");
                     if (try typeIsOwnedValue(context, path, program, declared_type_id)) {
-                        try context.diagnostic_context.emitToken(path, global.name_token, "resource-valued extern globals are not supported", .{});
+                        try context.diagnostic_context.emitToken(path, global.name_token, "extern globals containing owned values are not supported", .{});
                         return SemaError.SemanticFailed;
                     }
                     const is_symbol_addr = canonicalTypeKind(context, declared_type_id) == .raw;
@@ -2145,11 +2145,11 @@ pub const global_lowering = struct {
                 try validateStaticGlobalOperations(context, path, global.name_token, globals, global.module_name, init.expr);
 
                 if (!isDeclarativeGlobalType(context, final_type_id)) {
-                    try context.diagnostic_context.emitToken(path, global.name_token, "top-level binding type must be declarative and copy-valued", .{});
+                    try context.diagnostic_context.emitToken(path, global.name_token, "top-level binding type must support declarative initialization", .{});
                     return SemaError.SemanticFailed;
                 }
                 if (try typeIsOwnedValue(context, path, program, final_type_id)) {
-                    try context.diagnostic_context.emitToken(path, global.name_token, "resource-valued top-level bindings are not supported", .{});
+                    try context.diagnostic_context.emitToken(path, global.name_token, "top-level bindings containing owned values are not supported", .{});
                     return SemaError.SemanticFailed;
                 }
                 try recordExprSink(context, init.expr, .initialize);
@@ -2489,7 +2489,7 @@ pub const lowering = struct {
             const lookupEnumDeclById = lookup.lookupEnumDeclById;
             const validateSliceViewMethods = host.validateSliceViewMethods;
             const validateSyntaxMethods = host.validateSyntaxMethods;
-            const ownershipClass = host.ownershipClass;
+            const valueBehavior = host.valueBehavior;
             const canonicalTypeIsCStructFieldType = host.canonicalTypeIsCStructFieldType;
             const emitCStructFieldTypeError = host.emitCStructFieldTypeError;
 
@@ -2727,7 +2727,7 @@ pub const lowering = struct {
                     for (decl.fields) |field| {
                         if (decl.is_shared_value and !generics.typeNameContainsParam(field.type_name, decl.type_params)) {
                             const field_ty = try parseType(context, path, program, decl.module_name, field.type_name);
-                            if (try ownershipClass(context, path, program, decl.module_name, field_ty) == .owned) {
+                            if (try valueBehavior(context, path, program, decl.module_name, field_ty) == .owned) {
                                 try context.diagnostic_context.emitToken(path, field.name_token, "shared owner cannot contain a unique field without a checked duplication contract", .{});
                                 return SemaError.SemanticFailed;
                             }

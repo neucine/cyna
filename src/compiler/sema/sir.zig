@@ -9,19 +9,16 @@ const generated_names = @import("../generated_names.zig");
 
 pub const TypeId = semantic_types.TypeId;
 
-/// Describes how a value relates to storage. This is deliberately orthogonal
-/// to ownership: a place can contain a plain, shared, or uniquely owned value.
+/// Whether an expression produces a value or identifies a place. A projected
+/// read is a value that also depends on storage held elsewhere.
 pub const ValueCategory = enum {
     value,
     place,
-    borrowed_projection,
 };
 
-/// Compact result classification. `borrowed` marks a dependent access carrier;
-/// it is not a fourth assignment/cleanup behavior beside plain, shared, owned.
-pub const Ownership = enum {
+/// The three assignment and cleanup behaviors of a value.
+pub const ValueBehavior = enum {
     plain,
-    borrowed,
     shared,
     owned,
 };
@@ -56,7 +53,7 @@ pub const Consumption = struct {
         return switch (self.transfer) {
             .copy => semantics.cleanup != .full_expression and semantics.cleanup != .transferred,
             .move => semantics.cleanup == .full_expression or semantics.cleanup == .transferred,
-            .take => semantics.cleanup == .transferred or semantics.ownership == .plain or semantics.ownership == .borrowed,
+            .take => semantics.cleanup == .transferred or semantics.behavior == .plain,
         };
     }
 };
@@ -65,27 +62,38 @@ pub const Consumption = struct {
 /// the expression variant that produced the value.
 pub const ValueSemantics = struct {
     category: ValueCategory,
-    ownership: Ownership,
+    behavior: ValueBehavior,
     cleanup: CleanupPolicy,
+    /// The result depends on storage held by another place.
+    borrowed_access: bool = false,
+    /// The result came from a projected read rather than an owned subplace.
+    projected_read: bool = false,
+
+    pub fn isPlainWithoutBorrow(self: ValueSemantics) bool {
+        return self.behavior == .plain and !self.borrowed_access;
+    }
 
     pub fn plainValue() ValueSemantics {
         return .{
             .category = .value,
-            .ownership = .plain,
+            .behavior = .plain,
             .cleanup = .none,
         };
     }
 
     pub fn borrowedProjection() ValueSemantics {
         return .{
-            .category = .borrowed_projection,
-            .ownership = .borrowed,
+            .category = .value,
+            .behavior = .plain,
             .cleanup = .none,
+            .borrowed_access = true,
+            .projected_read = true,
         };
     }
 
     pub fn isValid(self: ValueSemantics) bool {
-        if (self.ownership == .plain or self.ownership == .borrowed) {
+        if (self.projected_read and (self.category != .value or !self.borrowed_access)) return false;
+        if (self.behavior == .plain) {
             return self.cleanup == .none;
         }
         if (self.cleanup == .transferred) {
@@ -99,18 +107,32 @@ test "value semantics keep storage category ownership and cleanup orthogonal" {
     try std.testing.expect(ValueSemantics.plainValue().isValid());
     try std.testing.expect(ValueSemantics.borrowedProjection().isValid());
     try std.testing.expect((ValueSemantics{
+        .category = .value,
+        .behavior = .shared,
+        .cleanup = .full_expression,
+        .borrowed_access = true,
+    }).isValid());
+    try std.testing.expect(!(ValueSemantics{
+        .category = .value,
+        .behavior = .plain,
+        .cleanup = .none,
+        .projected_read = true,
+    }).isValid());
+    try std.testing.expect((ValueSemantics{
         .category = .place,
-        .ownership = .shared,
+        .behavior = .shared,
         .cleanup = .scope,
     }).isValid());
     try std.testing.expect(!(ValueSemantics{
-        .category = .borrowed_projection,
-        .ownership = .borrowed,
+        .category = .value,
+        .behavior = .plain,
         .cleanup = .full_expression,
+        .borrowed_access = true,
+        .projected_read = true,
     }).isValid());
     try std.testing.expect(!(ValueSemantics{
         .category = .place,
-        .ownership = .owned,
+        .behavior = .owned,
         .cleanup = .transferred,
     }).isValid());
 }
@@ -118,17 +140,17 @@ test "value semantics keep storage category ownership and cleanup orthogonal" {
 test "typed consumption actions agree with cleanup responsibility" {
     const aliased: ValueSemantics = .{
         .category = .place,
-        .ownership = .shared,
+        .behavior = .shared,
         .cleanup = .none,
     };
     const temporary: ValueSemantics = .{
         .category = .value,
-        .ownership = .owned,
+        .behavior = .owned,
         .cleanup = .full_expression,
     };
     const transferred: ValueSemantics = .{
         .category = .value,
-        .ownership = .owned,
+        .behavior = .owned,
         .cleanup = .transferred,
     };
 
@@ -940,7 +962,7 @@ pub const Module = struct {
             try dumpType(writer, self, entry.metadata.type_id);
             try writer.print(" [{s}, {s}, {s}; {s}, {s}]\n", .{
                 @tagName(entry.metadata.semantics.category),
-                @tagName(entry.metadata.semantics.ownership),
+                @tagName(entry.metadata.semantics.behavior),
                 @tagName(entry.metadata.semantics.cleanup),
                 @tagName(entry.metadata.consumption.sink),
                 @tagName(entry.metadata.consumption.transfer),
@@ -1350,7 +1372,7 @@ pub const Module = struct {
             if (entry.metadata.checked_place_root) |root| {
                 if (!self.checkedRootExists(root, &binding_ids)) return error.InvalidCheckedPlaceRoot;
             } else if (entry.metadata.semantics.category == .place and
-                (entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared) and
+                (entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared) and
                 entry.expr.* != .raw_deref and entry.expr.* != .ref_raw_deref)
             {
                 return error.MissingPlaceIdentity;
@@ -1722,7 +1744,7 @@ pub const Module = struct {
     fn verifySparseItemTransfer(self: Module, value: *const Expr, parent: identity.TemporaryId, key: CheckedIndex, maybe_record: ?Record) bool {
         const child = self.metadataForExpr(value) orelse return false;
         const moving = child.consumption.transfer == .move and
-            (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+            (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
         if (!moving) return maybe_record == null;
         const record = maybe_record orelse return false;
         record.validate() catch return false;
@@ -2462,7 +2484,7 @@ pub const Module = struct {
             const projected_access: ?bool = switch (entry.expr.*) {
                 .field, .union_field, .index => false,
                 .borrowed_field, .borrowed_union_field, .borrowed_index => true,
-                .tuple_field => entry.metadata.semantics.category == .borrowed_projection,
+                .tuple_field => entry.metadata.semantics.projected_read,
                 else => null,
             };
             if (projected_access) |borrowed| {
@@ -2545,7 +2567,7 @@ pub const Module = struct {
                     return error.InvalidCheckedEffect;
                 }
             }
-            const owning_aggregate = entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared;
+            const owning_aggregate = entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared;
             const aggregate = switch (entry.expr.*) {
                 .struct_literal, .union_case, .array_literal, .tuple_literal, .array_default, .dense_array_literal, .sparse_literal, .sparse_keyed_literal => true,
                 else => false,
@@ -2560,11 +2582,11 @@ pub const Module = struct {
                 const record = entry.metadata.checked_effect orelse return error.InvalidCheckedEffect;
                 const temporary = entry.metadata.temporary_id orelse return error.InvalidCheckedEffect;
                 record.validate() catch return error.InvalidCheckedEffect;
-                const expected_ownership: Ownership = switch (entry.expr.*) {
+                const expected_behavior: ValueBehavior = switch (entry.expr.*) {
                     .string, .string_from, .string_slice, .interpolated_string => .shared,
                     else => .owned,
                 };
-                if ((!aggregate and entry.metadata.semantics.ownership != expected_ownership) or
+                if ((!aggregate and entry.metadata.semantics.behavior != expected_behavior) or
                     (aggregate and !owning_aggregate) or record.edge != .always or
                     record.effect != .materialize or
                     !sameEffectSubject(record.effect.materialize, .{ .temporary = temporary }))
@@ -2577,7 +2599,7 @@ pub const Module = struct {
             if (entry.expr.* == .take_path_local or entry.expr.* == .take_index_local or
                 entry.expr.* == .take_index_path_local)
             {
-                const moving = entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared;
+                const moving = entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared;
                 if (!moving) {
                     if (entry.metadata.checked_effect != null) return error.InvalidCheckedEffect;
                 } else {
@@ -2600,7 +2622,7 @@ pub const Module = struct {
                 }
             }
             if (entry.expr.* == .sparse_take) {
-                const moving = entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared;
+                const moving = entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared;
                 if (!moving) {
                     if (entry.metadata.checked_effect != null) return error.InvalidCheckedEffect;
                 } else {
@@ -2623,7 +2645,7 @@ pub const Module = struct {
                 for (literal.fields) |field| {
                     const child = self.metadataForExpr(field.value) orelse return error.InvalidCheckedEffect;
                     const moving = child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                     if (!moving) {
                         if (field.checked_transfer != null) return error.InvalidCheckedEffect;
                         continue;
@@ -2654,7 +2676,7 @@ pub const Module = struct {
                 for (literal.items) |item| {
                     const child = self.metadataForExpr(item) orelse return error.InvalidCheckedEffect;
                     if (child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared)) any_moving = true;
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared)) any_moving = true;
                 }
                 if (!any_moving) {
                     if (literal.checked_transfers != null) return error.InvalidCheckedEffect;
@@ -2665,7 +2687,7 @@ pub const Module = struct {
                     for (literal.items, records, 0..) |item, maybe_record, slot_index| {
                         const child = self.metadataForExpr(item) orelse return error.InvalidCheckedEffect;
                         const moving = child.consumption.transfer == .move and
-                            (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+                            (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                         if (!moving) {
                             if (maybe_record != null) return error.InvalidCheckedEffect;
                             continue;
@@ -2690,7 +2712,7 @@ pub const Module = struct {
                 for (literal.items) |item| {
                     const child = self.metadataForExpr(item) orelse return error.InvalidCheckedEffect;
                     if (child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared)) any_moving = true;
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared)) any_moving = true;
                 }
                 if (!any_moving) {
                     if (literal.checked_transfers != null) return error.InvalidCheckedEffect;
@@ -2701,7 +2723,7 @@ pub const Module = struct {
                     for (literal.items, records, 0..) |item, maybe_record, slot_index| {
                         const child = self.metadataForExpr(item) orelse return error.InvalidCheckedEffect;
                         const moving = child.consumption.transfer == .move and
-                            (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+                            (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                         if (!moving) {
                             if (maybe_record != null) return error.InvalidCheckedEffect;
                             continue;
@@ -2726,7 +2748,7 @@ pub const Module = struct {
                 for (literal.items) |item| {
                     const child = self.metadataForExpr(item) orelse return error.InvalidCheckedEffect;
                     any_moving = any_moving or (child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared));
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared));
                 }
                 if (!any_moving) {
                     if (literal.checked_transfers != null) return error.InvalidCheckedEffect;
@@ -2746,7 +2768,7 @@ pub const Module = struct {
                 for (literal.entries) |item| {
                     const child = self.metadataForExpr(item.value) orelse return error.InvalidCheckedEffect;
                     any_moving = any_moving or (child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared));
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared));
                 }
                 if (!any_moving) {
                     if (literal.checked_transfers != null) return error.InvalidCheckedEffect;
@@ -2771,7 +2793,7 @@ pub const Module = struct {
                 const object_type = types.get(object.type_id) catch return error.InvalidCheckedEffect;
                 if (object_type.* != .dense_array or object_type.dense_array != child.type_id) return error.InvalidCheckedEffect;
                 const moving = child.consumption.transfer == .move and
-                    (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+                    (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                 if (!moving) {
                     if (push.checked_transfer != null) return error.InvalidCheckedEffect;
                 } else {
@@ -2793,8 +2815,8 @@ pub const Module = struct {
                 const types = if (self.canonical_types) |*interner| interner else return error.InvalidCheckedEffect;
                 const object_type = types.get(object.type_id) catch return error.InvalidCheckedEffect;
                 if (object_type.* != .dense_array or object_type.dense_array != entry.metadata.type_id) return error.InvalidCheckedEffect;
-                const moving = entry.metadata.semantics.ownership == .owned or
-                    entry.metadata.semantics.ownership == .shared;
+                const moving = entry.metadata.semantics.behavior == .owned or
+                    entry.metadata.semantics.behavior == .shared;
                 if (!moving) {
                     if (entry.metadata.checked_effect != null) return error.InvalidCheckedEffect;
                 } else {
@@ -2843,7 +2865,7 @@ pub const Module = struct {
                 const object_type = types.get(object.type_id) catch return error.InvalidCheckedEffect;
                 if (object_type.* != .sparse_array or object_type.sparse_array != child.type_id) return error.InvalidCheckedEffect;
                 const moving = child.consumption.transfer == .move and
-                    (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+                    (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                 if (!moving) {
                     if (insert.checked_replace != null or insert.checked_transfer != null) return error.InvalidCheckedEffect;
                 } else {
@@ -2875,8 +2897,8 @@ pub const Module = struct {
                 if (carrier_type.* != .result or carrier_type.result.ok != entry.metadata.type_id or
                     attempt.result_ok_type_id != entry.metadata.type_id or
                     attempt.result_err_type_id != carrier_type.result.err) return error.InvalidCheckedEffect;
-                const moving = entry.metadata.semantics.ownership == .owned or
-                    entry.metadata.semantics.ownership == .shared;
+                const moving = entry.metadata.semantics.behavior == .owned or
+                    entry.metadata.semantics.behavior == .shared;
                 if (!moving) {
                     if (entry.metadata.checked_effect != null) return error.InvalidCheckedEffect;
                 } else {
@@ -2927,7 +2949,7 @@ pub const Module = struct {
                         owner_decl_id = declaration;
                         break :blk .{ .union_field = .{ .owner_decl_id = declaration, .ordinal = ordinal orelse return error.InvalidCheckedEffect } };
                     };
-                    const moving = entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared;
+                    const moving = entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared;
                     if (!moving) {
                         if (entry.metadata.checked_effect != null) return error.InvalidCheckedEffect;
                     } else {
@@ -2974,11 +2996,11 @@ pub const Module = struct {
                     if (records.len != closure.captures.len) return error.InvalidCheckedEffect;
                     for (closure.captures, records, environment_fields, 0..) |capture, checked, field, capture_index| {
                         const metadata = self.metadataForExpr(capture) orelse return error.InvalidCheckedEffect;
-                        if (metadata.semantics.ownership == .plain) {
+                        if (metadata.semantics.isPlainWithoutBorrow()) {
                             if (checked != null) return error.InvalidCheckedEffect;
                             continue;
                         }
-                        if (metadata.semantics.ownership != .borrowed and field.type_id != metadata.type_id) return error.InvalidCheckedEffect;
+                        if (!metadata.semantics.borrowed_access and field.type_id != metadata.type_id) return error.InvalidCheckedEffect;
                         if (metadata.consumption.transfer != .copy) return error.InvalidCheckedEffect;
                         const source: Subject = if (metadata.temporary_id) |id|
                             .{ .temporary = id }
@@ -2989,7 +3011,7 @@ pub const Module = struct {
                         const record = checked orelse return error.InvalidCheckedEffect;
                         record.validate() catch return error.InvalidCheckedEffect;
                         if (record.edge != .always) return error.InvalidCheckedEffect;
-                        if (metadata.semantics.ownership == .shared) {
+                        if (metadata.semantics.behavior == .shared) {
                             if (record.effect != .copy or
                                 !sameEffectSubject(record.effect.copy.source, source) or
                                 !sameEffectSubject(record.effect.copy.destination, .{ .closure_slot = .{
@@ -3013,8 +3035,8 @@ pub const Module = struct {
                 const pointer_type = types.get(pointer.type_id) catch return error.InvalidCheckedEffect;
                 if (carrier_type.* != .result or carrier_type.result.ok != value_type or
                     pointer_type.* != .raw) return error.InvalidCheckedEffect;
-                const moving = entry.metadata.semantics.ownership == .owned or
-                    entry.metadata.semantics.ownership == .shared;
+                const moving = entry.metadata.semantics.behavior == .owned or
+                    entry.metadata.semantics.behavior == .shared;
                 if (!moving) {
                     if (take.checked_payload_take != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3042,8 +3064,8 @@ pub const Module = struct {
                 };
                 const payload = self.metadataForExpr(payload_expr) orelse return error.InvalidCheckedEffect;
                 if (payload_type != payload.type_id or result_type != entry.metadata.type_id) return error.InvalidCheckedEffect;
-                const shared_copy = payload.semantics.ownership == .shared and payload.consumption.transfer == .copy;
-                const owner_move = (payload.semantics.ownership == .shared or payload.semantics.ownership == .owned) and payload.consumption.transfer == .move;
+                const shared_copy = payload.semantics.behavior == .shared and payload.consumption.transfer == .copy;
+                const owner_move = (payload.semantics.behavior == .shared or payload.semantics.behavior == .owned) and payload.consumption.transfer == .move;
                 if (!shared_copy and !owner_move) {
                     if (checked != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3075,7 +3097,7 @@ pub const Module = struct {
                 if (share.payload_type_id != payload.type_id or share.return_type_id != entry.metadata.type_id)
                     return error.InvalidCheckedEffect;
                 const payload_moving = payload.consumption.transfer == .move and
-                    (payload.semantics.ownership == .owned or payload.semantics.ownership == .shared);
+                    (payload.semantics.behavior == .owned or payload.semantics.behavior == .shared);
                 if (!payload_moving) {
                     if (share.checked_payload_transfer != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3089,7 +3111,7 @@ pub const Module = struct {
                         } })) return error.InvalidCheckedEffect;
                 }
                 const result_moving = entry.metadata.consumption.transfer == .move and
-                    (entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared);
+                    (entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared);
                 if (!result_moving) {
                     if (share.checked_result_effect != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3106,7 +3128,7 @@ pub const Module = struct {
                 if (case.value) |value| {
                     const child = self.metadataForExpr(value) orelse return error.InvalidCheckedEffect;
                     const moving = child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared);
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                     if (moving) {
                         const record = case.checked_transfer orelse return error.InvalidCheckedEffect;
                         const parent = entry.metadata.temporary_id orelse return error.InvalidCheckedEffect;
@@ -3190,7 +3212,7 @@ pub const Module = struct {
             const metadata = self.metadataForExpr(expr) orelse return error.InvalidCheckedEffect;
             if (metadata.checked_generated_payload_binding != self.expectedGeneratedPayloadBinding(call_expr, expr))
                 return error.InvalidCheckedEffect;
-            if (metadata.semantics.ownership == .plain) continue;
+            if (metadata.semantics.isPlainWithoutBorrow()) continue;
             if (metadata.temporary_id == null and metadata.checked_generated_payload_binding == null and
                 metadata.checkedPlacePath() == null) continue;
             if (cursor >= call.checked_arguments.len) return error.InvalidCheckedEffect;
@@ -3216,7 +3238,7 @@ pub const Module = struct {
                 return error.InvalidCheckedEffect;
             const moving = (metadata.consumption.transfer == .move or
                 metadata.checked_generated_payload_binding != null) and
-                (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
             if (checked.use_id != use.use_id or checked.callee_declaration_id != callee_id or
                 checked.index != index or !sameEffectSubject(checked.source, source) or
                 (moving and checked.mode != .move) or (!moving and checked.mode != .borrow))
@@ -3237,7 +3259,7 @@ pub const Module = struct {
         if (cursor != call.checked_arguments.len) return error.InvalidCheckedEffect;
         if (call.checked_terminal_effect != null) return error.InvalidCheckedEffect;
         const result = self.metadataForExpr(call_expr) orelse return error.InvalidCheckedEffect;
-        const owner_result = (result.semantics.ownership == .owned or result.semantics.ownership == .shared) and
+        const owner_result = (result.semantics.behavior == .owned or result.semantics.behavior == .shared) and
             result.temporary_id != null and !function.is_extern;
         if (owner_result) {
             const record = call.checked_result_effect orelse return error.InvalidCheckedEffect;
@@ -3288,7 +3310,7 @@ pub const Module = struct {
         };
         const metadata = self.metadataForExpr(source) orelse return error.InvalidCheckedEffect;
         if (metadata.checked_generated_payload_binding != expected.?.binding) return error.InvalidCheckedEffect;
-        const moving = metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared;
+        const moving = metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared;
         if (!moving) {
             if (call.checked_payload_transfer != null) return error.InvalidCheckedEffect;
         } else {
@@ -3342,7 +3364,7 @@ pub const Module = struct {
             };
             const metadata = self.metadataForExpr(value) orelse return error.InvalidCheckedEffect;
             const maybe_record = if (records) |items| items[index] else null;
-            if (metadata.semantics.ownership == .plain) {
+            if (metadata.semantics.isPlainWithoutBorrow()) {
                 if (maybe_record != null) return error.InvalidCheckedEffect;
                 continue;
             }
@@ -3356,7 +3378,7 @@ pub const Module = struct {
             else
                 return error.InvalidCheckedEffect;
             const moving = metadata.consumption.transfer == .move and
-                (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
             const record = maybe_record orelse return error.InvalidCheckedEffect;
             record.validate() catch return error.InvalidCheckedEffect;
             if (record.edge != .always) return error.InvalidCheckedEffect;
@@ -3371,7 +3393,7 @@ pub const Module = struct {
             }
         }
         if (!any_record and records != null) return error.InvalidCheckedEffect;
-        const moving_result = result_metadata.semantics.ownership == .owned or result_metadata.semantics.ownership == .shared;
+        const moving_result = result_metadata.semantics.behavior == .owned or result_metadata.semantics.behavior == .shared;
         if (!moving_result) {
             if (call.checked_result_effect != null) return error.InvalidCheckedEffect;
         } else {
@@ -3437,7 +3459,7 @@ pub const Module = struct {
                     if (!std.meta.eql(place.root, source_place.root) or
                         !std.meta.eql(place.projections, source_place.projections) or
                         !place.non_owning or local.type_id != metadata.type_id or
-                        metadata.semantics.category != .borrowed_projection or
+                        !metadata.semantics.projected_read or
                         metadata.consumption.transfer != .copy or local.checked_effect != null)
                     {
                         return error.InvalidCheckedEffect;
@@ -3445,7 +3467,7 @@ pub const Module = struct {
                     continue;
                 }
                 if (metadata.consumption.transfer == .move and
-                    (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared))
+                    (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared))
                 {
                     const record = local.checked_effect orelse return error.InvalidCheckedEffect;
                     const temporary = metadata.temporary_id orelse return error.InvalidCheckedEffect;
@@ -3483,7 +3505,7 @@ pub const Module = struct {
                 }
                 const metadata = self.metadataForExpr(assign.value) orelse return error.MissingExpressionMetadata;
                 const owner_move = metadata.consumption.transfer == .move and
-                    (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                    (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
                 if (!owner_move or (assign.binding_id == null and assign.global_decl_id == null)) {
                     if (assign.checked_replace != null or assign.checked_transfer != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3553,7 +3575,7 @@ pub const Module = struct {
                     return error.InvalidCheckedEffect;
                 }
                 const moving = metadata.consumption.transfer == .move and
-                    (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                    (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
                 const non_owning = if (assign.root_binding_id) |id| self.bindingIsReference(id) else false;
                 if (!moving) {
                     if (assign.checked_replace != null or assign.checked_transfer != null) return error.InvalidCheckedEffect;
@@ -3594,7 +3616,7 @@ pub const Module = struct {
                 const object_metadata = self.metadataForExpr(assign.object) orelse return error.MissingExpressionMetadata;
                 const value_metadata = self.metadataForExpr(assign.value) orelse return error.MissingExpressionMetadata;
                 const moving = value_metadata.consumption.transfer == .move and
-                    (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared);
+                    (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared);
                 const object_path = object_metadata.checkedPlacePath();
                 const alias_destination = if (object_path) |path| path.non_owning and switch (path.root) {
                     .binding => |id| self.bindingIsReference(id),
@@ -3669,7 +3691,7 @@ pub const Module = struct {
                     pointer_type.raw.is_volatile != assign.is_volatile or
                     pointer_type.raw.target != value_metadata.type_id) return error.InvalidCheckedEffect;
                 const moving = !assign.is_init and value_metadata.consumption.transfer == .move and
-                    (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared);
+                    (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared);
                 if (!moving) {
                     if (assign.checked_replace != null or assign.checked_transfer != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3705,7 +3727,7 @@ pub const Module = struct {
                 }
                 if (current_type != value_metadata.type_id) return error.InvalidCheckedEffect;
                 const moving = value_metadata.consumption.transfer == .move and
-                    (value_metadata.semantics.ownership == .owned or value_metadata.semantics.ownership == .shared);
+                    (value_metadata.semantics.behavior == .owned or value_metadata.semantics.behavior == .shared);
                 if (!moving) {
                     if (assign.checked_replace != null or assign.checked_transfer != null) return error.InvalidCheckedEffect;
                 } else {
@@ -3742,7 +3764,7 @@ pub const Module = struct {
                 try self.verifyExprSink(expr, .@"return");
                 const metadata = self.metadataForExpr(expr) orelse return error.MissingExpressionMetadata;
                 const owner_move = metadata.consumption.transfer == .move and
-                    (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                    (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
                 if (owner_move) {
                     const record = metadata.checked_sink_effect orelse return error.InvalidCheckedEffect;
                     const temporary = metadata.temporary_id orelse return error.InvalidCheckedEffect;

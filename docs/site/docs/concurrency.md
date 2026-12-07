@@ -48,7 +48,7 @@ another execution boundary safe.
 An immutable module-global string literal, including one in a static struct,
 can be copied into a worker through local value aliases; those aliases and the
 global remain readable after the worker input is copied. Top-level bindings
-must be declarative and copy-valued, so a top-level named union value is
+must have a declarative type, so a top-level named union value is
 rejected before the concurrency boundary check.
 Named unions can cross a boundary when every case payload is transferable;
 one borrowed or raw-pointer case makes the whole union ineligible.

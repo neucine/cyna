@@ -253,7 +253,7 @@ pub fn Owner(comptime host: anytype) type {
             const projected_access: ?bool = switch (expr.*) {
                 .field, .union_field, .index => false,
                 .borrowed_field, .borrowed_union_field, .borrowed_index => true,
-                .tuple_field => metadata.semantics.category == .borrowed_projection,
+                .tuple_field => metadata.semantics.projected_read,
                 else => null,
             };
             if (projected_access) |borrowed| {
@@ -275,7 +275,7 @@ pub fn Owner(comptime host: anytype) type {
                 }
                 return;
             }
-            const owning_aggregate = metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared;
+            const owning_aggregate = metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared;
             const materializes = switch (expr.*) {
                 .new_owned, .new_array, .new_sparse, .sparse_indices, .string, .string_from, .string_slice, .interpolated_string => true,
                 .unary => |unary| unary.op == .copy_list,
@@ -310,7 +310,7 @@ pub fn Owner(comptime host: anytype) type {
             var metadata = semanticExprMetadata(context, expr) orelse return error.SemanticFailed;
             metadata.consumption.sink = sink;
             if (sink == .@"return" and metadata.consumption.transfer == .move and
-                (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared))
+                (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared))
             {
                 const temporary = metadata.temporary_id orelse return error.SemanticFailed;
                 const declaration = context.function_state.active_return_decl_id orelse context.function_state.active_source_decl_id orelse return error.SemanticFailed;
@@ -416,7 +416,7 @@ pub fn Owner(comptime host: anytype) type {
                 for (@constCast(literal.fields)) |*field| {
                     const child = module.metadataForExpr(field.value) orelse return error.SemanticFailed;
                     if (child.consumption.transfer != .move or
-                        (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) continue;
+                        (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
                     const source = child.temporary_id orelse return error.SemanticFailed;
                     field.checked_transfer = .{ .effect = .{ .move = .{
                         .source = .{ .temporary = source },
@@ -443,7 +443,7 @@ pub fn Owner(comptime host: anytype) type {
                 for (literal.items) |item| {
                     const child = module.metadataForExpr(item) orelse return error.SemanticFailed;
                     if (child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared)) moving = true;
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared)) moving = true;
                 }
                 if (!moving) continue;
                 const parent = entry.metadata.temporary_id orelse return error.SemanticFailed;
@@ -453,7 +453,7 @@ pub fn Owner(comptime host: anytype) type {
                 for (literal.items, 0..) |item, index| {
                     const child = module.metadataForExpr(item) orelse return error.SemanticFailed;
                     if (child.consumption.transfer != .move or
-                        (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) continue;
+                        (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
                     transfers[index] = .{ .effect = .{ .move = .{
                         .source = .{ .temporary = child.temporary_id orelse return error.SemanticFailed },
                         .destination = .{ .temporary_projection = .{
@@ -478,7 +478,7 @@ pub fn Owner(comptime host: anytype) type {
                 for (literal.items) |item| {
                     const child = module.metadataForExpr(item) orelse return error.SemanticFailed;
                     if (child.consumption.transfer == .move and
-                        (child.semantics.ownership == .owned or child.semantics.ownership == .shared)) moving = true;
+                        (child.semantics.behavior == .owned or child.semantics.behavior == .shared)) moving = true;
                 }
                 if (!moving) continue;
                 const parent = entry.metadata.temporary_id orelse return error.SemanticFailed;
@@ -488,7 +488,7 @@ pub fn Owner(comptime host: anytype) type {
                 for (literal.items, 0..) |item, index| {
                     const child = module.metadataForExpr(item) orelse return error.SemanticFailed;
                     if (child.consumption.transfer != .move or
-                        (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) continue;
+                        (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
                     transfers[index] = .{ .effect = .{ .move = .{
                         .source = .{ .temporary = child.temporary_id orelse return error.SemanticFailed },
                         .destination = .{ .temporary_projection = .{
@@ -506,7 +506,7 @@ pub fn Owner(comptime host: anytype) type {
         fn checkedSparseItemTransfer(module: *sir.Module, parent: identity.TemporaryId, value: *const sir.Expr, key: sir.CheckedIndex) SemaError!?sir.Record {
             const child = module.metadataForExpr(value) orelse return error.SemanticFailed;
             if (child.consumption.transfer != .move or
-                (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) return null;
+                (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) return null;
             return .{ .effect = .{ .move = .{
                 .source = .{ .temporary = child.temporary_id orelse return error.SemanticFailed },
                 .destination = .{ .temporary_projection = .{
@@ -524,7 +524,7 @@ pub fn Owner(comptime host: anytype) type {
                         for (literal.items) |item| {
                             const child = module.metadataForExpr(item) orelse return error.SemanticFailed;
                             moving = moving or (child.consumption.transfer == .move and
-                                (child.semantics.ownership == .owned or child.semantics.ownership == .shared));
+                                (child.semantics.behavior == .owned or child.semantics.behavior == .shared));
                         }
                         if (!moving) continue;
                         const parent = entry.metadata.temporary_id orelse return error.SemanticFailed;
@@ -540,7 +540,7 @@ pub fn Owner(comptime host: anytype) type {
                         for (literal.entries) |item| {
                             const child = module.metadataForExpr(item.value) orelse return error.SemanticFailed;
                             moving = moving or (child.consumption.transfer == .move and
-                                (child.semantics.ownership == .owned or child.semantics.ownership == .shared));
+                                (child.semantics.behavior == .owned or child.semantics.behavior == .shared));
                         }
                         if (!moving) continue;
                         const parent = entry.metadata.temporary_id orelse return error.SemanticFailed;
@@ -567,7 +567,7 @@ pub fn Owner(comptime host: anytype) type {
                         const child = module.metadataForExpr(push.value) orelse return error.SemanticFailed;
                         const receiver = module.metadataForExpr(push.object) orelse return error.SemanticFailed;
                         if (child.consumption.transfer != .move or
-                            (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) continue;
+                            (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
                         const destination: sir.Subject = .{ .container_slot = .{
                             .object = push.object,
                             .place = receiver.checkedPlacePath(),
@@ -583,7 +583,7 @@ pub fn Owner(comptime host: anytype) type {
                         const child = module.metadataForExpr(insert.value) orelse return error.SemanticFailed;
                         const receiver = module.metadataForExpr(insert.object) orelse return error.SemanticFailed;
                         if (child.consumption.transfer != .move or
-                            (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) continue;
+                            (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
                         const destination: sir.Subject = .{ .container_slot = .{
                             .object = insert.object,
                             .place = receiver.checkedPlacePath(),
@@ -607,8 +607,8 @@ pub fn Owner(comptime host: anytype) type {
         fn emitCheckedContainerPops(module: *sir.Module) SemaError!void {
             for (@constCast(module.expr_metadata)) |*entry| {
                 if (entry.expr.* != .sequence_pop) continue;
-                if (entry.metadata.semantics.ownership != .owned and
-                    entry.metadata.semantics.ownership != .shared) continue;
+                if (entry.metadata.semantics.behavior != .owned and
+                    entry.metadata.semantics.behavior != .shared) continue;
                 const destination = entry.metadata.temporary_id orelse return error.SemanticFailed;
                 const receiver = module.metadataForExpr(entry.expr.sequence_pop) orelse return error.SemanticFailed;
                 entry.metadata.checked_effect = .{ .effect = .{ .take = .{
@@ -648,8 +648,8 @@ pub fn Owner(comptime host: anytype) type {
         fn emitCheckedTryPayloads(module: *sir.Module) SemaError!void {
             for (@constCast(module.expr_metadata)) |*entry| {
                 if (entry.expr.* != .@"try") continue;
-                if (entry.metadata.semantics.ownership != .owned and
-                    entry.metadata.semantics.ownership != .shared) continue;
+                if (entry.metadata.semantics.behavior != .owned and
+                    entry.metadata.semantics.behavior != .shared) continue;
                 const attempt = entry.expr.@"try";
                 const carrier = module.metadataForExpr(attempt.expr) orelse return error.SemanticFailed;
                 const carrier_temp = carrier.temporary_id orelse return error.SemanticFailed;
@@ -706,7 +706,7 @@ pub fn Owner(comptime host: anytype) type {
                     },
                     else => continue,
                 };
-                if (entry.metadata.semantics.ownership != .owned and entry.metadata.semantics.ownership != .shared) continue;
+                if (entry.metadata.semantics.behavior != .owned and entry.metadata.semantics.behavior != .shared) continue;
                 const carrier_temp = carrier.temporary_id orelse return error.SemanticFailed;
                 const result_temp = entry.metadata.temporary_id orelse return error.SemanticFailed;
                 entry.metadata.checked_effect = .{
@@ -739,7 +739,7 @@ pub fn Owner(comptime host: anytype) type {
                 const payload = module.metadataForExpr(share.payload) orelse return error.SemanticFailed;
                 if (payload.type_id != (share.payload_type_id orelse return error.SemanticFailed)) return error.SemanticFailed;
                 if (payload.consumption.transfer == .move and
-                    (payload.semantics.ownership == .owned or payload.semantics.ownership == .shared))
+                    (payload.semantics.behavior == .owned or payload.semantics.behavior == .shared))
                 {
                     share.checked_payload_transfer = .{ .effect = .{ .move = .{
                         .source = .{ .temporary = payload.temporary_id orelse return error.SemanticFailed },
@@ -747,7 +747,7 @@ pub fn Owner(comptime host: anytype) type {
                     } } };
                 }
                 if (entry.metadata.consumption.transfer == .move and
-                    (entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared))
+                    (entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared))
                 {
                     share.checked_result_effect = .{ .effect = .{ .move = .{
                         .source = .{ .return_slot = declaration },
@@ -767,7 +767,7 @@ pub fn Owner(comptime host: anytype) type {
                 };
                 const payload = module.metadataForExpr(payload_expr) orelse return error.SemanticFailed;
                 if (payload.type_id != (payload_type orelse return error.SemanticFailed)) return error.SemanticFailed;
-                if (payload.semantics.ownership != .shared and payload.semantics.ownership != .owned) continue;
+                if (payload.semantics.behavior != .shared and payload.semantics.behavior != .owned) continue;
                 const source: sir.Subject = if (payload.temporary_id) |id|
                     .{ .temporary = id }
                 else if (payload.checkedPlacePath()) |path|
@@ -776,7 +776,7 @@ pub fn Owner(comptime host: anytype) type {
                     return error.SemanticFailed;
                 const destination: sir.Subject = .{ .call_slot = .{ .function_decl_id = declaration, .index = argument_index } };
                 switch (payload.consumption.transfer) {
-                    .copy => if (payload.semantics.ownership == .shared) {
+                    .copy => if (payload.semantics.behavior == .shared) {
                         record.* = .{ .effect = .{ .copy = .{ .source = source, .destination = destination } } };
                     },
                     .move => record.* = .{ .effect = .{ .move = .{ .source = source, .destination = destination } } },
@@ -789,8 +789,8 @@ pub fn Owner(comptime host: anytype) type {
             for (module.expr_metadata) |entry| {
                 if (entry.expr.* != .task_result_take) continue;
                 const take = &@constCast(entry.expr).task_result_take;
-                if (entry.metadata.semantics.ownership != .owned and
-                    entry.metadata.semantics.ownership != .shared) continue;
+                if (entry.metadata.semantics.behavior != .owned and
+                    entry.metadata.semantics.behavior != .shared) continue;
                 const value_type = take.value_type_id orelse return error.SemanticFailed;
                 const result_temp = entry.metadata.temporary_id orelse return error.SemanticFailed;
                 take.checked_payload_take = .{ .effect = .{ .take = .{
@@ -817,7 +817,7 @@ pub fn Owner(comptime host: anytype) type {
                 closure.checked_transfers = transfers;
                 for (closure.captures, transfers, 0..) |capture, *record, index| {
                     const metadata = module.metadataForExpr(capture) orelse return error.SemanticFailed;
-                    if (metadata.semantics.ownership == .plain) continue;
+                    if (metadata.semantics.isPlainWithoutBorrow()) continue;
                     const source: sir.Subject = if (metadata.temporary_id) |id|
                         .{ .temporary = id }
                     else if (metadata.checkedPlacePath()) |path|
@@ -825,7 +825,7 @@ pub fn Owner(comptime host: anytype) type {
                     else
                         return error.SemanticFailed;
                     if (metadata.consumption.transfer != .copy) return error.SemanticFailed;
-                    record.* = if (metadata.semantics.ownership == .shared)
+                    record.* = if (metadata.semantics.behavior == .shared)
                         .{ .effect = .{ .copy = .{
                             .source = source,
                             .destination = .{ .closure_slot = .{ .environment_decl_id = environment, .field_index = @intCast(index) } },
@@ -843,7 +843,7 @@ pub fn Owner(comptime host: anytype) type {
                 const value = case.value orelse continue;
                 const child = module.metadataForExpr(value) orelse return error.SemanticFailed;
                 if (child.consumption.transfer != .move or
-                    (child.semantics.ownership != .owned and child.semantics.ownership != .shared)) continue;
+                    (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
                 const parent = entry.metadata.temporary_id orelse return error.SemanticFailed;
                 const source = child.temporary_id orelse return error.SemanticFailed;
                 case.checked_transfer = .{ .effect = .{ .move = .{
@@ -866,7 +866,7 @@ pub fn Owner(comptime host: anytype) type {
                     else => false,
                 };
                 if (!supported) continue;
-                if (entry.metadata.semantics.ownership != .owned and entry.metadata.semantics.ownership != .shared) continue;
+                if (entry.metadata.semantics.behavior != .owned and entry.metadata.semantics.behavior != .shared) continue;
                 const temporary = entry.metadata.temporary_id orelse return error.SemanticFailed;
                 const source = entry.metadata.checkedPlacePath() orelse return error.SemanticFailed;
                 const record: sir.Record = .{ .effect = .{ .take = .{
@@ -881,7 +881,7 @@ pub fn Owner(comptime host: anytype) type {
         fn emitCheckedSparseTakes(allocator: std.mem.Allocator, module: *sir.Module) SemaError!void {
             for (@constCast(module.expr_metadata)) |*entry| {
                 if (entry.expr.* != .sparse_take) continue;
-                if (entry.metadata.semantics.ownership != .owned and entry.metadata.semantics.ownership != .shared) continue;
+                if (entry.metadata.semantics.behavior != .owned and entry.metadata.semantics.behavior != .shared) continue;
                 const take = entry.expr.sparse_take;
                 const object = module.metadataForExpr(take.object) orelse return error.SemanticFailed;
                 const object_place = object.checkedPlacePath() orelse return error.SemanticFailed;
@@ -943,7 +943,7 @@ pub fn Owner(comptime host: anytype) type {
                     };
                     try sites.append(allocator, .{ .argument_value = expr });
                     const metadata = module.metadataForExpr(expr) orelse return error.SemanticFailed;
-                    if (metadata.semantics.ownership == .plain) continue;
+                    if (metadata.semantics.isPlainWithoutBorrow()) continue;
                     // Some generated call operands have not acquired an O1 source yet.
                     // Keep them outside this direct-argument slice until that identity
                     // is represented; the verifier applies the same boundary.
@@ -957,7 +957,7 @@ pub fn Owner(comptime host: anytype) type {
                         continue;
                     const moving = (metadata.consumption.transfer == .move or
                         metadata.checked_generated_payload_binding != null) and
-                        (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                        (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
                     const destination: ?sir.Subject = if (moving) .{ .place = .{
                         .root = .{ .binding = param.binding_id orelse return error.SemanticFailed },
                         .projections = null,
@@ -980,7 +980,7 @@ pub fn Owner(comptime host: anytype) type {
                     call.checked_arguments_owned = true;
                 }
                 const result = module.metadataForExpr(entry.expr) orelse return error.SemanticFailed;
-                if ((result.semantics.ownership == .owned or result.semantics.ownership == .shared) and
+                if ((result.semantics.behavior == .owned or result.semantics.behavior == .shared) and
                     result.temporary_id != null and !function.is_extern)
                 {
                     const record: sir.Record = .{ .effect = .{ .move = .{
@@ -1011,7 +1011,7 @@ pub fn Owner(comptime host: anytype) type {
                         .value => |expr| expr,
                     };
                     const metadata = module.metadataForExpr(value) orelse return error.SemanticFailed;
-                    if (metadata.semantics.ownership == .plain) continue;
+                    if (metadata.semantics.isPlainWithoutBorrow()) continue;
                     const source: sir.Subject = if (metadata.temporary_id) |id|
                         .{ .temporary = id }
                     else if (metadata.checked_generated_payload_binding) |id|
@@ -1021,7 +1021,7 @@ pub fn Owner(comptime host: anytype) type {
                     else
                         return error.SemanticFailed;
                     const moving = metadata.consumption.transfer == .move and
-                        (metadata.semantics.ownership == .owned or metadata.semantics.ownership == .shared);
+                        (metadata.semantics.behavior == .owned or metadata.semantics.behavior == .shared);
                     const record: sir.Record = .{ .effect = if (moving) .{ .move = .{
                         .source = source,
                         .destination = .{ .indirect_call_slot = .{ .call = entry.expr, .index = @intCast(index) } },
@@ -1035,7 +1035,7 @@ pub fn Owner(comptime host: anytype) type {
                 }
                 call.checked_arguments = transfer_records;
                 transfer_records = null;
-                if (entry.metadata.semantics.ownership == .owned or entry.metadata.semantics.ownership == .shared) {
+                if (entry.metadata.semantics.behavior == .owned or entry.metadata.semantics.behavior == .shared) {
                     const result = entry.metadata.temporary_id orelse return error.SemanticFailed;
                     call.checked_result_effect = .{ .effect = .{ .move = .{
                         .source = .{ .indirect_return_slot = entry.expr },
@@ -1800,8 +1800,7 @@ pub const flow = struct {
         switch (site.action) {
             .neutral => {
                 const facts = metadataFor(metadata, expr) orelse return error.MissingEvaluationSite;
-                if (facts.consumption.transfer != .copy and facts.semantics.ownership != .plain and
-                    facts.semantics.ownership != .borrowed) return error.MissingOwnershipEffect;
+                if (facts.consumption.transfer != .copy and !facts.semantics.isPlainWithoutBorrow()) return error.MissingOwnershipEffect;
             },
             .effect => |record| {
                 try record.validate();

@@ -16,7 +16,7 @@ const registeredOrGeneratedDeclId = sema.registeredOrGeneratedDeclId;
 const package_manifest = sema.package_manifest;
 const protocol_conformance = sema.protocol_conformance;
 const value_semantics = sema.value_semantics;
-const OwnershipClass = sema.OwnershipClass;
+const ValueBehavior = sema.ValueBehavior;
 const initCanonicalTestProgram = sema.initCanonicalTestProgram;
 const initCanonicalTestTypes = sema.initCanonicalTestTypes;
 const deinitCanonicalTestProgram = sema.deinitCanonicalTestProgram;
@@ -25,7 +25,7 @@ const isPackedStructType = sema.isPackedStructType;
 const localBinding = sema.localBinding;
 const makeTypedExpr = sema.makeTypedExpr;
 const makeTypedExprWithProvenanceAndValueSemantics = sema.makeTypedExprWithProvenanceAndValueSemantics;
-const ownershipClass = sema.ownershipClass;
+const valueBehavior = sema.valueBehavior;
 const ownershipFeatures = sema.ownershipFeatures;
 const packedStructBitWidth = sema.packedStructBitWidth;
 const parseCanonicalType = sema.parseCanonicalType;
@@ -75,6 +75,15 @@ test "nominal ownership and packed layout queries use declaration identity" {
         .is_pub = true,
         .name_token = zero,
     }};
+    var mixed_fields = [_]ast.FieldDecl{
+        .{
+            .name = "label",
+            .type_name = .{ .name = "string", .args = &.{}, .token = zero },
+            .is_pub = true,
+            .name_token = zero,
+        },
+        borrowed_fields[0],
+    };
     var structs = [_]ast.StructDecl{
         .{
             .module_name = "left",
@@ -92,6 +101,16 @@ test "nominal ownership and packed layout queries use declaration identity" {
             .type_params = &.{},
             .layout = .normal,
             .fields = borrowed_fields[0..],
+            .methods = &.{},
+            .is_pub = true,
+            .name_token = zero,
+        },
+        .{
+            .module_name = "right",
+            .name = "Mixed",
+            .type_params = &.{},
+            .layout = .normal,
+            .fields = mixed_fields[0..],
             .methods = &.{},
             .is_pub = true,
             .name_token = zero,
@@ -141,11 +160,14 @@ test "nominal ownership and packed layout queries use declaration identity" {
     }
     const left_holder = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "left", null, "Holder", .@"struct"), null);
     const right_holder = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "right", null, "Holder", .@"struct"), null);
+    const mixed_holder = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "right", null, "Mixed", .@"struct"), null);
     const left_bits = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "left", null, "Bits", .@"struct"), null);
     const right_bits = try canonicalNominalTypeId(context, .@"struct", try lookup.registeredDeclId(context, "right", null, "Bits", .@"struct"), null);
 
-    try std.testing.expectEqual(OwnershipClass.plain, try ownershipClass(context, "", program, "main", left_holder));
-    try std.testing.expectEqual(OwnershipClass.borrowed, try ownershipClass(context, "", program, "main", right_holder));
+    try std.testing.expectEqual(ValueBehavior.plain, try valueBehavior(context, "", program, "main", left_holder));
+    try std.testing.expectEqual(ValueBehavior.plain, try valueBehavior(context, "", program, "main", right_holder));
+    try std.testing.expectEqual(ValueBehavior.shared, try valueBehavior(context, "", program, "main", mixed_holder));
+    try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", program, "main", mixed_holder));
     try std.testing.expect(!(try typeMayCarryBorrowedProvenance(context, "", program, "main", left_holder)));
     try std.testing.expect(try typeMayCarryBorrowedProvenance(context, "", program, "main", right_holder));
     try std.testing.expect(!(try ownershipFeatures(context, "", program, "main", left_holder)).anyBorrowed());
