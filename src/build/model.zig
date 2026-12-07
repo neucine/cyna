@@ -265,6 +265,15 @@ pub const supported_targets = [_]SupportedTarget{
         .supports_emit = .{ .obj = true },
     },
     .{
+        .name = "aarch64-unknown-linux-gnu",
+        .toolchain_target = "aarch64-unknown-linux-gnu",
+        .llvm_tool_bundle = "llvm",
+        .target_support = .{ .id = "aarch64-unknown-linux-gnu", .revision = 1 },
+        .toolchain_family = .llvm,
+        .freestanding = false,
+        .supports_emit = .{ .obj = true },
+    },
+    .{
         .name = "x86_64-unknown-linux-gnu",
         .toolchain_target = "x86_64-unknown-linux-gnu",
         .llvm_tool_bundle = "llvm",
@@ -2270,6 +2279,14 @@ test "hosted darwin triple keeps its target support without a toolchain triple" 
     try std.testing.expect(!darwin.?.freestanding);
     try std.testing.expectEqual(@as(?[]const u8, null), try normalizedToolchainTarget(std.testing.allocator, "aarch64-apple-darwin"));
     try std.testing.expect(!isFreestandingTarget("aarch64-apple-darwin"));
+}
+
+test "hosted AArch64 Linux target uses GNU toolchain and support" {
+    const linux = (try supportedTarget("aarch64-unknown-linux-gnu")).?;
+    try std.testing.expectEqualStrings("aarch64-unknown-linux-gnu", linux.name);
+    try std.testing.expectEqualStrings("aarch64-unknown-linux-gnu", linux.toolchain_target.?);
+    try std.testing.expectEqualStrings("aarch64-unknown-linux-gnu", linux.target_support.id);
+    try std.testing.expect(!linux.freestanding);
 }
 
 test "target support approvals are explicit and pinned when published" {

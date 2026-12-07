@@ -14,6 +14,7 @@ pub const AbiLayout = struct {
     double_align: usize,
     is_aarch64: bool = false,
     is_aarch64_darwin: bool = false,
+    is_aarch64_linux: bool = false,
     is_x86_64_sysv: bool = false,
     is_x86_64_windows: bool = false,
 
@@ -33,6 +34,17 @@ pub fn abiLayout(target: ?[]const u8) AbiLayout {
             .double_align = 8,
             .is_aarch64 = true,
             .is_aarch64_darwin = true,
+        };
+    }
+    if (std.mem.eql(u8, name, "aarch64-unknown-linux-gnu")) {
+        return .{
+            .ptr_bits = 64,
+            .long_bits = 64,
+            .long_align = 8,
+            .longlong_align = 8,
+            .double_align = 8,
+            .is_aarch64 = true,
+            .is_aarch64_linux = true,
         };
     }
     if (std.mem.eql(u8, name, "aarch64-none-elf")) {

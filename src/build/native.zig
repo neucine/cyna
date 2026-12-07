@@ -3115,7 +3115,7 @@ test "AArch64 freestanding runtime excludes floating point ABI entry points" {
 }
 
 test "append target flags selects hosted GNU ABI for compile and link" {
-    for ([_][]const u8{ "x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu" }) |triple| {
+    for ([_][]const u8{ "x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu" }) |triple| {
         for ([_]bool{ false, true }) |link| {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
