@@ -19,7 +19,7 @@ const type_desc_drop_field_index = @backingInt(runtime_symbols.TypeDescField.dro
 const allocation_site_file_global = ".cyna.alloc.file";
 
 fn emitTrackedAllocCall(writer: anytype, dest_id: u32, size_ref: []const u8, line: u32, kind_global: []const u8) Error!void {
-    try writer.print("  %v{} = call ptr @cyna_runtime_tracked_alloc_site(i64 {s}, ptr @{s}, i64 {}, ptr @{s})\n", .{
+    try writer.print("  %v{} = call ptr @cyna_rt_tracked_alloc_site(i64 {s}, ptr @{s}, i64 {}, ptr @{s})\n", .{
         dest_id, size_ref, allocation_site_file_global, line, kind_global,
     });
 }
@@ -574,7 +574,7 @@ fn emitDenseReserveMutation(writer: anytype, allocator: std.mem.Allocator, modul
     try writer.print("  %v{} = icmp ne ptr %v{}, null\n", .{ has_old_data_id, data_id });
     try writer.print("  br i1 %v{}, label %dense_reserve_free_{}, label %dense_reserve_store_{}\n", .{ has_old_data_id, carrier_id, carrier_id });
     try writer.print("dense_reserve_free_{}:\n", .{carrier_id});
-    try writer.print("  call void @cyna_runtime_tracked_free(ptr %v{})\n", .{data_id});
+    try writer.print("  call void @cyna_rt_tracked_free(ptr %v{})\n", .{data_id});
     try writer.print("  br label %dense_reserve_store_{}\n", .{carrier_id});
     try writer.print("dense_reserve_store_{}:\n", .{carrier_id});
     try writer.print("  %v{} = insertvalue {s} %v{}, ptr %v{}, 0\n", .{ grown0_id, dense_carrier_llvm_type, carrier_id, new_data_id });
@@ -924,7 +924,7 @@ fn emitSparseCarrierFromNewDirect(writer: anytype, allocator: std.mem.Allocator,
     try writer.print("  %v{} = mul i64 ", .{data_bytes_id});
     try common.writeValueRef(writer, module, info, capacity);
     try writer.print(", {}\n", .{elem_size});
-    try writer.print("  %v{} = call ptr @cyna_runtime_tracked_alloc_site(i64 ", .{occ_id});
+    try writer.print("  %v{} = call ptr @cyna_rt_tracked_alloc_site(i64 ", .{occ_id});
     try common.writeValueRef(writer, module, info, capacity);
     try writer.writeAll(", ptr @.cyna.alloc.file, i64 1912, ptr @.cyna.alloc.sparse.new.occupied)\n");
     const sparse_new_data_size = try std.fmt.allocPrint(allocator, "%v{}", .{data_bytes_id});
@@ -1430,13 +1430,13 @@ fn emitExternImportBridgeValue(
             try writer.print("  %v{} = and i1 %v{}, %v{}\n", .{ shape_ok2_id, shape_ok1_id, data_ok_id });
             try writer.print("  br i1 %v{}, label %extern_import_dense_cont_{}, label %{s}\n", .{ shape_ok2_id, out_id, fail_label });
             try writer.print("extern_import_dense_cont_{}:\n", .{out_id});
-            try writer.print("  call void @cyna_runtime_tracked_free(ptr %v{})\n", .{src_id});
+            try writer.print("  call void @cyna_rt_tracked_free(ptr %v{})\n", .{src_id});
             try writer.print("  %v{} = insertvalue {s} undef, ptr %v{}, 0\n", .{ cv0_id, dense_carrier_llvm_type, data_id });
             try writer.print("  %v{} = insertvalue {s} %v{}, i64 %v{}, 1\n", .{ cv1_id, dense_carrier_llvm_type, cv0_id, len_id });
             try writer.print("  %v{} = insertvalue {s} %v{}, i64 %v{}, 2\n", .{ out_id, dense_carrier_llvm_type, cv1_id, cap_id });
             try writer.print("  br label %extern_import_dense_done_{}\n", .{out_id});
             try writer.print("{s}:\n", .{fail_label});
-            try writer.writeAll("  call void @cyna_assert_fail()\n");
+            try writer.writeAll("  call void @cyna_rt_assert_fail()\n");
             try writer.writeAll("  unreachable\n");
             try writer.print("extern_import_dense_done_{}:\n", .{out_id});
             break :blk out_id;
@@ -1558,14 +1558,14 @@ fn emitExternImportBridgeValue(
             try writer.print("  %v{} = icmp eq i64 %v{}, %v{}\n", .{ scan_count_ok_id, scan_final_count_id, len_id });
             try writer.print("  br i1 %v{}, label %extern_import_sparse_cont_{}, label %{s}\n", .{ scan_count_ok_id, out_id, fail_label });
             try writer.print("extern_import_sparse_cont_{}:\n", .{out_id});
-            try writer.print("  call void @cyna_runtime_tracked_free(ptr %v{})\n", .{src_id});
+            try writer.print("  call void @cyna_rt_tracked_free(ptr %v{})\n", .{src_id});
             try writer.print("  %v{} = insertvalue {s} undef, ptr %v{}, 0\n", .{ cv0_id, sparse_carrier_llvm_type, data_id });
             try writer.print("  %v{} = insertvalue {s} %v{}, ptr %v{}, 1\n", .{ cv1_id, sparse_carrier_llvm_type, cv0_id, occ_id });
             try writer.print("  %v{} = insertvalue {s} %v{}, i64 %v{}, 2\n", .{ cv2_id, sparse_carrier_llvm_type, cv1_id, len_id });
             try writer.print("  %v{} = insertvalue {s} %v{}, i64 %v{}, 3\n", .{ out_id, sparse_carrier_llvm_type, cv2_id, cap_id });
             try writer.print("  br label %extern_import_sparse_done_{}\n", .{out_id});
             try writer.print("{s}:\n", .{fail_label});
-            try writer.writeAll("  call void @cyna_assert_fail()\n");
+            try writer.writeAll("  call void @cyna_rt_assert_fail()\n");
             try writer.writeAll("  unreachable\n");
             try writer.print("extern_import_sparse_done_{}:\n", .{out_id});
             break :blk out_id;
@@ -1753,7 +1753,7 @@ pub fn emitInstruction(
             try writer.writeByte('\n');
         },
         .heap_free => |value| {
-            try writer.writeAll("  call void @cyna_runtime_tracked_free(ptr ");
+            try writer.writeAll("  call void @cyna_rt_tracked_free(ptr ");
             try common.writeValueRef(writer, module, info, value);
             try writer.writeAll(")\n");
         },

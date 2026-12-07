@@ -6,9 +6,8 @@ pub struct SearchResult {
 }
 
 // Compiler-known exchange: no element is cloned or dropped.
-pub fn swap<T>(items: []T, left: usize, right: usize): void {
-    return;
-}
+@intrinsic("slice_swap")
+pub fn swap<T>(items: []T, left: usize, right: usize): void;
 
 // Return the first matching position, or the position where value belongs.
 pub fn binary_search<T: Order>(items: []const T, value: &const T): SearchResult {

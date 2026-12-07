@@ -1,5 +1,6 @@
 const std = @import("std");
 const ast = @import("parser/ast.zig");
+const identity = @import("sema/identity.zig");
 
 /// Stable compiler identity for language surfaces and compiler-known package
 /// contracts. Source spellings are resolved here once; downstream phases
@@ -13,59 +14,24 @@ pub const Id = enum {
     /// Compare the values behind two immutable borrows. Declared explicitly
     /// by compiler-owned core source as `@intrinsic("value.eq")`.
     value_eq,
-    string_from,
-    std_sync_share,
-    std_own_arc,
-    std_slice_swap,
-    std_thread_spawn,
+    sync_share,
+    arc_new,
+    slice_swap,
+    spawn,
     embedded_task_spawn,
-    std_sync_share_boxed,
-    std_own_arc_new_boxed,
-    std_thread_spawn_boxed,
-    std_task_group_spawn_impl,
-    std_task_group_spawn_context_impl,
-    std_task_context_spawn_impl,
-    std_task_group_spawn_boxed,
-    std_task_context_spawn_boxed,
-    std_task_result_take_impl,
-    string_len,
-    string_is_empty,
-    string_bytes,
-    string_starts_with,
-    string_ends_with,
-    string_contains,
-    string_find,
-    string_rfind,
-    string_slice,
-    string_try_slice,
-    sequence_len,
-    sequence_clone,
-    sequence_clear,
-    sequence_push,
-    sequence_reserve,
-    sequence_pop,
-    sparse_len,
-    sparse_clear,
-    sparse_contains_index,
-    sparse_indices,
-    sparse_insert,
-    sparse_take,
-    slice_len,
-    owned_ptr,
-    owned_leak,
-    resource_leak,
-    resource_from_raw,
+    task_group_spawn,
+    task_group_spawn_context,
+    task_context_spawn,
+    task_result_take,
+    owned_from_raw,
     syntax_index,
     syntax_index_set,
     syntax_iter,
     syntax_iter_has_next,
     syntax_iter_next,
     syntax_iter_item,
-    std_own_arc_type,
-    std_shared_handle_protocol,
-    std_fmt_format,
-    std_interpolate,
-    std_interpolate_into,
+    interpolate,
+    interpolate_into,
 };
 
 pub const Category = enum {
@@ -74,17 +40,7 @@ pub const Category = enum {
     standard_library,
     embedded_contract,
     hosted_primitive,
-    receiver_method,
     language_syntax,
-    standard_type,
-};
-
-pub const Receiver = enum {
-    string,
-    sequence,
-    sparse,
-    slice,
-    owned,
 };
 
 pub const Definition = struct {
@@ -93,70 +49,36 @@ pub const Definition = struct {
     module_name: ?[]const u8 = null,
     owner: ?[]const u8 = null,
     name: []const u8,
-    receiver: ?Receiver = null,
+    intrinsic_name: ?[]const u8 = null,
+    signature: []const u8 = "",
     mutates_receiver: bool = false,
 };
 
 pub const definitions = [_]Definition{
-    .{ .id = .builtin_print, .category = .language_builtin, .name = "print" },
-    .{ .id = .builtin_println, .category = .language_builtin, .name = "println" },
-    .{ .id = .builtin_eprint, .category = .language_builtin, .name = "eprint" },
-    .{ .id = .builtin_eprintln, .category = .language_builtin, .name = "eprintln" },
-    .{ .id = .builtin_assert, .category = .language_builtin, .name = "assert" },
-    .{ .id = .value_eq, .category = .compiler_primitive, .name = "value.eq" },
-    .{ .id = .string_from, .category = .language_builtin, .owner = "string", .name = "from" },
-    .{ .id = .std_sync_share, .category = .standard_library, .module_name = "std.sync", .name = "share" },
-    .{ .id = .std_own_arc, .category = .standard_library, .module_name = "std.own", .name = "arc" },
-    .{ .id = .std_slice_swap, .category = .standard_library, .module_name = "std.slice", .name = "swap" },
-    .{ .id = .std_thread_spawn, .category = .standard_library, .module_name = "std.thread", .name = "spawn" },
+    .{ .id = .builtin_print, .category = .language_builtin, .module_name = "std.prelude", .name = "print", .intrinsic_name = "print", .signature = "fn print<T>(value: T): void" },
+    .{ .id = .builtin_println, .category = .language_builtin, .module_name = "std.prelude", .name = "println", .intrinsic_name = "println", .signature = "fn println<T>(value: T): void" },
+    .{ .id = .builtin_eprint, .category = .language_builtin, .module_name = "std.prelude", .name = "eprint", .intrinsic_name = "eprint", .signature = "fn eprint<T>(value: T): void" },
+    .{ .id = .builtin_eprintln, .category = .language_builtin, .module_name = "std.prelude", .name = "eprintln", .intrinsic_name = "eprintln", .signature = "fn eprintln<T>(value: T): void" },
+    .{ .id = .builtin_assert, .category = .language_builtin, .module_name = "std.prelude", .name = "assert", .intrinsic_name = "assert", .signature = "fn assert(condition: bool): void" },
+    .{ .id = .value_eq, .category = .compiler_primitive, .module_name = "std.prelude", .name = "value_eq", .intrinsic_name = "value.eq", .signature = "fn value_eq<T>(left: &const T, right: &const T): bool" },
+    .{ .id = .sync_share, .category = .standard_library, .module_name = "std.sync", .name = "sync_share", .intrinsic_name = "sync_share", .signature = "fn sync_share<T>(value: T): Shared<T>" },
+    .{ .id = .arc_new, .category = .standard_library, .module_name = "std.own", .name = "arc_new", .intrinsic_name = "arc_new", .signature = "fn arc_new<T>(value: T): Arc<T>" },
+    .{ .id = .slice_swap, .category = .standard_library, .module_name = "std.slice", .name = "swap", .intrinsic_name = "slice_swap", .signature = "fn swap<T>(items: []T, left: usize, right: usize): void" },
+    .{ .id = .spawn, .category = .standard_library, .module_name = "std.thread", .name = "spawn", .intrinsic_name = "spawn", .signature = "fn spawn<T>(entry: fn (T): void, value: T): Thread ! ThreadError" },
     .{ .id = .embedded_task_spawn, .category = .embedded_contract, .module_name = "embedded.task", .name = "spawn" },
-    .{ .id = .std_sync_share_boxed, .category = .hosted_primitive, .module_name = "std.sync", .name = "share_boxed" },
-    .{ .id = .std_own_arc_new_boxed, .category = .hosted_primitive, .module_name = "std.own", .name = "arc_new_boxed" },
-    .{ .id = .std_thread_spawn_boxed, .category = .hosted_primitive, .module_name = "std.thread", .name = "spawn_boxed" },
-    .{ .id = .std_task_group_spawn_impl, .category = .hosted_primitive, .module_name = "std.thread", .name = "group_spawn_impl" },
-    .{ .id = .std_task_group_spawn_context_impl, .category = .hosted_primitive, .module_name = "std.thread", .name = "group_spawn_context_impl" },
-    .{ .id = .std_task_context_spawn_impl, .category = .hosted_primitive, .module_name = "std.thread", .name = "task_context_spawn_impl" },
-    .{ .id = .std_task_group_spawn_boxed, .category = .hosted_primitive, .module_name = "std.thread", .name = "task_group_spawn_boxed" },
-    .{ .id = .std_task_context_spawn_boxed, .category = .hosted_primitive, .module_name = "std.thread", .name = "task_context_spawn_boxed" },
-    .{ .id = .std_task_result_take_impl, .category = .hosted_primitive, .module_name = "std.thread", .name = "task_result_take_impl" },
-    .{ .id = .string_len, .category = .receiver_method, .name = "len", .receiver = .string },
-    .{ .id = .string_is_empty, .category = .receiver_method, .name = "is_empty", .receiver = .string },
-    .{ .id = .string_bytes, .category = .receiver_method, .name = "bytes", .receiver = .string },
-    .{ .id = .string_starts_with, .category = .receiver_method, .name = "starts_with", .receiver = .string },
-    .{ .id = .string_ends_with, .category = .receiver_method, .name = "ends_with", .receiver = .string },
-    .{ .id = .string_contains, .category = .receiver_method, .name = "contains", .receiver = .string },
-    .{ .id = .string_find, .category = .receiver_method, .name = "find", .receiver = .string },
-    .{ .id = .string_rfind, .category = .receiver_method, .name = "rfind", .receiver = .string },
-    .{ .id = .string_slice, .category = .receiver_method, .name = "slice", .receiver = .string },
-    .{ .id = .string_try_slice, .category = .receiver_method, .name = "try_slice", .receiver = .string },
-    .{ .id = .sequence_len, .category = .receiver_method, .name = "len", .receiver = .sequence },
-    .{ .id = .sequence_clone, .category = .receiver_method, .name = "clone", .receiver = .sequence },
-    .{ .id = .sequence_clear, .category = .receiver_method, .name = "clear", .receiver = .sequence, .mutates_receiver = true },
-    .{ .id = .sequence_push, .category = .receiver_method, .name = "push", .receiver = .sequence, .mutates_receiver = true },
-    .{ .id = .sequence_reserve, .category = .receiver_method, .name = "reserve", .receiver = .sequence, .mutates_receiver = true },
-    .{ .id = .sequence_pop, .category = .receiver_method, .name = "pop", .receiver = .sequence, .mutates_receiver = true },
-    .{ .id = .sparse_len, .category = .receiver_method, .name = "len", .receiver = .sparse },
-    .{ .id = .sparse_clear, .category = .receiver_method, .name = "clear", .receiver = .sparse, .mutates_receiver = true },
-    .{ .id = .sparse_contains_index, .category = .receiver_method, .name = "contains_index", .receiver = .sparse },
-    .{ .id = .sparse_indices, .category = .receiver_method, .name = "indices", .receiver = .sparse },
-    .{ .id = .sparse_insert, .category = .receiver_method, .name = "insert", .receiver = .sparse, .mutates_receiver = true },
-    .{ .id = .sparse_take, .category = .receiver_method, .name = "take", .receiver = .sparse, .mutates_receiver = true },
-    .{ .id = .slice_len, .category = .receiver_method, .name = "len", .receiver = .slice },
-    .{ .id = .owned_ptr, .category = .receiver_method, .name = "ptr", .receiver = .owned },
-    .{ .id = .owned_leak, .category = .receiver_method, .name = "leak", .receiver = .owned, .mutates_receiver = true },
-    .{ .id = .resource_leak, .category = .language_builtin, .owner = "resource", .name = "leak", .mutates_receiver = true },
-    .{ .id = .resource_from_raw, .category = .language_builtin, .owner = "resource", .name = "from_raw" },
+    .{ .id = .task_group_spawn, .category = .hosted_primitive, .module_name = "std.thread", .name = "group_spawn_impl", .intrinsic_name = "task_group_spawn", .signature = "fn group_spawn_impl<T, R>(group_raw: c_ulong, entry: fn (T): R, input: T): TaskSpawnRaw" },
+    .{ .id = .task_group_spawn_context, .category = .hosted_primitive, .module_name = "std.thread", .name = "group_spawn_context_impl", .intrinsic_name = "task_group_spawn_context", .signature = "fn group_spawn_context_impl<T, R>(group_raw: c_ulong, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw" },
+    .{ .id = .task_context_spawn, .category = .hosted_primitive, .module_name = "std.thread", .name = "task_context_spawn_impl", .intrinsic_name = "task_context_spawn", .signature = "fn task_context_spawn_impl<T, R>(context_raw: *c_void, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw" },
+    .{ .id = .task_result_take, .category = .hosted_primitive, .module_name = "std.thread", .name = "task_result_take_impl", .intrinsic_name = "task_result_take", .signature = "fn task_result_take_impl<R>(task: Task<R>, result: *c_void): R ! TaskStatus" },
+    .{ .id = .owned_from_raw, .category = .compiler_primitive, .module_name = "std.prelude", .name = "owned_from_raw", .intrinsic_name = "owned_from_raw", .signature = "fn owned_from_raw<T>(raw: *T): T" },
     .{ .id = .syntax_index, .category = .language_syntax, .name = "index" },
     .{ .id = .syntax_index_set, .category = .language_syntax, .name = "index_set", .mutates_receiver = true },
     .{ .id = .syntax_iter, .category = .language_syntax, .name = "iter" },
     .{ .id = .syntax_iter_has_next, .category = .language_syntax, .name = "iter_has_next" },
     .{ .id = .syntax_iter_next, .category = .language_syntax, .name = "iter_next", .mutates_receiver = true },
     .{ .id = .syntax_iter_item, .category = .language_syntax, .name = "iter_item" },
-    .{ .id = .std_own_arc_type, .category = .standard_type, .module_name = "std.own", .name = "Arc" },
-    .{ .id = .std_shared_handle_protocol, .category = .standard_type, .module_name = "std.prelude", .name = "SharedHandle" },
-    .{ .id = .std_fmt_format, .category = .standard_library, .module_name = "std.fmt", .name = "format" },
-    .{ .id = .std_interpolate, .category = .compiler_primitive, .module_name = "std.prelude", .name = "interpolate" },
-    .{ .id = .std_interpolate_into, .category = .compiler_primitive, .module_name = "std.fmt", .name = "interpolate_into" },
+    .{ .id = .interpolate, .category = .compiler_primitive, .module_name = "std.prelude", .name = "interpolate", .intrinsic_name = "interpolate", .signature = "fn interpolate(text: string): string" },
+    .{ .id = .interpolate_into, .category = .compiler_primitive, .module_name = "std.fmt", .name = "interpolate_into", .intrinsic_name = "interpolate_into", .signature = "fn interpolate_into(dest: []u8, text: string): usize ! FormatError" },
 };
 
 comptime {
@@ -177,14 +99,7 @@ comptime {
             {
                 @compileError("intrinsic registry contains a duplicate declaration key");
             }
-            if (candidate.receiver != null and other.receiver != null and
-                candidate.receiver == other.receiver and
-                std.mem.eql(u8, candidate.name, other.name))
-            {
-                @compileError("intrinsic registry contains a duplicate receiver method");
-            }
-            if (candidate.receiver == null and other.receiver == null and
-                candidate.category != .language_syntax and
+            if (candidate.category != .language_syntax and
                 other.category != .language_syntax and
                 candidate.category != .hosted_primitive and
                 other.category != .hosted_primitive and
@@ -201,18 +116,14 @@ pub fn definition(id: Id) Definition {
     return definitions[@backingInt(id)];
 }
 
-/// Resolve an AST call surface. A qualified namespace call uses its source
-/// owner as the module name for package contracts.
-pub fn resolveCall(owner: ?[]const u8, name: []const u8) ?Id {
-    for (definitions) |candidate| {
-        if (candidate.receiver != null) continue;
-        if (candidate.category == .language_syntax) continue;
-        if (candidate.category == .standard_type) continue;
-        if (candidate.category == .hosted_primitive) continue;
-        if (!optionalEql(owner, callOwner(candidate))) continue;
-        if (std.mem.eql(u8, name, candidate.name)) return candidate.id;
-    }
-    return null;
+pub fn fromDecl(decl: identity.Decl) ?Id {
+    const code = (decl.callable orelse return null).intrinsicCode() orelse return null;
+    return @fromBackingInt(@intCast(code));
+}
+
+pub fn forDeclId(registry: *const identity.Registry, decl_id: identity.DeclId) ?Id {
+    const decl = registry.decl(decl_id) orelse return null;
+    return fromDecl(decl.*);
 }
 
 pub fn resolveSyntaxRole(role: ?ast.SyntaxRole) ?Id {
@@ -230,22 +141,10 @@ pub fn resolveSyntaxRole(role: ?ast.SyntaxRole) ?Id {
 /// declaration. This deliberately does not resolve ordinary call spellings.
 pub fn resolveExplicit(name: []const u8) ?Id {
     for (definitions) |candidate| {
-        if (candidate.category != .compiler_primitive) continue;
-        if (std.mem.eql(u8, name, candidate.name)) return candidate.id;
+        const intrinsic_name = candidate.intrinsic_name orelse continue;
+        if (std.mem.eql(u8, name, intrinsic_name)) return candidate.id;
     }
     return null;
-}
-
-pub fn resolveMethod(receiver: Receiver, name: []const u8) ?Id {
-    for (definitions) |candidate| {
-        if (candidate.receiver != receiver) continue;
-        if (std.mem.eql(u8, name, candidate.name)) return candidate.id;
-    }
-    return null;
-}
-
-pub fn mutatesReceiver(id: Id) bool {
-    return definition(id).mutates_receiver;
 }
 
 pub const ModuleCapability = enum {
@@ -306,9 +205,7 @@ test "registry covers every intrinsic identity exactly once" {
         for (definitions[i + 1 ..]) |other| {
             try std.testing.expect(candidate.id != other.id);
             try std.testing.expect(
-                candidate.receiver != null or
-                    other.receiver != null or
-                    candidate.category == .language_syntax or
+                candidate.category == .language_syntax or
                     other.category == .language_syntax or
                     !optionalEql(callOwner(candidate), callOwner(other)) or
                     !std.mem.eql(u8, candidate.name, other.name) or
@@ -319,38 +216,33 @@ test "registry covers every intrinsic identity exactly once" {
     }
 }
 
-test "call resolution distinguishes language and package contracts" {
-    try std.testing.expectEqual(Id.builtin_print, resolveCall(null, "print").?);
-    try std.testing.expectEqual(Id.builtin_println, resolveCall(null, "println").?);
-    try std.testing.expectEqual(Id.builtin_assert, resolveCall(null, "assert").?);
-    try std.testing.expectEqual(Id.string_from, resolveCall("string", "from").?);
-    try std.testing.expectEqual(Id.std_thread_spawn, resolveCall("std.thread", "spawn").?);
-    try std.testing.expectEqual(Id.embedded_task_spawn, resolveCall("embedded.task", "spawn").?);
-    try std.testing.expect(resolveCall("app.worker", "spawn") == null);
-    try std.testing.expect(resolveCall(null, "spawn") == null);
+test "declaration resolution excludes hosted native primitives" {
+    try std.testing.expectEqual(Id.sync_share, resolveDeclaration("std.sync", null, "sync_share").?);
+    try std.testing.expectEqual(Id.task_group_spawn, resolveDeclaration("std.thread", null, "group_spawn_impl").?);
+    try std.testing.expect(resolveDeclaration("std.sync", null, "share_boxed") == null);
+    try std.testing.expect(resolveDeclaration("std.own", null, "arc_new_boxed") == null);
+    try std.testing.expect(resolveDeclaration("std.thread", null, "spawn_boxed") == null);
+    try std.testing.expect(resolveDeclaration("app.sync", null, "sync_share") == null);
 }
 
-test "declaration resolution includes hosted primitives" {
-    try std.testing.expectEqual(Id.std_sync_share, resolveDeclaration("std.sync", null, "share").?);
-    try std.testing.expectEqual(Id.std_sync_share_boxed, resolveDeclaration("std.sync", null, "share_boxed").?);
-    try std.testing.expectEqual(Id.std_own_arc_new_boxed, resolveDeclaration("std.own", null, "arc_new_boxed").?);
-    try std.testing.expectEqual(Id.std_thread_spawn_boxed, resolveDeclaration("std.thread", null, "spawn_boxed").?);
-    try std.testing.expect(resolveDeclaration("app.sync", null, "share") == null);
+test "explicit intrinsic names are declaration identities" {
+    try std.testing.expectEqual(Id.value_eq, resolveExplicit("value.eq").?);
+    try std.testing.expectEqual(Id.sync_share, resolveExplicit("sync_share").?);
+    try std.testing.expectEqual(Id.arc_new, resolveExplicit("arc_new").?);
+    try std.testing.expectEqual(Id.slice_swap, resolveExplicit("slice_swap").?);
+    try std.testing.expectEqual(Id.spawn, resolveExplicit("spawn").?);
+    try std.testing.expectEqual(Id.task_group_spawn, resolveExplicit("task_group_spawn").?);
+    try std.testing.expectEqual(Id.task_group_spawn_context, resolveExplicit("task_group_spawn_context").?);
+    try std.testing.expectEqual(Id.task_context_spawn, resolveExplicit("task_context_spawn").?);
+    try std.testing.expectEqual(Id.task_result_take, resolveExplicit("task_result_take").?);
+    try std.testing.expectEqual(Id.owned_from_raw, resolveExplicit("owned_from_raw").?);
+    try std.testing.expectEqual(Id.interpolate, resolveExplicit("interpolate").?);
+    try std.testing.expectEqual(Id.interpolate_into, resolveExplicit("interpolate_into").?);
+    try std.testing.expect(resolveExplicit("slice.swap") == null);
 }
 
-test "receiver method resolution is typed" {
-    try std.testing.expectEqual(Id.string_len, resolveMethod(.string, "len").?);
-    try std.testing.expect(resolveMethod(.string, "clone") == null);
-    try std.testing.expectEqual(Id.sequence_len, resolveMethod(.sequence, "len").?);
-    try std.testing.expectEqual(Id.sequence_clone, resolveMethod(.sequence, "clone").?);
-    try std.testing.expectEqual(Id.sparse_len, resolveMethod(.sparse, "len").?);
-    try std.testing.expectEqual(Id.slice_len, resolveMethod(.slice, "len").?);
-    try std.testing.expectEqual(Id.owned_leak, resolveMethod(.owned, "leak").?);
-    try std.testing.expectEqual(Id.resource_leak, resolveCall("resource", "leak").?);
-    try std.testing.expectEqual(Id.resource_from_raw, resolveCall("resource", "from_raw").?);
-    try std.testing.expect(resolveMethod(.string, "push") == null);
-    try std.testing.expect(mutatesReceiver(.sequence_push));
-    try std.testing.expect(!mutatesReceiver(.string_bytes));
+test "ownership adoption remains a free intrinsic" {
+    try std.testing.expectEqual(Id.owned_from_raw, resolveExplicit("owned_from_raw").?);
 }
 
 test "syntax roles and module capabilities are centralized" {

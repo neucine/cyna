@@ -40,7 +40,7 @@ know the module, open it from the API Reference sidebar.
 | Run work on another thread | [std.thread](std/THREAD.md) |
 | Protect shared state or use atomics | [std.sync](std/SYNC.md) |
 | Share an owned value between threads | [std.own](std/OWN.md) |
-| Understand the public runtime surface | [Runtime API](std/RUNTIME_BOUNDARY.md) |
+| Understand the compiler contract | [Compiler contract](std_runtime.md) |
 
 ## How to read the API
 

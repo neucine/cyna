@@ -2,8 +2,8 @@ const std = @import("std");
 
 const helpers = @import("../helpers.zig");
 
-const expectSemanticFailedMessage = helpers.expectSemanticFailedMessage;
-const expectSemanticSuccess = helpers.expectSemanticSuccess;
+const expectSemanticFailedMessage = helpers.expectLoadedSemanticFailedMessage;
+const expectSemanticSuccess = helpers.expectLoadedSemanticSuccess;
 
 test "tuple type syntax resolves zero one and heterogeneous arities" {
     try expectSemanticSuccess(std.testing.allocator, "tuple_type_shapes",

@@ -259,8 +259,26 @@ impl char: Clone {
     }
 }
 
+@intrinsic("print")
+pub fn print<T>(value: T): void;
+
+@intrinsic("println")
+pub fn println<T>(value: T): void;
+
+@intrinsic("eprint")
+pub fn eprint<T>(value: T): void;
+
+@intrinsic("eprintln")
+pub fn eprintln<T>(value: T): void;
+
+@intrinsic("assert")
+pub fn assert(condition: bool): void;
+
 @intrinsic("value.eq")
 fn value_eq<T>(left: &const T, right: &const T): bool;
+
+@intrinsic("owned_from_raw")
+pub fn owned_from_raw<T>(raw: *T): T;
 
 @intrinsic("interpolate")
 fn interpolate(text: string): string;

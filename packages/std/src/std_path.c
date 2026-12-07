@@ -46,7 +46,7 @@ static int64_t cyna_path_root_length(const char *ptr, int64_t len) {
 }
 
 static CynaString cyna_path_copy(const char *ptr, int64_t len) {
-    CynaString out = cyna_runtime_string_new_uninit(len);
+    CynaString out = cyna_rt_string_new_uninit(len);
     if (len != 0) memcpy((char *)out.ptr, ptr, (size_t)len);
     return out;
 }
@@ -118,13 +118,13 @@ CynaString cyna_std_path_normalize(CynaString path) {
     }
 #endif
 
-    char *buffer = (char *)cyna_runtime_tracked_alloc_site(
+    char *buffer = (char *)cyna_rt_tracked_alloc_site(
         (size_t)len + 2u, __FILE__, __LINE__, "std.path.normalize.output");
-    int64_t *component_bases = (int64_t *)cyna_runtime_tracked_alloc_site(
+    int64_t *component_bases = (int64_t *)cyna_rt_tracked_alloc_site(
         ((size_t)len + 1u) * sizeof(int64_t), __FILE__, __LINE__, "std.path.normalize.components");
     if (buffer == NULL || component_bases == NULL) {
-        cyna_runtime_tracked_free(buffer);
-        cyna_runtime_tracked_free(component_bases);
+        cyna_rt_tracked_free(buffer);
+        cyna_rt_tracked_free(component_bases);
         cyna_string_release(path);
         return cyna_path_copy("", 0);
     }
@@ -244,8 +244,8 @@ CynaString cyna_std_path_normalize(CynaString path) {
     }
 
     CynaString output = cyna_path_copy(buffer, written);
-    cyna_runtime_tracked_free(buffer);
-    cyna_runtime_tracked_free(component_bases);
+    cyna_rt_tracked_free(buffer);
+    cyna_rt_tracked_free(component_bases);
     cyna_string_release(path);
     return output;
 }
@@ -504,7 +504,7 @@ CynaResultStringPathError cyna_std_path_relative(CynaString base, CynaString tar
         cyna_path_is_separator(target_path.ptr[cyna_string_logical_len(target_path) - 1]);
     if (target_trailing) output_len += 1;
 
-    CynaString output = cyna_runtime_string_new_uninit(output_len);
+    CynaString output = cyna_rt_string_new_uninit(output_len);
     char *dst = (char *)output.ptr;
     int64_t written = 0;
     int64_t parents = 0;
@@ -665,7 +665,7 @@ CynaString cyna_std_path_join(CynaStringSlice parts) {
     }
     if (!have_output) return cyna_path_copy("", 0);
 
-    CynaString out = cyna_runtime_string_new_uninit(total);
+    CynaString out = cyna_rt_string_new_uninit(total);
     char *dst = (char *)out.ptr;
     int64_t written = 0;
     output_ends_slash = 0;

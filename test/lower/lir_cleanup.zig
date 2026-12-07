@@ -527,17 +527,17 @@ test "LIR reconstructs leaked nested resources and frees the outer allocation la
         \\
         \\fn make(): *Holder {
         \\    var holder = new Holder { values: list_from<i32>([:]i32 [20, 22]) };
-        \\    return resource.leak(holder);
+        \\    return holder.leak();
         \\}
         \\
         \\fn release(raw: *Holder): void {
-        \\    var holder: ^Holder = resource.from_raw(raw);
+        \\    var holder: ^Holder = owned_from_raw(raw);
         \\}
         \\
         \\fn main(): i32 { return 0; }
     ;
 
-    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_resource_leak_reconstruct_nested.cy", source);
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_owned_leak_reconstruct_nested.cy", source);
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "heap_alloc") != null);

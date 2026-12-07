@@ -59,7 +59,7 @@ test "fixed-buffer formatting shares width alignment and integer bases" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_layout", "native_bounded_fmt_layout.cy", source, 42);
 }
 
-test "interpolated formatting writes directly into caller storage" {
+test "interpolated formatting writes through caller storage" {
     const source =
         \\import std.fmt;
         \\
@@ -121,8 +121,8 @@ test "interpolated formatting supports spec fallback and ToString values" {
         \\
         \\    var tiny: [3]u8 = [99, 98, 99];
         \\    const number = 42;
-        \\    const partial = fmt.format(tiny[..], $"ab{number}") catch (problem) => 0;
-        \\    if partial != 0 or tiny[0] != 97 or tiny[1] != 98 or tiny[2] != 99 { return 7; }
+        \\    const too_small = fmt.format(tiny[..], $"ab{number}") catch (problem) => 0;
+        \\    if too_small != 0 or tiny[0] != 99 or tiny[1] != 98 or tiny[2] != 99 { return 7; }
         \\    return 42;
         \\}
     ;

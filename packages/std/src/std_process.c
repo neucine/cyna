@@ -212,7 +212,7 @@ static CynaProcessError cyna_map_process_errno(int err) {
 }
 
 static CynaString cyna_copy_bytes_as_string(const char *ptr, int64_t len) {
-    return cyna_runtime_string_from_host_lossy(ptr, len);
+    return cyna_rt_string_from_host_lossy(ptr, len);
 }
 
 static char *cyna_path_buf(CynaString path) {
@@ -517,15 +517,15 @@ static CynaOwnedDense cyna_alloc_dense(int64_t elem_size, int64_t len) {
     dense.len = len;
     dense.cap = len;
     if (len != 0) {
-        dense.data = (unsigned char *)cyna_runtime_tracked_alloc_site((size_t)(len * elem_size), __FILE__, __LINE__, "std.process.dense.data");
+        dense.data = (unsigned char *)cyna_rt_tracked_alloc_site((size_t)(len * elem_size), __FILE__, __LINE__, "std.process.dense.data");
     }
     return dense;
 }
 
 static CynaDense *cyna_export_dense(const CynaTypeDesc *elem_desc, CynaOwnedDense dense) {
-    CynaDense *out = (CynaDense *)cyna_runtime_tracked_alloc_site(sizeof(CynaDense), __FILE__, __LINE__, "std.process.dense");
+    CynaDense *out = (CynaDense *)cyna_rt_tracked_alloc_site(sizeof(CynaDense), __FILE__, __LINE__, "std.process.dense");
     if (out == NULL) {
-        cyna_runtime_tracked_free(dense.data);
+        cyna_rt_tracked_free(dense.data);
         return NULL;
     }
     out->elem_desc = elem_desc;
@@ -1038,7 +1038,7 @@ static CynaBytesReadResult cyna_read_tmpfile_bytes(FILE *file) {
         return result;
     }
     if (size != 0 && fread(owned.data, 1, (size_t)size, file) != (size_t)size) {
-        cyna_runtime_tracked_free(owned.data);
+        cyna_rt_tracked_free(owned.data);
         return result;
     }
     result.is_ok = 1;
@@ -1823,8 +1823,8 @@ static CynaResultOutputProcessError cyna_output_impl(
     fclose(stdout_capture);
     fclose(stderr_capture);
     if (!stdout_bytes.is_ok || !stderr_bytes.is_ok) {
-        cyna_runtime_tracked_free(stdout_bytes.bytes.data);
-        cyna_runtime_tracked_free(stderr_bytes.bytes.data);
+        cyna_rt_tracked_free(stdout_bytes.bytes.data);
+        cyna_rt_tracked_free(stderr_bytes.bytes.data);
         return cyna_result_output_err(CYNA_PROCESS_IO_ERROR);
     }
     return cyna_result_output_ok((CynaOutput){
@@ -1909,7 +1909,7 @@ static int cyna_process_append_output(CynaOwnedDense *output, const unsigned cha
             }
             next_cap *= 2;
         }
-        unsigned char *grown = (unsigned char *)cyna_runtime_tracked_realloc_site(
+        unsigned char *grown = (unsigned char *)cyna_rt_tracked_realloc_site(
             output->data,
             (size_t)next_cap,
             __FILE__,
@@ -2078,8 +2078,8 @@ cleanup:
     if (stderr_pipe[1] >= 0) close(stderr_pipe[1]);
     if (exec_error_pipe[0] >= 0) close(exec_error_pipe[0]);
     if (exec_error_pipe[1] >= 0) close(exec_error_pipe[1]);
-    cyna_runtime_tracked_free(stdout_bytes.data);
-    cyna_runtime_tracked_free(stderr_bytes.data);
+    cyna_rt_tracked_free(stdout_bytes.data);
+    cyna_rt_tracked_free(stderr_bytes.data);
     return failure;
 }
 #endif

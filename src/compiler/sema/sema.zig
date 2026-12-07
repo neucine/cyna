@@ -1492,6 +1492,7 @@ const TypedExpr = struct {
     provenance: Provenance = .none(),
     value_semantics: value_semantics.ValueSemantics = .plainValue(),
     intrinsic_id: ?sir.IntrinsicId = null,
+    builtin_method_id: ?sir.BuiltinMethodId = null,
 
     pub fn canonicalTypeId(self: TypedExpr, _: *SemaContext) SemaError!semantic_types.TypeId {
         return self.type_id;
@@ -1592,6 +1593,7 @@ pub fn initCanonicalTestProgram(context: *SemaContext, path: []const u8, program
 }
 
 pub fn deinitCanonicalTestProgram(context: *SemaContext) void {
+    context.output.deinitFailedOutputs(context.allocator);
     context.generic.shapes.deinit();
     context.protocol_conformances.?.deinit();
     context.protocol_conformances = null;

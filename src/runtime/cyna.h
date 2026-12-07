@@ -160,37 +160,37 @@ static inline int cyna_string_shared_release(CynaStringShared *shared) {
  * runtime allocation, ownership, or writer hooks.
  */
 
-void cyna_runtime_install_root_allocator(CynaAllocator allocator);
-void cyna_runtime_init_bump_root_allocator(void *start, size_t size);
-void cyna_runtime_clear_root_allocator(void);
-uint8_t cyna_runtime_has_root_allocator(void);
+void cyna_rt_install_root_allocator(CynaAllocator allocator);
+void cyna_rt_init_bump_root_allocator(void *start, size_t size);
+void cyna_rt_clear_root_allocator(void);
+uint8_t cyna_rt_has_root_allocator(void);
 void cyna_std_io_install_stdout_writer(CynaWriterWriteFn write_fn, void *ctx);
 void cyna_std_io_clear_stdout_writer(void);
 void cyna_std_io_install_stderr_writer(CynaWriterWriteFn write_fn, void *ctx);
 void cyna_std_io_clear_stderr_writer(void);
 void cyna_std_io_install_stdin_reader(CynaReaderReadFn read_fn, void *ctx);
 void cyna_std_io_clear_stdin_reader(void);
-void cyna_runtime_language_fail(void);
-void cyna_runtime_assertion_fail(void);
-void cyna_runtime_bounds_fail(int64_t index, int64_t length);
-void cyna_runtime_slice_swap(void *data, int64_t length, int64_t left, int64_t right, const CynaTypeDesc *desc);
-void cyna_runtime_capacity_fail(int64_t requested, int64_t capacity);
-void cyna_runtime_writer_write(const char *ptr, int64_t len);
-void cyna_runtime_stderr_write(const char *ptr, int64_t len);
-void cyna_runtime_assert_no_leaks(void);
-void *cyna_runtime_tracked_alloc(size_t size);
-void *cyna_runtime_tracked_realloc(void *ptr, size_t size);
-void *cyna_runtime_tracked_alloc_site(size_t size, const char *site_file, int64_t site_line, const char *site_kind);
-void *cyna_runtime_tracked_realloc_site(void *ptr, size_t size, const char *site_file, int64_t site_line, const char *site_kind);
-void cyna_runtime_tracked_free(void *ptr);
+void cyna_rt_language_fail(void);
+void cyna_rt_assertion_fail(void);
+void cyna_rt_bounds_fail(int64_t index, int64_t length);
+void cyna_rt_slice_swap(void *data, int64_t length, int64_t left, int64_t right, const CynaTypeDesc *desc);
+void cyna_rt_capacity_fail(int64_t requested, int64_t capacity);
+void cyna_rt_writer_write(const char *ptr, int64_t len);
+void cyna_rt_stderr_write(const char *ptr, int64_t len);
+void cyna_rt_assert_no_leaks(void);
+void *cyna_rt_tracked_alloc(size_t size);
+void *cyna_rt_tracked_realloc(void *ptr, size_t size);
+void *cyna_rt_tracked_alloc_site(size_t size, const char *site_file, int64_t site_line, const char *site_kind);
+void *cyna_rt_tracked_realloc_site(void *ptr, size_t size, const char *site_file, int64_t site_line, const char *site_kind);
+void cyna_rt_tracked_free(void *ptr);
 
 /* Zero-copy construction path for owned dense payloads crossing the C ABI. */
 CynaDense *cyna_dense_from_owned_parts(const CynaTypeDesc *elem_desc, unsigned char *data, int64_t len, int64_t cap);
 
-CynaString cyna_runtime_string_new_uninit(int64_t len);
-int cyna_runtime_utf8_valid(const unsigned char *ptr, size_t len);
-int cyna_runtime_utf8_first_issue(const unsigned char *ptr, size_t len, size_t *offset);
-CynaString cyna_runtime_string_from_host_lossy(const char *ptr, int64_t len);
+CynaString cyna_rt_string_new_uninit(int64_t len);
+int cyna_rt_utf8_valid(const unsigned char *ptr, size_t len);
+int cyna_rt_utf8_first_issue(const unsigned char *ptr, size_t len, size_t *offset);
+CynaString cyna_rt_string_from_host_lossy(const char *ptr, int64_t len);
 CynaString cyna_string_from_bytes(CynaBytes bytes);
 CynaString cyna_string_copy(CynaString value);
 void cyna_string_copy_into(CynaString *dst, const CynaString *value);
@@ -204,18 +204,18 @@ void cyna_string_slice_into(CynaString *dst, const CynaString *value, int64_t st
 void cyna_string_try_slice_checked_into(void *out, const CynaString *value, int64_t start, int64_t end);
 void cyna_string_find_into(CynaOptionalI64 *dst, const char *string_ptr, int64_t string_len, const char *needle_ptr, int64_t needle_len);
 void cyna_string_rfind_into(CynaOptionalI64 *dst, const char *string_ptr, int64_t string_len, const char *needle_ptr, int64_t needle_len);
-CynaString cyna_runtime_fmt_empty(void);
-CynaString cyna_runtime_fmt_append_string(CynaString acc, CynaString value, int64_t width, int32_t alignment);
-CynaString cyna_runtime_fmt_append_int(CynaString acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
-CynaString cyna_runtime_fmt_append_float(CynaString acc, double value, int64_t precision, int64_t width, int32_t alignment);
-void cyna_runtime_fmt_empty_into(CynaString *dst);
-void cyna_runtime_fmt_append_string_into(CynaString *dst, const CynaString *acc, const CynaString *value, int64_t width, int32_t alignment);
-void cyna_runtime_fmt_append_int_into(CynaString *dst, const CynaString *acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
-void cyna_runtime_fmt_append_float_into(CynaString *dst, const CynaString *acc, double value, int64_t precision, int64_t width, int32_t alignment);
-int64_t cyna_runtime_fmt_buffer_string(char *dest, int64_t capacity, int64_t offset, const char *ptr, int64_t len, int64_t width, int32_t alignment);
-int64_t cyna_runtime_fmt_buffer_int(char *dest, int64_t capacity, int64_t offset, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
-int64_t cyna_runtime_fmt_buffer_float(char *dest, int64_t capacity, int64_t offset, double value, int64_t precision, int64_t width, int32_t alignment);
-uint8_t cyna_sequence_eq(const void *lhs_ptr, int64_t lhs_len, const void *rhs_ptr, int64_t rhs_len, const CynaTypeDesc *elem_desc);
-uint8_t cyna_sparse_eq(const void *lhs_data, const unsigned char *lhs_occupied, int64_t lhs_len, int64_t lhs_cap, const void *rhs_data, const unsigned char *rhs_occupied, int64_t rhs_len, int64_t rhs_cap, const CynaTypeDesc *elem_desc);
+CynaString cyna_rt_fmt_empty(void);
+CynaString cyna_rt_fmt_append_string(CynaString acc, CynaString value, int64_t width, int32_t alignment);
+CynaString cyna_rt_fmt_append_int(CynaString acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
+CynaString cyna_rt_fmt_append_float(CynaString acc, double value, int64_t precision, int64_t width, int32_t alignment);
+void cyna_rt_fmt_empty_into(CynaString *dst);
+void cyna_rt_fmt_append_string_into(CynaString *dst, const CynaString *acc, const CynaString *value, int64_t width, int32_t alignment);
+void cyna_rt_fmt_append_int_into(CynaString *dst, const CynaString *acc, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
+void cyna_rt_fmt_append_float_into(CynaString *dst, const CynaString *acc, double value, int64_t precision, int64_t width, int32_t alignment);
+int64_t cyna_rt_fmt_buffer_string(char *dest, int64_t capacity, int64_t offset, const char *ptr, int64_t len, int64_t width, int32_t alignment);
+int64_t cyna_rt_fmt_buffer_int(char *dest, int64_t capacity, int64_t offset, int64_t value, int32_t is_signed, int32_t format, int64_t width, int32_t alignment);
+int64_t cyna_rt_fmt_buffer_float(char *dest, int64_t capacity, int64_t offset, double value, int64_t precision, int64_t width, int32_t alignment);
+uint8_t cyna_rt_sequence_eq(const void *lhs_ptr, int64_t lhs_len, const void *rhs_ptr, int64_t rhs_len, const CynaTypeDesc *elem_desc);
+uint8_t cyna_rt_sparse_eq(const void *lhs_data, const unsigned char *lhs_occupied, int64_t lhs_len, int64_t lhs_cap, const void *rhs_data, const unsigned char *rhs_occupied, int64_t rhs_len, int64_t rhs_cap, const CynaTypeDesc *elem_desc);
 
 #endif

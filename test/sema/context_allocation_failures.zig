@@ -149,7 +149,10 @@ fn checkAllocationFailuresAtTail(
     for (start..total) |fail_index| {
         var failing = std.testing.FailingAllocator.init(backing_allocator, .{ .fail_index = fail_index });
         const completed = @call(.auto, test_fn, .{failing.allocator()} ++ extra_args);
-        if (completed) |_| return error.SwallowedOutOfMemoryError else |err| {
+        if (completed) |_| {
+            if (!failing.has_induced_failure) continue;
+            return error.SwallowedOutOfMemoryError;
+        } else |err| {
             if (err != error.OutOfMemory and
                 (!std.mem.eql(u8, @errorName(err), "ParseFailed") or !failing.has_induced_failure)) return err;
             if (failing.allocated_bytes != failing.freed_bytes) {
@@ -285,7 +288,7 @@ test "indexed borrowed receiver allocation failures release checked slots" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "indexed_ref_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "multi-step reference allocation failures release checked projections" {
@@ -317,7 +320,7 @@ test "derived owned field borrow allocation failures release place resolution" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "derived_owner_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "deferred owned handoff allocation failures release reservation snapshot" {
@@ -334,7 +337,7 @@ test "deferred owned handoff allocation failures release reservation snapshot" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "deferred_owner_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "union payload receiver allocation failures release checked projections" {
@@ -350,7 +353,7 @@ test "union payload receiver allocation failures release checked projections" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "union_ref_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "raw pointer field assignment allocation failures release checked projections" {
@@ -368,7 +371,7 @@ test "raw pointer field assignment allocation failures release checked projectio
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "effect_raw_field_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "field assignment capture allocation failures release checked projections" {
@@ -384,7 +387,7 @@ test "field assignment capture allocation failures release checked projections" 
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "field_capture_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "owned array item allocation failures release checked transfers" {
@@ -487,7 +490,7 @@ test "sparse take allocation failures release checked source paths" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "effect_sparse_take_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "nested sparse take allocation failures release checked source paths" {
@@ -519,7 +522,7 @@ test "inline error union allocation failures release canonical members" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "inline_result_error_union_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "try error union widening allocation failures release propagation facts" {
@@ -550,7 +553,7 @@ test "explicit bang return semantic allocation failures" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "explicit_bang_return_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "contextual error returns release checked payloads on allocation failure" {
@@ -564,7 +567,7 @@ test "contextual error returns release checked payloads on allocation failure" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "contextual_result_return_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "inferred bang error cache releases failures" {
@@ -958,7 +961,7 @@ test "generic impl contract allocation failures release symbolic substitutions" 
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "generic_shape_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "generic language associated allocation failures release loaded symbolic projections" {
@@ -997,7 +1000,7 @@ test "generic constructor contract allocation failures release repeated and keye
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "generic_shape_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "indirect call effect allocation failures release argument records" {
@@ -1037,7 +1040,7 @@ test "break exit allocation failures release branch and loop channels" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "generic_shape_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "enum alias case allocation failures release canonical lookup state" {
@@ -1051,7 +1054,7 @@ test "enum alias case allocation failures release canonical lookup state" {
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "generic_shape_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "optional success return allocation failures release nested carrier facts" {
@@ -1087,7 +1090,7 @@ test "hook indexed field reference allocation failures release generated project
     defer std.testing.allocator.free(tokens);
     const program = try parser.parse(std.testing.allocator, "hook_indexed_field_ref_oom.cy", source, tokens);
     defer program.deinit(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileGenericShapeContract, .{program});
+    try checkAllAllocationFailuresExhaustively(std.testing.allocator, compileGenericShapeContract, .{program});
 }
 
 test "catch resource alias inference releases allocation failures" {

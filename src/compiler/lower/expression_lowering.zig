@@ -15,7 +15,7 @@ const valueSemanticsNeedsStringReceiverOwner = ownership_lowering.valueSemantics
 
 pub fn lower(self: anytype, expr: *sir.Expr) errors.Error!lir.ValueId {
     const metadata = try self.mb.exprMetadata(expr);
-    if (!sir.intrinsicMatchesBuiltinExpr(expr, metadata.intrinsic_id)) {
+    if (!sir.identityMatchesBuiltinExpr(expr, metadata.intrinsic_id, metadata.builtin_method_id)) {
         return error.InvalidIdentity;
     }
     return switch (expr.*) {

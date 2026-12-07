@@ -42,7 +42,7 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
         };
     }
 
-    if (call.intrinsic_id == .std_slice_swap) {
+    if (call.intrinsic_id == .slice_swap) {
         if (args.len != 3) return LowerError.InvalidIdentity;
         const slice_ty = params[0].ty;
         const item_ty = switch (self.mb.types.items[slice_ty]) {
@@ -74,9 +74,9 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
 }
 
 fn lowerInterpolationIntrinsicCall(self: anytype, call: sir.Call, callee: sir.Function) LowerError!?lir.ValueId {
-    if (call.intrinsic_id != .std_interpolate and call.intrinsic_id != .std_interpolate_into) return null;
+    if (call.intrinsic_id != .interpolate and call.intrinsic_id != .interpolate_into) return null;
     const cleanup_start = self.ownership.cleanup_entries.items.len;
-    if (call.intrinsic_id == .std_interpolate) {
+    if (call.intrinsic_id == .interpolate) {
         if (call.args.len != 1 or call.args[0].value.* != .interpolated_string) return error.InvalidIdentity;
         const result = try @TypeOf(self.*).lowerInterpolatedStringExpr(self, call.args[0].value.interpolated_string);
         try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "fmt_interpolate");

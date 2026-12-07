@@ -1965,8 +1965,15 @@ pub const witness_synthesis = struct {
 
                     const call_expr = try allocator.create(sir.Expr);
                     errdefer call_expr.destroy(allocator);
+                    const target_intrinsic = if (resolved_target_method.id) |target_decl_id|
+                        if (context.declarations.registry) |*registry|
+                            intrinsics.forDeclId(registry, target_decl_id)
+                        else
+                            null
+                    else
+                        null;
                     call_expr.* = .{ .call = .{
-                        .intrinsic_id = intrinsics.resolveDeclaration(target_method.module_name, target_method.owner, method.name),
+                        .intrinsic_id = target_intrinsic,
                         .decl_id = resolved_target_method.id,
                         .module_name = target_method.module_name,
                         .owner = target_method.owner,

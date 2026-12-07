@@ -3,6 +3,7 @@ const lexer = @import("../lexer/token.zig");
 const identity = @import("identity.zig");
 const semantic_types = @import("types.zig");
 const intrinsics = @import("../intrinsics.zig");
+const builtin = @import("../builtin.zig");
 const language_contracts = @import("../language_contracts.zig");
 const generated_names = @import("../generated_names.zig");
 
@@ -137,6 +138,7 @@ test "typed consumption actions agree with cleanup responsibility" {
     try std.testing.expect(!(Consumption{ .sink = .initialize, .transfer = .copy }).isValid(temporary));
 }
 pub const IntrinsicId = intrinsics.Id;
+pub const BuiltinMethodId = builtin.MethodId;
 pub const ResultCase = language_contracts.ResultCase;
 
 pub const ExprMetadata = struct {
@@ -146,6 +148,10 @@ pub const ExprMetadata = struct {
     try_widen_ordinal: ?u32 = null,
     consumption: Consumption = .{},
     intrinsic_id: ?IntrinsicId = null,
+    builtin_method_id: ?BuiltinMethodId = null,
+    /// Method declaration identity for compiler-lowered builtin type methods.
+    /// Free intrinsic calls carry their declaration on the call expression.
+    builtin_method_decl_id: ?identity.DeclId = null,
     /// Identity of a value produced by this expression, separate from places.
     temporary_id: ?identity.TemporaryId = null,
     checked_place_root: ?CheckedPlaceRoot = null,
@@ -962,6 +968,7 @@ pub const Module = struct {
             if (!self.expr_metadata_retained and !self.exprIsLive(entry.expr)) continue;
             switch (entry.expr.*) {
                 .call => |call| {
+                    if (entry.metadata.builtin_method_id != null) return error.IncorrectIntrinsicIdentity;
                     const expected = self.intrinsicForDeclId(call.decl_id);
                     if (expected) |expected_id| {
                         if (call.intrinsic_id != expected_id) return error.IncorrectIntrinsicIdentity;
@@ -976,24 +983,24 @@ pub const Module = struct {
                     }
                 },
                 .thread_spawn_boxed => |spawn| {
-                    if (spawn.intrinsic_id != .std_thread_spawn) return error.InvalidIntrinsicExpression;
+                    if (spawn.intrinsic_id != .spawn) return error.InvalidIntrinsicExpression;
                 },
                 .task_group_spawn_boxed => |spawn| {
-                    if (spawn.intrinsic_id != .std_task_group_spawn_impl and
-                        spawn.intrinsic_id != .std_task_group_spawn_context_impl and
-                        spawn.intrinsic_id != .std_task_context_spawn_impl) return error.InvalidIntrinsicExpression;
+                    if (spawn.intrinsic_id != .task_group_spawn and
+                        spawn.intrinsic_id != .task_group_spawn_context and
+                        spawn.intrinsic_id != .task_context_spawn) return error.InvalidIntrinsicExpression;
                 },
                 .task_result_take => |take| {
-                    if (take.intrinsic_id != .std_task_result_take_impl) return error.InvalidIntrinsicExpression;
+                    if (take.intrinsic_id != .task_result_take) return error.InvalidIntrinsicExpression;
                 },
                 .sync_share_boxed => |share| {
                     const intrinsic_id = share.intrinsic_id orelse return error.InvalidIntrinsicExpression;
-                    if (intrinsic_id != .std_sync_share and intrinsic_id != .std_own_arc) {
+                    if (intrinsic_id != .sync_share and intrinsic_id != .arc_new) {
                         return error.InvalidIntrinsicExpression;
                     }
                 },
                 else => {
-                    if (!intrinsicMatchesBuiltinExpr(entry.expr, entry.metadata.intrinsic_id))
+                    if (!identityMatchesBuiltinExpr(entry.expr, entry.metadata.intrinsic_id, entry.metadata.builtin_method_id))
                         return error.IncorrectIntrinsicIdentity;
                 },
             }
@@ -2304,7 +2311,8 @@ pub const Module = struct {
         const decl_id = maybe_decl_id orelse return null;
         for (self.functions) |function| {
             if (function.decl_id != decl_id) continue;
-            return intrinsics.resolveDeclaration(function.module_name, function.owner, function.name) orelse function.syntax_intrinsic_id;
+            if (function.callable.intrinsicCode()) |code| return @fromBackingInt(@intCast(code));
+            return function.syntax_intrinsic_id;
         }
         return null;
     }
@@ -3863,7 +3871,13 @@ pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
             (if (print.append_newline) .builtin_eprintln else .builtin_eprint)
         else
             (if (print.append_newline) .builtin_println else .builtin_print),
-        .string_from => .string_from,
+        .from_raw => .owned_from_raw,
+        else => null,
+    };
+}
+
+pub fn builtinMethodForExpr(expr: *const Expr) ?BuiltinMethodId {
+    return switch (expr.*) {
         .string_len => .string_len,
         .string_is_empty => .string_is_empty,
         .string_bytes => .string_bytes,
@@ -3872,6 +3886,7 @@ pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
         .string_contains => .string_contains,
         .string_find => .string_find,
         .string_rfind => .string_rfind,
+        .string_from => .string_from,
         .string_slice => null,
         .sequence_len => .sequence_len,
         .sequence_clear => .sequence_clear,
@@ -3891,18 +3906,27 @@ pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
     };
 }
 
-pub fn intrinsicMatchesBuiltinExpr(expr: *const Expr, intrinsic_id: ?IntrinsicId) bool {
-    if (intrinsicForBuiltinExpr(expr) == intrinsic_id) return true;
-    return switch (expr.*) {
-        .interpolated_string => intrinsic_id == .std_interpolate,
-        .string_slice => intrinsic_id == .string_slice or intrinsic_id == .string_try_slice,
-        .from_raw => intrinsic_id == .resource_from_raw,
+pub fn identityMatchesBuiltinExpr(
+    expr: *const Expr,
+    intrinsic_id: ?IntrinsicId,
+    builtin_method_id: ?BuiltinMethodId,
+) bool {
+    if (intrinsicForBuiltinExpr(expr)) |expected| {
+        return intrinsic_id == expected and builtin_method_id == null;
+    }
+    if (builtinMethodForExpr(expr)) |expected| {
+        return intrinsic_id == null and builtin_method_id == expected;
+    }
+    const matches_special = switch (expr.*) {
+        .string_slice => builtin_method_id == .string_slice or builtin_method_id == .string_try_slice,
         .unary => |unary| switch (unary.op) {
-            .copy_list => intrinsic_id == .sequence_clone,
+            .copy_list => builtin_method_id == .sequence_clone,
             else => false,
         },
         else => false,
     };
+    if (matches_special) return intrinsic_id == null;
+    return intrinsic_id == null and builtin_method_id == null;
 }
 
 fn verifyStmtIntrinsicContracts(statements: []const Stmt) VerifyIntrinsicCallsError!void {
@@ -4274,6 +4298,10 @@ pub const Param = struct {
 };
 
 pub const Function = struct {
+    callable: identity.CallableDecl = .source,
+    syntax_role: ?identity.SyntaxRole = null,
+    /// Cached from declaration metadata for the verifier and diagnostic dump.
+    /// Call identity remains `decl_id`.
     syntax_intrinsic_id: ?IntrinsicId = null,
     decl_id: ?identity.DeclId = null,
     module_name: []const u8 = "",
@@ -5010,7 +5038,7 @@ pub const ThreadSpawnBoxed = struct {
 };
 
 pub const TaskGroupSpawnBoxed = struct {
-    intrinsic_id: ?IntrinsicId = .std_task_group_spawn_impl,
+    intrinsic_id: ?IntrinsicId = .task_group_spawn,
     decl_id: ?identity.DeclId = null,
     module_name: []const u8,
     owner: ?[]const u8,
@@ -5026,7 +5054,7 @@ pub const TaskGroupSpawnBoxed = struct {
 };
 
 pub const TaskResultTake = struct {
-    intrinsic_id: ?IntrinsicId = .std_task_result_take_impl,
+    intrinsic_id: ?IntrinsicId = .task_result_take,
     witness: *Expr,
     pointer: *Expr,
     value_type_id: ?TypeId = null,
@@ -7109,11 +7137,11 @@ test "intrinsic-call dump and verifier use resolved identities" {
     const bool_type = try types.intern(.{ .primitive = .bool });
     const primitive_id: identity.DeclId = @fromBackingInt(@intCast(7));
     var call_expr: Expr = .{ .call = .{
-        .intrinsic_id = .std_sync_share_boxed,
+        .intrinsic_id = .sync_share,
         .decl_id = primitive_id,
         .module_name = "std.sync",
         .owner = null,
-        .callee = "share_boxed",
+        .callee = "sync_share",
         .args = &.{},
     } };
     const entries = [_]ExprMetadataEntry{.{
@@ -7129,7 +7157,8 @@ test "intrinsic-call dump and verifier use resolved identities" {
             .decl_id = primitive_id,
             .module_name = "std.sync",
             .owner = null,
-            .name = "share_boxed",
+            .name = "sync_share",
+            .callable = .{ .intrinsic = @backingInt(@import("../intrinsics.zig").Id.sync_share) },
             .params = &.{},
             .return_type_id = bool_type,
             .body = &.{},
@@ -7160,13 +7189,13 @@ test "intrinsic-call dump and verifier use resolved identities" {
     try module.dumpIntrinsicCalls(&writer.writer);
     output = writer.toArrayList();
     try std.testing.expectEqualStrings(
-        "expr 0: intrinsic std_sync_share_boxed\n",
+        "expr 0: intrinsic sync_share\n",
         output.items,
     );
 
     call_expr.call.intrinsic_id = null;
     try std.testing.expectError(error.IncorrectIntrinsicIdentity, module.verifyIntrinsicCalls());
-    call_expr.call.intrinsic_id = .std_own_arc_new_boxed;
+    call_expr.call.intrinsic_id = .arc_new;
     try std.testing.expectError(error.IncorrectIntrinsicIdentity, module.verifyIntrinsicCalls());
 }
 
@@ -7202,7 +7231,7 @@ test "ordinary function named index is not a syntax intrinsic" {
 test "boxed intrinsic expressions reject the wrong operation identity" {
     var payload: Expr = .{ .bool = true };
     var share_expr: Expr = .{ .sync_share_boxed = .{
-        .intrinsic_id = .std_sync_share,
+        .intrinsic_id = .sync_share,
         .module_name = "std.sync",
         .owner = null,
         .callee = "share_boxed",
@@ -7233,7 +7262,7 @@ test "boxed intrinsic expressions reject the wrong operation identity" {
     };
 
     try module.verifyIntrinsicCalls();
-    share_expr.sync_share_boxed.intrinsic_id = .std_thread_spawn;
+    share_expr.sync_share_boxed.intrinsic_id = .spawn;
     try std.testing.expectError(error.InvalidIntrinsicExpression, module.verifyIntrinsicCalls());
 }
 
@@ -7245,7 +7274,7 @@ test "builtin expressions require their typed operation identity" {
         .metadata = .{
             .type_id = @fromBackingInt(@intCast(0)),
             .semantics = .plainValue(),
-            .intrinsic_id = .string_len,
+            .builtin_method_id = .string_len,
         },
     }};
     const body = [_]Stmt{.{ .expr = &len_expr }};
@@ -7266,9 +7295,9 @@ test "builtin expressions require their typed operation identity" {
     };
 
     try module.verifyIntrinsicCalls();
-    entries[0].metadata.intrinsic_id = .sequence_len;
+    entries[0].metadata.builtin_method_id = .sequence_len;
     try std.testing.expectError(error.IncorrectIntrinsicIdentity, module.verifyIntrinsicCalls());
-    entries[0].metadata.intrinsic_id = null;
+    entries[0].metadata.builtin_method_id = null;
     try std.testing.expectError(error.IncorrectIntrinsicIdentity, module.verifyIntrinsicCalls());
 }
 

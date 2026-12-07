@@ -6,6 +6,7 @@ const semantic_types = @import("types.zig");
 const diagnostics = @import("../diagnostics.zig");
 const lexer = @import("../lexer/lexer.zig");
 const intrinsics = @import("../intrinsics.zig");
+const builtin = @import("../builtin.zig");
 const sir = @import("sir.zig");
 const generics = @import("generics.zig");
 const declarations = @import("declarations.zig");
@@ -714,7 +715,8 @@ pub fn projectionBaseExpr(expr: *ast.Expr) *ast.Expr {
 pub fn isBorrowProducingViewMethodCall(call: ast.MethodCall) bool {
     return call.args.len == 0 and
         call.type_args.len == 0 and
-        intrinsics.resolveMethod(.string, call.method) == .string_bytes;
+        builtin.resolveMethod(.string, call.method) != null and
+        builtin.resolveMethod(.string, call.method).?.id == .string_bytes;
 }
 
 pub fn isBorrowProducingViewExpr(expr: *ast.Expr) bool {
@@ -1224,8 +1226,8 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     const object_ty = (try exprSummaryType(context, path, program, current_module, call.object, params, param_types)) orelse break :blk null;
                     if (call.args.len == 0 and call.type_args.len == 0) {
                         if (type_resolution.intrinsicReceiverForType(canonical.interContext(context), object_ty)) |receiver| {
-                            if (intrinsics.resolveMethod(receiver, call.method)) |intrinsic_id| {
-                                switch (intrinsic_id) {
+                            if (builtin.resolveMethod(receiver, call.method)) |method| {
+                                switch (method.id) {
                                     .string_len, .sequence_len, .sparse_len, .slice_len => break :blk try canonical.integerType(context, "usize"),
                                     .string_is_empty => break :blk try canonical.primitiveType(context, .bool),
                                     .string_bytes => break :blk try canonical.sliceType(context, try canonical.integerType(context, "u8"), true),
@@ -1576,6 +1578,8 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     .transfer = .move,
                 },
                 .intrinsic_id = metadata.intrinsic_id,
+                .builtin_method_id = metadata.builtin_method_id,
+                .builtin_method_decl_id = metadata.builtin_method_decl_id,
                 // The handoff replaces a resolved local read in place, so it keeps the
                 // checked identity of the binding whose ownership it transfers.
                 .checked_place_root = metadata.checked_place_root,
@@ -4508,10 +4512,16 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             if (!typed.value_semantics.isValid()) return error.SemanticFailed;
 
             const semantics = typed.value_semantics;
+            const builtin_method_decl_id = if (typed.builtin_method_id) |method_id| blk: {
+                const registry = if (context.declarations.registry) |*value| value else break :blk null;
+                break :blk builtin.methodDeclIdForId(registry, method_id);
+            } else null;
             try recordExprMetadata(context, typed.expr, .{
                 .type_id = typed.type_id,
                 .semantics = semantics,
                 .intrinsic_id = typed.intrinsic_id,
+                .builtin_method_id = typed.builtin_method_id,
+                .builtin_method_decl_id = builtin_method_decl_id,
                 .consumption = .{
                     .transfer = transferActionForExpr(typed.expr, semantics),
                 },

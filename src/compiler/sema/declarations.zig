@@ -5,6 +5,7 @@ const diagnostics = @import("../diagnostics.zig");
 const identity = @import("identity.zig");
 const semantic_types = @import("types.zig");
 const intrinsics = @import("../intrinsics.zig");
+const builtin = @import("../builtin.zig");
 const session = @import("session.zig");
 const generics = @import("generics.zig");
 const name_resolution = resolution;
@@ -375,6 +376,10 @@ fn checkFunctionNames(diagnostic_context: *diagnostics.Context, path: []const u8
                 try diagnostic_context.emitToken(path, token, "unknown compiler intrinsic `{s}`", .{intrinsic_name});
                 return CheckError.SemanticFailed;
             };
+            if (function.body.len != 0) {
+                try diagnostic_context.emitToken(path, token, "intrinsic declarations must be bodyless", .{});
+                return CheckError.SemanticFailed;
+            }
             for (program.functions[0..i]) |existing| {
                 if (existing.intrinsic_name) |existing_name| {
                     if (intrinsics.resolveExplicit(existing_name) == intrinsic_id) {
@@ -383,16 +388,23 @@ fn checkFunctionNames(diagnostic_context: *diagnostics.Context, path: []const u8
                     }
                 }
             }
-            switch (intrinsic_id) {
-                .value_eq => if (!isValueEqIntrinsicSignature(function)) {
-                    try diagnostic_context.emitToken(path, function.name_token, "intrinsic `value.eq` must have signature `fn <T>(&const T, &const T): bool`", .{});
+            const contract = intrinsics.definition(intrinsic_id);
+            if (contract.module_name) |expected_module| {
+                if (!std.mem.eql(u8, function.module_name, expected_module)) {
+                    try diagnostic_context.emitToken(path, token, "intrinsic `{s}` must be declared in `{s}`", .{ intrinsic_name, expected_module });
                     return CheckError.SemanticFailed;
-                },
-                .std_interpolate, .std_interpolate_into => {},
-                else => unreachable,
+                }
+            }
+            if (function.owner != null) {
+                try diagnostic_context.emitToken(path, token, "intrinsic `{s}` must be a top-level declaration", .{intrinsic_name});
+                return CheckError.SemanticFailed;
+            }
+            if (!intrinsicSignatureMatches(function, intrinsic_id)) {
+                try diagnostic_context.emitToken(path, function.name_token, "intrinsic `{s}` must have signature `{s}`", .{ intrinsic_name, contract.signature });
+                return CheckError.SemanticFailed;
             }
         }
-        if (isBuiltinPrintName(function.name)) {
+        if (isBuiltinPrintName(function.name) and function.intrinsic_name == null) {
             try diagnostic_context.emitToken(path, function.name_token, "function name `{s}` is reserved for the builtin print surface", .{function.name});
             return CheckError.SemanticFailed;
         }
@@ -507,21 +519,190 @@ fn isVoidTypeName(type_name: ast.TypeName) bool {
         std.mem.eql(u8, type_name.name, "void");
 }
 
-fn isValueEqIntrinsicSignature(function: ast.Function) bool {
-    if (function.owner != null or function.type_params.len != 1 or function.params.len != 2) return false;
-    const param = function.type_params[0];
-    if (param.is_const_value or param.constraint != null or param.extra_constraints.len != 0) return false;
-    for (function.params) |value_param| {
-        const ty = value_param.type_name;
-        if (!ty.is_ref or !ty.ref_is_const or ty.module_name != null or ty.args.len != 0 or
-            ty.is_owned or ty.is_raw or ty.is_optional or ty.is_slice or ty.array_len != null or
-            !std.mem.eql(u8, ty.name, param.name)) return false;
+fn intrinsicSignatureMatches(function: ast.Function, intrinsic: intrinsics.Id) bool {
+    if (function.is_extern or function.is_export or function.calling_convention != .cyna) return false;
+    return switch (intrinsic) {
+        .builtin_print, .builtin_println, .builtin_eprint, .builtin_eprintln => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 1) break :blk false;
+            if (!isPlainTypeName(function.params[0].type_name, "T")) break :blk false;
+            break :blk isVoidReturn(function);
+        },
+        .builtin_assert => function.type_params.len == 0 and function.params.len == 1 and
+            isPlainTypeName(function.params[0].type_name, "bool") and isVoidReturn(function),
+        .value_eq => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 2 or function.return_type == null) break :blk false;
+            if (!isConstRefTypeName(function.params[0].type_name, "T")) break :blk false;
+            if (!isConstRefTypeName(function.params[1].type_name, "T")) break :blk false;
+            break :blk isPlainTypeName(function.return_type.?, "bool");
+        },
+        .owned_from_raw => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 1 or function.return_type == null) break :blk false;
+            if (!isRawTypeName(function.params[0].type_name, "T", false)) break :blk false;
+            break :blk isPlainTypeName(function.return_type.?, "T");
+        },
+        .interpolate => function.type_params.len == 0 and function.params.len == 1 and
+            isPlainTypeName(function.params[0].type_name, "string") and function.return_type != null and
+            isPlainTypeName(function.return_type.?, "string"),
+        .interpolate_into => function.type_params.len == 0 and function.params.len == 2 and
+            isSliceTypeName(function.params[0].type_name, "u8", false) and
+            isPlainTypeName(function.params[1].type_name, "string") and function.return_type != null and
+            isResultOf(function.return_type.?, "usize", "FormatError"),
+        .sync_share => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 1 or function.return_type == null) break :blk false;
+            if (!isPlainTypeName(function.params[0].type_name, "T")) break :blk false;
+            break :blk isNominalWithArgs(function.return_type.?, "Shared", &.{"T"});
+        },
+        .arc_new => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 1 or function.return_type == null) break :blk false;
+            if (!isPlainTypeName(function.params[0].type_name, "T")) break :blk false;
+            break :blk isNominalWithArgs(function.return_type.?, "Arc", &.{"T"});
+        },
+        .slice_swap => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 3) break :blk false;
+            if (!isSliceTypeName(function.params[0].type_name, "T", false)) break :blk false;
+            if (!isPlainTypeName(function.params[1].type_name, "usize")) break :blk false;
+            if (!isPlainTypeName(function.params[2].type_name, "usize")) break :blk false;
+            break :blk isVoidReturn(function);
+        },
+        .spawn => blk: {
+            if (!hasGenericParams(function, &.{"T"}) or function.params.len != 2 or function.return_type == null) break :blk false;
+            if (!isFunctionType(function.params[0].type_name, &.{.{ .plain = "T" }}, "void")) break :blk false;
+            if (!isPlainTypeName(function.params[1].type_name, "T")) break :blk false;
+            break :blk isResultOf(function.return_type.?, "Thread", "ThreadError");
+        },
+        .task_group_spawn => blk: {
+            if (!hasGenericParams(function, &.{ "T", "R" }) or function.params.len != 3 or function.return_type == null) break :blk false;
+            if (!isPlainTypeName(function.params[0].type_name, "c_ulong")) break :blk false;
+            if (!isFunctionType(function.params[1].type_name, &.{.{ .plain = "T" }}, "R")) break :blk false;
+            if (!isPlainTypeName(function.params[2].type_name, "T")) break :blk false;
+            break :blk isPlainTypeName(function.return_type.?, "TaskSpawnRaw");
+        },
+        .task_group_spawn_context => blk: {
+            if (!hasGenericParams(function, &.{ "T", "R" }) or function.params.len != 3 or function.return_type == null) break :blk false;
+            if (!isPlainTypeName(function.params[0].type_name, "c_ulong")) break :blk false;
+            if (!isFunctionType(function.params[1].type_name, &.{ .{ .ref = "TaskContext" }, .{ .plain = "T" } }, "R")) break :blk false;
+            if (!isPlainTypeName(function.params[2].type_name, "T")) break :blk false;
+            break :blk isPlainTypeName(function.return_type.?, "TaskSpawnRaw");
+        },
+        .task_context_spawn => blk: {
+            if (!hasGenericParams(function, &.{ "T", "R" }) or function.params.len != 3 or function.return_type == null) break :blk false;
+            if (!isRawTypeName(function.params[0].type_name, "c_void", false)) break :blk false;
+            if (!isFunctionType(function.params[1].type_name, &.{ .{ .ref = "TaskContext" }, .{ .plain = "T" } }, "R")) break :blk false;
+            if (!isPlainTypeName(function.params[2].type_name, "T")) break :blk false;
+            break :blk isPlainTypeName(function.return_type.?, "TaskSpawnRaw");
+        },
+        .task_result_take => blk: {
+            if (!hasGenericParams(function, &.{"R"}) or function.params.len != 2 or function.return_type == null) break :blk false;
+            if (!isNominalWithArgs(function.params[0].type_name, "Task", &.{"R"})) break :blk false;
+            if (!isRawTypeName(function.params[1].type_name, "c_void", false)) break :blk false;
+            break :blk isResultOf(function.return_type.?, "R", "TaskStatus");
+        },
+        else => false,
+    };
+}
+
+const FunctionTypeParam = union(enum) {
+    plain: []const u8,
+    ref: []const u8,
+    const_ref: []const u8,
+};
+
+fn hasGenericParams(function: ast.Function, names: []const []const u8) bool {
+    if (function.type_params.len != names.len) return false;
+    for (function.type_params, names) |param, expected| {
+        if (!std.mem.eql(u8, param.name, expected)) return false;
     }
-    const return_type = function.return_type orelse return false;
-    return !return_type.is_ref and !return_type.is_owned and !return_type.is_raw and
-        !return_type.is_optional and !return_type.is_slice and return_type.array_len == null and
-        return_type.module_name == null and return_type.args.len == 0 and
-        std.mem.eql(u8, return_type.name, "bool");
+    return true;
+}
+
+fn isUnmodifiedTypeName(ty: ast.TypeName) bool {
+    return !ty.is_const_value_arg and
+        !ty.is_inline_error_union and
+        !ty.is_inferred_result_return and
+        ty.const_value == null and
+        !ty.is_ref and
+        !ty.is_owned and
+        !ty.is_raw and
+        !ty.is_optional and
+        !ty.is_function and
+        !ty.is_arrow_callable and
+        !ty.is_slice and
+        ty.array_len == null and
+        ty.array_len_name == null and
+        ty.module_name == null;
+}
+
+fn isPlainTypeName(ty: ast.TypeName, name: []const u8) bool {
+    return isUnmodifiedTypeName(ty) and ty.args.len == 0 and std.mem.eql(u8, ty.name, name);
+}
+
+fn isConstRefTypeName(ty: ast.TypeName, name: []const u8) bool {
+    return isRefTypeName(ty, name, true);
+}
+
+fn isRefTypeName(ty: ast.TypeName, name: []const u8, is_const: bool) bool {
+    return ty.is_ref and ty.ref_is_const == is_const and
+        !ty.is_const_value_arg and !ty.is_inline_error_union and !ty.is_inferred_result_return and
+        ty.const_value == null and !ty.is_owned and !ty.is_raw and !ty.is_optional and
+        !ty.is_function and !ty.is_arrow_callable and !ty.is_slice and
+        ty.array_len == null and ty.array_len_name == null and ty.module_name == null and
+        ty.args.len == 0 and std.mem.eql(u8, ty.name, name);
+}
+
+fn isRawTypeName(ty: ast.TypeName, name: []const u8, is_const: bool) bool {
+    return ty.is_raw and ty.raw_is_const == is_const and
+        !ty.is_const_value_arg and !ty.is_inline_error_union and !ty.is_inferred_result_return and
+        ty.const_value == null and !ty.is_volatile_raw and !ty.is_ref and !ty.is_owned and
+        !ty.is_optional and !ty.is_function and !ty.is_arrow_callable and !ty.is_slice and
+        ty.array_len == null and ty.array_len_name == null and ty.module_name == null and
+        ty.args.len == 0 and std.mem.eql(u8, ty.name, name) and
+        (ty.raw_target == null or isPlainTypeName(ty.raw_target.?.*, name));
+}
+
+fn isSliceTypeName(ty: ast.TypeName, name: []const u8, is_const: bool) bool {
+    return ty.is_slice and ty.slice_flags.is_const == is_const and
+        !ty.is_const_value_arg and !ty.is_inline_error_union and !ty.is_inferred_result_return and
+        ty.const_value == null and !ty.is_ref and !ty.is_owned and !ty.is_raw and
+        !ty.is_optional and !ty.is_function and !ty.is_arrow_callable and
+        ty.array_len == null and ty.array_len_name == null and ty.module_name == null and
+        ty.args.len == 0 and std.mem.eql(u8, ty.name, name);
+}
+
+fn isVoidReturn(function: ast.Function) bool {
+    return if (function.return_type) |return_type| isPlainTypeName(return_type, "void") else false;
+}
+
+fn isNominalWithArgs(ty: ast.TypeName, name: []const u8, args: []const []const u8) bool {
+    if (!isUnmodifiedTypeName(ty)) return false;
+    if (!std.mem.eql(u8, ty.name, name) or ty.args.len != args.len) return false;
+    for (ty.args, args) |arg, expected| {
+        if (!isPlainTypeName(arg, expected)) return false;
+    }
+    return true;
+}
+
+fn isResultOf(ty: ast.TypeName, success: []const u8, error_name: []const u8) bool {
+    if (!isUnmodifiedTypeName(ty)) return false;
+    if (!std.mem.eql(u8, ty.name, "result") or ty.args.len != 2) return false;
+    return isPlainTypeName(ty.args[0], success) and isPlainTypeName(ty.args[1], error_name);
+}
+
+fn isFunctionType(ty: ast.TypeName, params: []const FunctionTypeParam, return_name: []const u8) bool {
+    if (!ty.is_function or ty.is_arrow_callable or ty.function_calling_convention != .cyna) return false;
+    if (ty.is_const_value_arg or ty.is_inline_error_union or ty.is_inferred_result_return or
+        ty.const_value != null or ty.is_ref or ty.is_owned or ty.is_raw or ty.is_optional or
+        ty.is_slice or ty.array_len != null or ty.array_len_name != null or ty.module_name != null or
+        !std.mem.eql(u8, ty.name, "fn") or ty.args.len != 0 or
+        ty.function_params.len != params.len)
+    {
+        return false;
+    }
+    for (ty.function_params, params) |param_type, expected| switch (expected) {
+        .plain => |name| if (!isPlainTypeName(param_type, name)) return false,
+        .ref => |name| if (!isRefTypeName(param_type, name, false)) return false,
+        .const_ref => |name| if (!isConstRefTypeName(param_type, name)) return false,
+    };
+    return ty.function_return_type != null and isPlainTypeName(ty.function_return_type.?.*, return_name);
 }
 
 fn moduleIsCompilerOwned(program: ast.Program, module_name: []const u8) bool {
@@ -530,8 +711,49 @@ fn moduleIsCompilerOwned(program: ast.Program, module_name: []const u8) bool {
 }
 
 fn isBuiltinPrintName(name: []const u8) bool {
-    const intrinsic = intrinsics.resolveCall(null, name) orelse return false;
-    return intrinsics.isPrint(intrinsic);
+    for (intrinsics.definitions) |candidate| {
+        if (intrinsics.isPrint(candidate.id) and std.mem.eql(u8, candidate.name, name)) return true;
+    }
+    return false;
+}
+
+test "intrinsic signature contracts are exact" {
+    const parser_mod = @import("../parser/parser.zig");
+    const Case = struct {
+        source: []const u8,
+        intrinsic: intrinsics.Id,
+        matches: bool,
+    };
+    const cases = [_]Case{
+        .{ .source = "@intrinsic(\"print\") fn print<T>(value: T): void;", .intrinsic = .builtin_print, .matches = true },
+        .{ .source = "@intrinsic(\"print\") fn print(value: i32): void;", .intrinsic = .builtin_print, .matches = false },
+        .{ .source = "@intrinsic(\"assert\") fn assert(condition: bool): void;", .intrinsic = .builtin_assert, .matches = true },
+        .{ .source = "@intrinsic(\"assert\") fn assert(condition: i32): void;", .intrinsic = .builtin_assert, .matches = false },
+        .{ .source = "@intrinsic(\"value.eq\") fn value_eq<T>(left: &const T, right: &const T): bool;", .intrinsic = .value_eq, .matches = true },
+        .{ .source = "@intrinsic(\"value.eq\") fn value_eq<T>(left: &T, right: &const T): bool;", .intrinsic = .value_eq, .matches = false },
+        .{ .source = "@intrinsic(\"owned_from_raw\") fn owned_from_raw<T>(raw: *T): T;", .intrinsic = .owned_from_raw, .matches = true },
+        .{ .source = "@intrinsic(\"owned_from_raw\") fn owned_from_raw<T>(raw: *const T): T;", .intrinsic = .owned_from_raw, .matches = false },
+        .{ .source = "@intrinsic(\"interpolate\") fn interpolate(text: string): string;", .intrinsic = .interpolate, .matches = true },
+        .{ .source = "@intrinsic(\"interpolate\") fn interpolate(text: []u8): string;", .intrinsic = .interpolate, .matches = false },
+        .{ .source = "@intrinsic(\"interpolate_into\") fn interpolate_into(dest: []u8, text: string): usize ! FormatError;", .intrinsic = .interpolate_into, .matches = true },
+        .{ .source = "@intrinsic(\"interpolate_into\") fn interpolate_into(dest: []const u8, text: string): usize ! FormatError;", .intrinsic = .interpolate_into, .matches = false },
+        .{ .source = "@intrinsic(\"slice_swap\") fn swap<T>(items: []T, left: usize, right: usize): void;", .intrinsic = .slice_swap, .matches = true },
+        .{ .source = "@intrinsic(\"slice_swap\") fn swap<T>(items: []T, left: i32, right: usize): void;", .intrinsic = .slice_swap, .matches = false },
+        .{ .source = "@intrinsic(\"task_group_spawn_context\") fn group_spawn_context_impl<T, R>(group_raw: c_ulong, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw;", .intrinsic = .task_group_spawn_context, .matches = true },
+        .{ .source = "@intrinsic(\"task_group_spawn_context\") fn group_spawn_context_impl<T, R>(group_raw: c_ulong, entry: fn (&const TaskContext, T): R, input: T): TaskSpawnRaw;", .intrinsic = .task_group_spawn_context, .matches = false },
+        .{ .source = "@intrinsic(\"task_context_spawn\") fn task_context_spawn_impl<T, R>(context_raw: *c_void, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw;", .intrinsic = .task_context_spawn, .matches = true },
+        .{ .source = "@intrinsic(\"task_context_spawn\") fn task_context_spawn_impl<T, R>(context_raw: *const c_void, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw;", .intrinsic = .task_context_spawn, .matches = false },
+    };
+
+    for (cases) |case| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        const tokens = try lexer.lexAll(allocator, case.source);
+        const program = try parser_mod.parse(allocator, "intrinsic_signature.cy", case.source, tokens);
+        try std.testing.expectEqual(@as(usize, 1), program.functions.len);
+        try std.testing.expectEqual(case.matches, intrinsicSignatureMatches(program.functions[0], case.intrinsic));
+    }
 }
 
 fn optionalEql(a: ?[]const u8, b: ?[]const u8) bool {
@@ -551,9 +773,15 @@ pub const registration = struct {
     ) Error!identity.Registry {
         var registry = identity.Registry.init(allocator);
         errdefer registry.deinit();
+        registry.reserve(
+            program.module_infos.len + 2,
+            program.module_infos.len + 2,
+            declarationCount(program) + builtin.types.len + builtin.methods.len,
+        ) catch |err| return registrationFailure(err);
 
         const source_id = registry.registerSource(path) catch |err| return registrationFailure(err);
         _ = ensureModule(&registry, source_id, "") catch |err| return registrationFailure(err);
+        builtin.registerDecls(&registry) catch |err| return registrationFailure(err);
         for (program.module_infos) |module_info| {
             const source_path = if (module_info.source_path.len != 0) module_info.source_path else path;
             const module_source_id = registry.findSource(source_path) orelse
@@ -581,24 +809,17 @@ pub const registration = struct {
         }
         for (program.impls) |decl| {
             for (decl.methods) |method| {
-                try registerAstDecl(&registry, source_id, method.module_name, decl.method_owner, method.name, .function);
+                try registerAstFunctionDecl(&registry, source_id, method, decl.method_owner);
             }
         }
         for (program.structs) |decl| {
             try registerAstDecl(&registry, source_id, decl.module_name, null, decl.name, .@"struct");
             for (decl.methods) |method| {
-                try registerAstDecl(
-                    &registry,
-                    source_id,
-                    method.module_name,
-                    method.owner orelse decl.name,
-                    method.name,
-                    .function,
-                );
+                try registerAstFunctionDecl(&registry, source_id, method, method.owner orelse decl.name);
             }
         }
         for (program.functions) |decl| {
-            try registerAstDecl(&registry, source_id, decl.module_name, decl.owner, decl.name, .function);
+            try registerAstFunctionDecl(&registry, source_id, decl, decl.owner);
         }
 
         return registry;
@@ -661,6 +882,21 @@ pub const registration = struct {
         return registry.findModule(module_name) orelse try registry.registerModule(source_id, module_name);
     }
 
+    fn declarationCount(program: ast.Program) usize {
+        var count: usize = program.globals.len +
+            program.aliases.len +
+            program.enums.len +
+            program.unions.len +
+            program.protocols.len +
+            program.impls.len +
+            program.structs.len +
+            program.functions.len;
+        for (program.protocols) |decl| count += decl.methods.len;
+        for (program.impls) |decl| count += decl.methods.len;
+        for (program.structs) |decl| count += decl.methods.len;
+        return count;
+    }
+
     fn registerAstDecl(
         registry: *identity.Registry,
         source_id: identity.SourceId,
@@ -673,6 +909,40 @@ pub const registration = struct {
             return registrationFailure(err);
         _ = registry.registerDecl(module_id, owner, name, kind) catch |err|
             return registrationFailure(err);
+    }
+
+    fn registerAstFunctionDecl(
+        registry: *identity.Registry,
+        source_id: identity.SourceId,
+        function: ast.Function,
+        owner: ?[]const u8,
+    ) Error!void {
+        const module_id = ensureModule(registry, source_id, function.module_name) catch |err|
+            return registrationFailure(err);
+        const callable = try callableForFunction(function);
+        _ = registry.registerDeclWithMetadata(
+            module_id,
+            owner,
+            function.name,
+            .function,
+            callable,
+            function.syntax_role,
+        ) catch |err| return registrationFailure(err);
+    }
+
+    fn callableForFunction(function: ast.Function) Error!identity.CallableDecl {
+        if (function.intrinsic_name) |intrinsic_name| {
+            const id = intrinsics.resolveExplicit(intrinsic_name) orelse return error.SemanticFailed;
+            return .{ .intrinsic = @backingInt(id) };
+        }
+        if (function.is_extern or function.calling_convention == .c) {
+            return .{ .native = .{
+                .provider = .package_native_c,
+                .abi = .c,
+                .symbol = function.abi_name,
+            } };
+        }
+        return .source;
     }
 
     fn registrationFailure(err: identity.RegisterError) Error {
@@ -2485,12 +2755,11 @@ pub const lowering = struct {
                 program: ast.Program,
                 subject: semantic_types.TypeId,
             ) SemaError!?sir.SharedHandleContract {
-                const protocol_contract = intrinsics.definition(.std_shared_handle_protocol);
                 const protocol_id = maybeRegisteredDeclId(
                     context,
-                    protocol_contract.module_name orelse return null,
-                    protocol_contract.owner,
-                    protocol_contract.name,
+                    "std.prelude",
+                    null,
+                    "SharedHandle",
                     .protocol,
                 ) orelse return null;
                 const conformances = context.protocol_conformances orelse return null;

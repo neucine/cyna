@@ -1017,6 +1017,15 @@ pub const PureExprAdapter = struct {
                 break :blk reference.child(.ref_target) orelse return error.MissingCaptureFact;
             },
             .call => |call| blk: {
+                if (call.intrinsic_id == .interpolate) {
+                    if (call.args.len != 1) return error.IncorrectCallSignature;
+                    const argument = try self.eval(store, call.args[0].value);
+                    const argument_type = try self.types.types.get(@fromBackingInt(@intCast(@backingInt(argument.type_term))));
+                    if (!isPrimitive(argument_type, .string)) return error.IncorrectResultType;
+                    const result_type = try self.types.types.get(@fromBackingInt(@intCast(@backingInt(expected))));
+                    if (!isPrimitive(result_type, .string)) return error.IncorrectResultType;
+                    break :blk try self.concreteScalar(store, expected);
+                }
                 const callee_id = call.decl_id orelse return error.MissingCallTarget;
                 // A call already on the substitution stack cannot be expanded
                 // again; it is summarized by its declared return contract.

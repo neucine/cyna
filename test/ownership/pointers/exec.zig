@@ -68,7 +68,7 @@ test "leaked owned pointers cross a function boundary and reconstruct for cleanu
         \\}
         \\
         \\fn release(raw: *User): void {
-        \\    var owner: ^User = resource.from_raw(raw);
+        \\    var owner: ^User = owned_from_raw(raw);
         \\}
         \\
         \\fn main(): i32 {
@@ -91,11 +91,11 @@ test "namespace leak and reconstruct release nested owned storage" {
         \\
         \\fn make(): *Holder {
         \\    var holder = new Holder { values: list_from<i32>([:]i32 [20, 22]) };
-        \\    return resource.leak(holder);
+        \\    return holder.leak();
         \\}
         \\
         \\fn release(raw: *Holder): void {
-        \\    var holder: ^Holder = resource.from_raw(raw);
+        \\    var holder: ^Holder = owned_from_raw(raw);
         \\}
         \\
         \\fn main(): i32 {
@@ -107,51 +107,51 @@ test "namespace leak and reconstruct release nested owned storage" {
         \\}
     ;
 
-    try expectNamedNative("resource_leak_reconstruct_nested", source, 42);
+    try expectNamedNative("owned_leak_reconstruct_nested", source, 42);
 }
 
 test "resource reconstruction requires a non-optional raw pointer" {
     const non_raw =
         \\fn reconstruct(value: i32): void {
-        \\    var owner: ^i32 = resource.from_raw(value);
+        \\    var owner: ^i32 = owned_from_raw(value);
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectSemanticFailedMessage(
+    try helpers.expectLoadedSemanticFailedMessage(
         std.testing.allocator,
-        "resource_from_raw_non_raw",
+        "owned_from_raw_non_raw",
         non_raw,
-        "resource.from_raw expects a non-optional `*T` raw pointer",
+        "owned_from_raw expects a non-optional `*T` raw pointer",
     );
 
     const optional_raw =
         \\struct User { age: i32; }
         \\fn reconstruct(raw: ?*User): void {
-        \\    var owner: ^User = resource.from_raw(raw);
+        \\    var owner: ^User = owned_from_raw(raw);
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectSemanticFailedMessage(
+    try helpers.expectLoadedSemanticFailedMessage(
         std.testing.allocator,
-        "resource_from_raw_optional_raw",
+        "owned_from_raw_optional_raw",
         optional_raw,
-        "resource.from_raw expects a non-optional `*T` raw pointer",
+        "owned_from_raw expects a non-optional `*T` raw pointer",
     );
 }
 
 test "resource reconstruction rejects callable pointees" {
     const source =
         \\fn reconstruct(raw: *fn(): void): void {
-        \\    var owner = resource.from_raw(raw);
+        \\    var owner = owned_from_raw(raw);
         \\}
         \\fn main(): i32 { return 0; }
     ;
 
-    try helpers.expectSemanticFailedMessage(
+    try helpers.expectLoadedSemanticFailedMessage(
         std.testing.allocator,
-        "resource_from_raw_callable",
+        "owned_from_raw_callable",
         source,
-        "resource.from_raw cannot reconstruct a callable value",
+        "owned_from_raw cannot reconstruct a callable value",
     );
 }
 
@@ -163,16 +163,16 @@ test "resource reconstruction must initialize an owning local" {
         \\    return user.leak();
         \\}
         \\fn adopt(raw: *User): ^User {
-        \\    return resource.from_raw(raw);
+        \\    return owned_from_raw(raw);
         \\}
         \\fn main(): i32 { return 0; }
     ;
 
-    try helpers.expectSemanticFailedMessage(
+    try helpers.expectLoadedSemanticFailedMessage(
         std.testing.allocator,
-        "resource_from_raw_non_local",
+        "owned_from_raw_non_local",
         source,
-        "resource.from_raw must directly initialize an owning local",
+        "owned_from_raw must directly initialize an owning local",
     );
 }
 
@@ -180,15 +180,15 @@ test "resource reconstruction consumes the raw binding" {
     const source =
         \\struct User { age: i32; }
         \\fn release(raw: *User): void {
-        \\    var first: ^User = resource.from_raw(raw);
-        \\    var second: ^User = resource.from_raw(raw);
+        \\    var first: ^User = owned_from_raw(raw);
+        \\    var second: ^User = owned_from_raw(raw);
         \\}
         \\fn main(): i32 { return 0; }
     ;
 
-    try helpers.expectSemanticFailedMessage(
+    try helpers.expectLoadedSemanticFailedMessage(
         std.testing.allocator,
-        "resource_from_raw_consumes_raw",
+        "owned_from_raw_consumes_raw",
         source,
         "local `raw` was handed off or dropped",
     );
