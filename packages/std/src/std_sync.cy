@@ -509,6 +509,11 @@ pub c struct AtomicI32 {
     }
 
     @concurrency.isolated
+    pub fn destroy(self: AtomicI32): SyncStatus {
+        return self.deinit();
+    }
+
+    @concurrency.isolated
     pub fn load(self: AtomicI32, order: MemoryOrder): i32 {
         return atomic_i32_load(self, order);
     }
@@ -555,6 +560,11 @@ pub c struct AtomicUsize {
     }
 
     @concurrency.isolated
+    pub fn destroy(self: AtomicUsize): SyncStatus {
+        return self.deinit();
+    }
+
+    @concurrency.isolated
     pub fn load(self: AtomicUsize, order: MemoryOrder): usize {
         return atomic_usize_load(self, order);
     }
@@ -598,6 +608,11 @@ pub c struct AtomicBool {
     @concurrency.isolated
     pub fn deinit(self: AtomicBool): SyncStatus {
         return atomic_bool_deinit(self);
+    }
+
+    @concurrency.isolated
+    pub fn destroy(self: AtomicBool): SyncStatus {
+        return self.deinit();
     }
 
     @concurrency.isolated

@@ -1225,6 +1225,12 @@ fn len(self: &const Object): usize
 fn find(self: &const Object, key: string): ?usize
 ```
 
+##### `Object.find_index`
+
+```cyna
+fn find_index(self: &const Object, key: string): ?usize
+```
+
 ##### `Object.contains`
 
 ```cyna
@@ -1344,10 +1350,22 @@ fn utf8_first_error(bytes: []const u8): ?Utf8Issue
 fn hex_encode(bytes: []const u8): string
 ```
 
+##### `encode_hex`
+
+```cyna
+fn encode_hex(bytes: []const u8): string
+```
+
 ##### `hex_decode`
 
 ```cyna
 fn hex_decode(text: string): List<u8> ! HexError
+```
+
+##### `decode_hex`
+
+```cyna
+fn decode_hex(text: string): List<u8> ! HexError
 ```
 
 ## `std.crypto`
@@ -1481,6 +1499,25 @@ pub enum FileKind: i32
 - `symlink`
 - `other`
 
+#### `UnixMode`
+
+```cyna
+pub flags UnixMode: u32
+```
+
+- `owner_read = 256`
+- `owner_write = 128`
+- `owner_execute = 64`
+- `group_read = 32`
+- `group_write = 16`
+- `group_execute = 8`
+- `other_read = 4`
+- `other_write = 2`
+- `other_execute = 1`
+- `setuid = 2048`
+- `setgid = 1024`
+- `sticky = 512`
+
 #### `CopyIfExists`
 
 ```cyna
@@ -1490,6 +1527,19 @@ pub enum CopyIfExists
 - `error`
 - `replace`
 
+#### `OpenMode`
+
+```cyna
+pub flags OpenMode: u8
+```
+
+- `read = 1`
+- `write = 2`
+- `create = 4`
+- `truncate = 8`
+- `append = 16`
+- `create_new = 32`
+
 #### `Permissions`
 
 ```cyna
@@ -1498,6 +1548,18 @@ pub union Permissions
 
 - `unix: UnixMode`
 - `windows: bool`
+
+#### `FileReadData`
+
+```cyna
+pub union FileReadData = string | [:]u8;
+```
+
+#### `FileWriteData`
+
+```cyna
+pub union FileWriteData = string | []const u8 | []u8;
+```
 
 ### Functions
 
@@ -1529,6 +1591,12 @@ fn read_bytes(path: string): [:]u8 ! FsError
 
 ```cyna
 fn canonicalize(path: string): string ! FsError
+```
+
+##### `read`
+
+```cyna
+fn read<T: FileReadData>(path: string): T ! FsError
 ```
 
 ##### `metadata`
@@ -1573,10 +1641,22 @@ fn open_write(path: string): File ! FsError
 fn mkdir(path: string, recursive: bool): void ! FsError
 ```
 
+##### `make_dir`
+
+```cyna
+fn make_dir(path: string, recursive: bool): void ! FsError
+```
+
 ##### `rmdir`
 
 ```cyna
 fn rmdir(path: string, recursive: bool): void ! FsError
+```
+
+##### `remove_dir`
+
+```cyna
+fn remove_dir(path: string, recursive: bool): void ! FsError
 ```
 
 ##### `remove`
@@ -1615,10 +1695,22 @@ fn write_file(path: string, data: string): void ! FsError
 fn write_bytes(path: string, data: []const u8): void ! FsError
 ```
 
+##### `write`
+
+```cyna
+fn write<T: FileWriteData>(path: string, data: T): void ! FsError
+```
+
 ##### `ls`
 
 ```cyna
 fn ls(path: string): List<DirEntry> ! FsError
+```
+
+##### `list_dir`
+
+```cyna
+fn list_dir(path: string): List<DirEntry> ! FsError
 ```
 
 ## `std.path`
@@ -3303,6 +3395,12 @@ fn is_valid(self: AtomicI32): bool
 fn deinit(self: AtomicI32): SyncStatus
 ```
 
+##### `AtomicI32.destroy`
+
+```cyna
+fn destroy(self: AtomicI32): SyncStatus
+```
+
 ##### `AtomicI32.load`
 
 ```cyna
@@ -3359,6 +3457,12 @@ fn is_valid(self: AtomicUsize): bool
 fn deinit(self: AtomicUsize): SyncStatus
 ```
 
+##### `AtomicUsize.destroy`
+
+```cyna
+fn destroy(self: AtomicUsize): SyncStatus
+```
+
 ##### `AtomicUsize.load`
 
 ```cyna
@@ -3413,6 +3517,12 @@ fn is_valid(self: AtomicBool): bool
 
 ```cyna
 fn deinit(self: AtomicBool): SyncStatus
+```
+
+##### `AtomicBool.destroy`
+
+```cyna
+fn destroy(self: AtomicBool): SyncStatus
 ```
 
 ##### `AtomicBool.load`

@@ -81,6 +81,7 @@ const compact = stringify(&value, false);
 | Method | Signature | Description |
 | --- | --- | --- |
 | `len` | `fn len(self: &const Object): usize` | Returns the member count. |
+| `find_index` | `fn find_index(self: &const Object, key: string): ?usize` | Returns the member position, or `none`. |
 | `find` | `fn find(self: &const Object, key: string): ?usize` | Returns the member position, or `none`. |
 | `contains` | `fn contains(self: &const Object, key: string): bool` | Reports whether a key exists. |
 | `index` | `fn index(self: &const Object, key: string): &const Value` | Index syntax. Traps when the key is absent. |

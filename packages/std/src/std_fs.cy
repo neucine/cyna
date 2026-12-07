@@ -25,7 +25,7 @@ pub enum FileKind: i32 {
     other,
 }
 
-flags UnixMode: u32 {
+pub flags UnixMode: u32 {
     owner_read = 256,
     owner_write = 128,
     owner_execute = 64,
@@ -68,7 +68,7 @@ pub struct Metadata {
     pub permissions: Permissions;
 }
 
-flags OpenMode: u8 {
+pub flags OpenMode: u8 {
     read = 1,
     write = 2,
     create = 4,
@@ -164,6 +164,23 @@ pub extern c fn read_file(path: string): string ! FsError;
 pub extern c fn read_bytes(path: string): [:]u8 ! FsError;
 pub extern c fn canonicalize(path: string): string ! FsError;
 
+type OwnedBytes = [:]u8;
+type ByteSlice = []const u8;
+type MutableByteSlice = []u8;
+
+pub union FileReadData = string | [:]u8;
+pub union FileWriteData = string | []const u8 | []u8;
+
+pub fn read<T: FileReadData>(path: string): T ! FsError {
+    if (T == string) {
+        return try read_file(path);
+    } else if (T == OwnedBytes) {
+        return try read_bytes(path);
+    } else {
+        compile_error("std.fs.read supports string and [:]u8");
+    }
+}
+
 fn metadata_from_raw(raw: RawMetadata): Metadata ! FsError {
     var kind = FileKind.other;
     if raw.kind == 0 {
@@ -254,9 +271,17 @@ pub fn mkdir(path: string, recursive: bool = false): void ! FsError {
     return;
 }
 
+pub fn make_dir(path: string, recursive: bool = false): void ! FsError {
+    try mkdir(path, recursive);
+}
+
 pub fn rmdir(path: string, recursive: bool = false): void ! FsError {
     remove_dir_raw(path, recursive)!;
     return;
+}
+
+pub fn remove_dir(path: string, recursive: bool = false): void ! FsError {
+    try rmdir(path, recursive);
 }
 
 pub fn remove(path: string): void ! FsError {
@@ -313,6 +338,18 @@ pub fn write_bytes(path: string, data: []const u8): void ! FsError {
     return;
 }
 
+pub fn write<T: FileWriteData>(path: string, data: T): void ! FsError {
+    if (T == string) {
+        try write_file(path, data);
+    } else if (T == ByteSlice) {
+        try write_bytes(path, data);
+    } else if (T == MutableByteSlice) {
+        try write_bytes(path, data);
+    } else {
+        compile_error("std.fs.write supports string and byte slices");
+    }
+}
+
 pub fn ls(path: string = "."): List<DirEntry>!FsError {
     const handle = open_dir(path)!;
     defer close_dir(handle);
@@ -332,4 +369,8 @@ pub fn ls(path: string = "."): List<DirEntry>!FsError {
         }
     }
     return entries;
+}
+
+pub fn list_dir(path: string = "."): List<DirEntry>!FsError {
+    return try ls(path);
 }

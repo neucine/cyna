@@ -118,11 +118,22 @@ and `create_new` require `write`. Invalid combinations return
 
 Call these through the module or an imported name.
 
+Use `read<T>`, `write`, `make_dir`, `list_dir`, and `remove_dir` for new code. The earlier names remain available for existing callers. For example:
+
+```cyna
+const text = fs.read<string>("notes.txt")!;
+fs.write("copy.txt", text)!;
+const bytes = fs.read<[:]u8>("image.bin")!;
+fs.write("image-copy.bin", bytes[..])!;
+```
+
 | Function | Signature | Description |
 | --- | --- | --- |
+| `read<T>` | `fn read<T: FileReadData>(path: string): T ! FsError` | Reads UTF-8 text with `T = string`, or owned bytes with `T = [:]u8`. Other types fail at compile time. |
 | `read_file` | `fn read_file(path: string): string ! FsError` | Reads a file as UTF-8 text. Returns `FsError.invalid_utf8` for malformed contents; use `read_bytes` for binary data. |
 | `read_bytes` | `fn read_bytes(path: string): [:]u8 ! FsError` | Reads a file as owned dense bytes. |
 | `canonicalize` | `fn canonicalize(path: string): string ! FsError` | Resolves an existing path to an absolute filesystem path and follows symbolic links. |
+| `write<T>` | `fn write<T: FileWriteData>(path: string, data: T): void ! FsError` | Replaces a file with a string or a byte slice. The data type is inferred. |
 | `write_file` | `fn write_file(path: string, data: string): void ! FsError` | Replaces a file with string contents. |
 | `write_bytes` | `fn write_bytes(path: string, data: []const u8): void ! FsError` | Replaces a file with byte-slice contents. |
 | `exists` | `fn exists(path: string): bool ! FsError` | Reports whether a path exists. |
@@ -131,16 +142,19 @@ Call these through the module or an imported name.
 | `open_write` | `fn open_write(path: string): File ! FsError` | Creates or truncates a file for writing. |
 | `metadata` | `fn metadata(path: string, follow_symlinks: bool = true): Metadata ! FsError` | Queries kind, regular-file size, modification time, and represented permissions. |
 | `set_permissions` | `fn set_permissions(path: string, permissions: Permissions): void ! FsError` | Applies represented Unix mode bits or the Windows read-only attribute. |
+| `make_dir` | `fn make_dir(path: string, recursive: bool = false): void ! FsError` | Creates a directory, including missing parents when `recursive = true`. |
 | `mkdir` | `fn mkdir(path: string, recursive: bool = false): void ! FsError` | Creates a directory. With `recursive = true`, creates missing parents and succeeds when the final directory exists. |
+| `list_dir` | `fn list_dir(path: string = "."): List<DirEntry> ! FsError` | Lists directory entries in unspecified order. |
 | `ls` | `fn ls(path: string = "."): List<DirEntry> ! FsError` | Lists directory entries. Entry order is unspecified. |
 | `walk` | `fn walk(root: string): Walker ! FsError` | Starts an owned depth-first traversal rooted at `root`. |
+| `remove_dir` | `fn remove_dir(path: string, recursive: bool = false): void ! FsError` | Removes an empty directory, or its contents too when `recursive = true`. |
 | `rmdir` | `fn rmdir(path: string, recursive: bool = false): void ! FsError` | Removes an empty directory. With `recursive = true`, removes its contents first. |
 | `remove` | `fn remove(path: string): void ! FsError` | Removes one file or symbolic-link entry. A missing path returns `FsError.not_found`. |
 | `copy` | `fn copy(from: string, to: string, if_exists: CopyIfExists = CopyIfExists.error): u64 ! FsError` | Copies one regular file and returns the byte count. |
 | `rename` | `fn rename(from: string, to: string): void ! FsError` | Moves a file, directory, or symbolic link to a new path on the same filesystem. Replaces a destination file, but rejects an existing destination directory. |
 
 `remove` acts on the directory entry itself. A symbolic link is removed without
-removing its target. Use `rmdir` for a directory. The function does not check
+removing its target. Use `remove_dir` for a directory. The function does not check
 `exists` first, so a missing path is reported from the removal operation.
 
 `metadata` follows symbolic links by default. With `follow_symlinks = false`,

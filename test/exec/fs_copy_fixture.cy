@@ -26,7 +26,7 @@ fn run(): i32 ! FsError {
     if copied != 9 {
         return 1;
     }
-    if try fs.read_file(destination) != "copy-data" {
+    if try fs.read<string>(destination) != "copy-data" {
         return 2;
     }
 
@@ -38,7 +38,7 @@ fn run(): i32 ! FsError {
     }
 
     const directory = $"{base}/copy-directory";
-    try fs.mkdir(directory);
+    try fs.make_dir(directory);
     if try expected_copy_error(source, directory, CopyIfExists.error, FsError.is_directory) != 0 {
         return 7;
     }
@@ -53,7 +53,7 @@ fn run(): i32 ! FsError {
 
     const mode = try fs.unix_mode_from_bits(0o640);
     try fs.set_permissions(source, .unix(mode));
-    try fs.write_file(destination, "old destination");
+    try fs.write(destination, "old destination");
     const replaced = try fs.copy(source, destination, if_exists = CopyIfExists.replace);
     if replaced != 9 {
         return 10;

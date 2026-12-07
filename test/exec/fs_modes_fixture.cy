@@ -73,11 +73,11 @@ fn run(): i32 ! FsError {
 
     const dir = $"{path}.dir";
     try fs.mkdir($"{dir}/nested", true);
-    const entries = try fs.ls(dir);
+    const entries = try fs.list_dir(dir);
     if entries.len() != 1 {
         return 6;
     }
-    try fs.rmdir(dir, true);
+    try fs.remove_dir(dir, true);
     if try fs.exists(dir) {
         return 7;
     }

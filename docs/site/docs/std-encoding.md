@@ -43,6 +43,8 @@ import { Utf8Error, Utf8Issue } from std.prelude;
 | Function | Signature | Description |
 | --- | --- | --- |
 | `utf8_first_error` | `fn utf8_first_error(bytes: []const u8): ?Utf8Issue` | Returns the first malformed sequence, or `none` for valid UTF-8. |
+| `encode_hex` | `fn encode_hex(bytes: []const u8): string` | Returns an owned lowercase hexadecimal string. |
+| `decode_hex` | `fn decode_hex(text: string): List<u8> ! HexError` | Decodes uppercase or lowercase hexadecimal text. |
 | `hex_encode` | `fn hex_encode(bytes: []const u8): string` | Returns an owned lowercase hexadecimal string. |
 | `hex_decode` | `fn hex_decode(text: string): List<u8> ! HexError` | Returns owned decoded bytes from uppercase or lowercase hexadecimal text. |
 
@@ -79,6 +81,6 @@ import std.encoding;
 
 fn digest_text(data: []const u8): string {
     const digest = crypto.sha256(data);
-    return encoding.hex_encode(digest[..]);
+    return encoding.encode_hex(digest[..]);
 }
 ```

@@ -50,7 +50,7 @@ test "std.json round-trips nested values and exposes ordered accessors" {
         \\            if object.len() != 3 {{
         \\                return 2;
         \\            }}
-        \\            if not object.contains("items") {{
+        \\            if not object.contains("items") or object.find_index("items") == none {{
         \\                return 3;
         \\            }}
         \\            switch object["name"] {{

@@ -37,7 +37,7 @@ fn run(): i32 ! FsError {
     if not try fs.exists(directory) {
         return 6;
     }
-    try fs.rmdir(directory);
+    try fs.remove_dir(directory);
 
     const link = $"{base}/link-entry";
     const link_target = $"{base}/link-target.txt";
