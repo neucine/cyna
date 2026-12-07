@@ -23,30 +23,45 @@ pub fn renderModule(
     try out.print(allocator, "## `{s}`\n\n", .{display_name});
     if (module_doc) |span| try appendDoc(&out, allocator, source, span);
 
+    const aliases = try sortedByNameToken(ast.TypeAlias, allocator, program.aliases);
+    defer allocator.free(aliases);
+    const structs = try sortedByNameToken(ast.StructDecl, allocator, program.structs);
+    defer allocator.free(structs);
+    const enums = try sortedByNameToken(ast.EnumDecl, allocator, program.enums);
+    defer allocator.free(enums);
+    const unions = try sortedByNameToken(ast.UnionDecl, allocator, program.unions);
+    defer allocator.free(unions);
+    const protocols = try sortedByNameToken(ast.ProtocolDecl, allocator, program.protocols);
+    defer allocator.free(protocols);
+    const functions = try sortedByNameToken(ast.Function, allocator, program.functions);
+    defer allocator.free(functions);
+    const globals = try sortedByNameToken(ast.Global, allocator, program.globals);
+    defer allocator.free(globals);
+
     const type_count = countTypes(program, module_name, options) + countProtocols(program, module_name, options);
     if (type_count != 0) {
         try out.appendSlice(allocator, "### Types\n\n");
-        for (program.aliases) |decl| {
+        for (aliases) |decl| {
             if (!belongsToModule(decl.module_name, module_name)) continue;
             if (!includePublic(decl.is_pub, options)) continue;
             try appendTypeAlias(&out, allocator, source, decl);
         }
-        for (program.structs) |decl| {
+        for (structs) |decl| {
             if (!belongsToModule(decl.module_name, module_name)) continue;
             if (!includePublic(decl.is_pub, options)) continue;
             try appendStruct(&out, allocator, source, decl, options);
         }
-        for (program.enums) |decl| {
+        for (enums) |decl| {
             if (!belongsToModule(decl.module_name, module_name)) continue;
             if (!includePublic(decl.is_pub, options)) continue;
             try appendEnum(&out, allocator, source, decl);
         }
-        for (program.unions) |decl| {
+        for (unions) |decl| {
             if (!belongsToModule(decl.module_name, module_name)) continue;
             if (!includePublic(decl.is_pub, options)) continue;
             try appendUnion(&out, allocator, source, decl);
         }
-        for (program.protocols) |decl| {
+        for (protocols) |decl| {
             if (!belongsToModule(decl.module_name, module_name)) continue;
             if (!includePublic(decl.is_pub, options)) continue;
             try appendProtocol(&out, allocator, source, decl);
@@ -54,7 +69,7 @@ pub fn renderModule(
     }
 
     var function_count: usize = 0;
-    for (program.functions) |decl| {
+    for (functions) |decl| {
         if (!belongsToModule(decl.module_name, module_name)) continue;
         if (decl.owner != null) continue;
         if (!includePublic(decl.is_pub, options)) continue;
@@ -64,7 +79,7 @@ pub fn renderModule(
     }
 
     var global_count: usize = 0;
-    for (program.globals) |decl| {
+    for (globals) |decl| {
         if (!belongsToModule(decl.module_name, module_name)) continue;
         if (!includePublic(decl.is_pub, options)) continue;
         if (global_count == 0) try out.appendSlice(allocator, "### Globals\n\n");
@@ -77,6 +92,16 @@ pub fn renderModule(
     }
 
     return try out.toOwnedSlice(allocator);
+}
+
+fn sortedByNameToken(comptime T: type, allocator: std.mem.Allocator, items: []const T) ![]T {
+    const sorted = try allocator.dupe(T, items);
+    std.mem.sort(T, sorted, {}, comptime struct {
+        fn less(_: void, left: T, right: T) bool {
+            return left.name_token.offset < right.name_token.offset;
+        }
+    }.less);
+    return sorted;
 }
 
 pub fn renderTypeName(allocator: std.mem.Allocator, ty: ast.TypeName) ![]u8 {
@@ -161,8 +186,10 @@ fn appendStruct(
     try out.print(allocator, "```cyna\n{s}\n```\n\n", .{signature.items});
     if (decl.doc) |span| try appendDoc(out, allocator, source, span);
 
+    const fields = try sortedByNameToken(ast.FieldDecl, allocator, decl.fields);
+    defer allocator.free(fields);
     var field_count: usize = 0;
-    for (decl.fields) |field| {
+    for (fields) |field| {
         if (!includePublic(field.is_pub, options)) continue;
         if (field_count == 0) try out.appendSlice(allocator, "**Fields**\n\n");
         field_count += 1;
@@ -177,8 +204,10 @@ fn appendStruct(
     }
     if (field_count != 0) try out.append(allocator, '\n');
 
+    const methods = try sortedByNameToken(ast.Function, allocator, decl.methods);
+    defer allocator.free(methods);
     var method_count: usize = 0;
-    for (decl.methods) |method| {
+    for (methods) |method| {
         if (!includePublic(method.is_pub, options)) continue;
         if (method_count == 0) try out.appendSlice(allocator, "**Methods**\n\n");
         method_count += 1;
@@ -200,7 +229,9 @@ fn appendEnum(
         try out.print(allocator, "```cyna\n{s}{s} {s}\n```\n\n", .{ if (decl.is_pub) "pub " else "", keyword, decl.name });
     }
     if (decl.doc) |span| try appendDoc(out, allocator, source, span);
-    for (decl.cases) |case_decl| {
+    const cases = try sortedByNameToken(ast.EnumCase, allocator, decl.cases);
+    defer allocator.free(cases);
+    for (cases) |case_decl| {
         if (case_decl.value) |value| {
             try out.print(allocator, "- `{s} = {d}`\n", .{ case_decl.name, value });
         } else {
@@ -241,7 +272,9 @@ fn appendUnion(
         });
     }
     if (decl.doc) |span| try appendDoc(out, allocator, source, span);
-    for (decl.fields) |field| {
+    const fields = try sortedByNameToken(ast.UnionField, allocator, decl.fields);
+    defer allocator.free(fields);
+    for (fields) |field| {
         if (field.type_name) |ty| {
             const rendered = try renderTypeName(allocator, ty);
             defer allocator.free(rendered);
@@ -267,7 +300,9 @@ fn appendProtocol(
     try out.print(allocator, "#### `{s}`\n\n", .{decl.name});
     try out.print(allocator, "```cyna\n{s}protocol {s}\n```\n\n", .{ if (decl.is_pub) "pub " else "", decl.name });
     if (decl.doc) |span| try appendDoc(out, allocator, source, span);
-    for (decl.associated_types) |associated| {
+    const associated_types = try sortedByNameToken(ast.AssociatedTypeDecl, allocator, decl.associated_types);
+    defer allocator.free(associated_types);
+    for (associated_types) |associated| {
         try out.print(allocator, "- `type {s};`\n", .{associated.name});
         if (associated.doc) |span| {
             const doc = try doc_comments.render(allocator, source, span);
@@ -275,7 +310,9 @@ fn appendProtocol(
             if (doc.len != 0) try out.print(allocator, "  {s}\n", .{doc});
         }
     }
-    for (decl.methods) |method| try appendProtocolMethod(out, allocator, source, decl.name, method);
+    const methods = try sortedByNameToken(ast.ProtocolMethod, allocator, decl.methods);
+    defer allocator.free(methods);
+    for (methods) |method| try appendProtocolMethod(out, allocator, source, decl.name, method);
     if (decl.associated_types.len != 0 or decl.methods.len != 0) try out.append(allocator, '\n');
 }
 

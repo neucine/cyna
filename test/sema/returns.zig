@@ -1,5 +1,7 @@
 const std = @import("std");
 const helpers = @import("../helpers.zig");
+const compiler = @import("cyna").compiler;
+const compat = @import("cyna").compat;
 
 test "concise switch arms can throw or return" {
     const source =
@@ -63,7 +65,16 @@ test "inline test owned catch return has a checked return identity" {
         \\    assert(value == "hi");
         \\}
     ;
-    try helpers.expectSemanticSuccess(std.testing.allocator, "owned_catch.test.cy", source);
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "owned_catch.test.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "owned_catch.test.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgramWithRootSourceOptions(allocator, root_path, null, .{ .allow_test_root = true });
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "owned_catch.test.cy", loaded.program);
+    defer module.deinit(allocator);
 }
 
 test "anonymous function owned return uses its generated declaration" {

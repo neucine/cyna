@@ -213,7 +213,7 @@ static wchar_t *cyna_std_fs_ordinary_windows_path(const wchar_t *path) {
     }
 
     const size_t suffix_len = wcslen(suffix);
-    wchar_t *ordinary = (wchar_t *)cyna_runtime_tracked_alloc_site(
+    wchar_t *ordinary = (wchar_t *)cyna_rt_tracked_alloc_site(
         (prefix_len + suffix_len + 1u) * sizeof(wchar_t),
         __FILE__,
         __LINE__,
@@ -241,7 +241,7 @@ static CynaString cyna_std_fs_windows_path_string(const wchar_t *path) {
         NULL
     );
     if (byte_len <= 0) return cyna_string_make_static("", 0);
-    CynaString out = cyna_runtime_string_new_uninit(byte_len);
+    CynaString out = cyna_rt_string_new_uninit(byte_len);
     if (WideCharToMultiByte(
             CP_UTF8,
             WC_ERR_INVALID_CHARS,
@@ -261,7 +261,7 @@ static CynaString cyna_std_fs_windows_path_string(const wchar_t *path) {
 
 static char *cyna_path_buf(CynaString path) {
     const int64_t len = cyna_string_logical_len(path);
-    char *buf = (char *)cyna_runtime_tracked_alloc_site((size_t)len + 1u, __FILE__, __LINE__, "std.fs.path_buf");
+    char *buf = (char *)cyna_rt_tracked_alloc_site((size_t)len + 1u, __FILE__, __LINE__, "std.fs.path_buf");
     if (buf == NULL) return NULL;
     memcpy(buf, path.ptr, (size_t)len);
     buf[len] = '\0';
@@ -288,7 +288,7 @@ CynaResultVoidFsError cyna_std_fs_remove_file_raw(CynaString path) {
     if (buffer == NULL) return cyna_std_fs_result_void_err(CYNA_FS_IO_ERROR);
     const int removed = unlink(buffer);
     const int unlink_errno = removed == 0 ? 0 : errno;
-    cyna_runtime_tracked_free(buffer);
+    cyna_rt_tracked_free(buffer);
     if (removed != 0) return cyna_std_fs_result_void_err(cyna_map_fs_errno(unlink_errno));
 #endif
     return cyna_std_fs_result_void_ok();
@@ -337,54 +337,54 @@ CynaResultVoidFsError cyna_std_fs_rename_raw(CynaString from, CynaString to) {
     char *source = cyna_path_buf(from);
     char *destination = cyna_path_buf(to);
     if (source == NULL || destination == NULL) {
-        cyna_runtime_tracked_free(source);
-        cyna_runtime_tracked_free(destination);
+        cyna_rt_tracked_free(source);
+        cyna_rt_tracked_free(destination);
         return cyna_std_fs_result_void_err(CYNA_FS_IO_ERROR);
     }
     struct stat source_stat;
     if (lstat(source, &source_stat) != 0) {
         const CynaFsError err = cyna_map_fs_errno(errno);
-        cyna_runtime_tracked_free(source);
-        cyna_runtime_tracked_free(destination);
+        cyna_rt_tracked_free(source);
+        cyna_rt_tracked_free(destination);
         return cyna_std_fs_result_void_err(err);
     }
     struct stat dest_stat;
     if (lstat(destination, &dest_stat) == 0) {
         if (S_ISDIR(dest_stat.st_mode)) {
-            cyna_runtime_tracked_free(source);
-            cyna_runtime_tracked_free(destination);
+            cyna_rt_tracked_free(source);
+            cyna_rt_tracked_free(destination);
             return cyna_std_fs_result_void_err(CYNA_FS_ALREADY_EXISTS);
         }
     } else if (errno != ENOENT) {
         const CynaFsError err = cyna_map_fs_errno(errno);
-        cyna_runtime_tracked_free(source);
-        cyna_runtime_tracked_free(destination);
+        cyna_rt_tracked_free(source);
+        cyna_rt_tracked_free(destination);
         return cyna_std_fs_result_void_err(err);
     }
     const int moved = rename(source, destination);
     const int rename_errno = moved == 0 ? 0 : errno;
-    cyna_runtime_tracked_free(source);
-    cyna_runtime_tracked_free(destination);
+    cyna_rt_tracked_free(source);
+    cyna_rt_tracked_free(destination);
     if (moved != 0) return cyna_std_fs_result_void_err(cyna_map_fs_errno(rename_errno));
 #endif
     return cyna_std_fs_result_void_ok();
 }
 
 static CynaString cyna_copy_bytes_as_string(const char *ptr, int64_t len) {
-    return cyna_runtime_string_from_host_lossy(ptr, len);
+    return cyna_rt_string_from_host_lossy(ptr, len);
 }
 
 static CynaDense *cyna_new_bytes_dense(int64_t len) {
-    CynaDense *dense = (CynaDense *)cyna_runtime_tracked_alloc_site(sizeof(CynaDense), __FILE__, __LINE__, "std.fs.bytes.dense");
+    CynaDense *dense = (CynaDense *)cyna_rt_tracked_alloc_site(sizeof(CynaDense), __FILE__, __LINE__, "std.fs.bytes.dense");
     if (dense == NULL) return NULL;
     dense->elem_desc = &cyna_desc_u8;
     dense->len = len;
     dense->cap = len;
     dense->data = NULL;
     if (len != 0) {
-        dense->data = (unsigned char *)cyna_runtime_tracked_alloc_site((size_t)len, __FILE__, __LINE__, "std.fs.bytes.data");
+        dense->data = (unsigned char *)cyna_rt_tracked_alloc_site((size_t)len, __FILE__, __LINE__, "std.fs.bytes.data");
         if (dense->data == NULL) {
-            cyna_runtime_tracked_free(dense);
+            cyna_rt_tracked_free(dense);
             return NULL;
         }
     }
@@ -396,7 +396,7 @@ static void cyna_dense_reserve_bytes(CynaDense *dense, int64_t want) {
     int64_t next = dense->cap == 0 ? 4 : dense->cap;
     const int64_t elem_size = dense->elem_desc->size;
     while (next < want) next *= 2;
-    dense->data = (unsigned char *)cyna_runtime_tracked_realloc_site(dense->data, (size_t)(next * elem_size), __FILE__, __LINE__, "std.fs.dense.grow");
+    dense->data = (unsigned char *)cyna_rt_tracked_realloc_site(dense->data, (size_t)(next * elem_size), __FILE__, __LINE__, "std.fs.dense.grow");
     if (dense->data == NULL) abort();
     dense->cap = next;
 }
@@ -448,7 +448,7 @@ CynaResultStringFsError cyna_std_fs_canonicalize(CynaString path) {
     DWORD capacity = 256;
     wchar_t *resolved = NULL;
     while (1) {
-        resolved = (wchar_t *)cyna_runtime_tracked_alloc_site(
+        resolved = (wchar_t *)cyna_rt_tracked_alloc_site(
             (size_t)capacity * sizeof(wchar_t),
             __FILE__,
             __LINE__,
@@ -466,12 +466,12 @@ CynaResultStringFsError cyna_std_fs_canonicalize(CynaString path) {
         );
         if (used == 0) {
             const CynaFsError err = cyna_map_fs_win_error(GetLastError());
-            cyna_runtime_tracked_free(resolved);
+            cyna_rt_tracked_free(resolved);
             CloseHandle(handle);
             return cyna_std_fs_result_string_err(err);
         }
         if (used < capacity) break;
-        cyna_runtime_tracked_free(resolved);
+        cyna_rt_tracked_free(resolved);
         resolved = NULL;
         capacity = used + 1u;
     }
@@ -497,8 +497,8 @@ CynaResultStringFsError cyna_std_fs_canonicalize(CynaString path) {
     }
 
     CynaString output = cyna_std_fs_windows_path_string(chosen);
-    if (ordinary != NULL) cyna_runtime_tracked_free(ordinary);
-    cyna_runtime_tracked_free(resolved);
+    if (ordinary != NULL) cyna_rt_tracked_free(ordinary);
+    cyna_rt_tracked_free(resolved);
     CloseHandle(handle);
     if (cyna_string_logical_len(output) == 0) {
         cyna_string_release(output);
@@ -514,15 +514,15 @@ CynaResultStringFsError cyna_std_fs_canonicalize(CynaString path) {
     char resolved[PATH_MAX];
     if (realpath(input_path, resolved) == NULL) {
         const CynaFsError err = cyna_map_fs_errno(errno);
-        cyna_runtime_tracked_free(input_path);
+        cyna_rt_tracked_free(input_path);
         return cyna_std_fs_result_string_err(err);
     }
-    cyna_runtime_tracked_free(input_path);
+    cyna_rt_tracked_free(input_path);
     const size_t resolved_len = strlen(resolved);
-    if (!cyna_runtime_utf8_valid((const unsigned char *)resolved, resolved_len)) {
+    if (!cyna_rt_utf8_valid((const unsigned char *)resolved, resolved_len)) {
         return cyna_std_fs_result_string_err(CYNA_FS_INVALID_PATH);
     }
-    CynaString output = cyna_runtime_string_new_uninit((int64_t)resolved_len);
+    CynaString output = cyna_rt_string_new_uninit((int64_t)resolved_len);
     if (resolved_len != 0) {
         memcpy((char *)output.ptr, resolved, resolved_len);
     }
@@ -723,7 +723,7 @@ CynaResultRawMetadataFsError cyna_std_fs_metadata_raw(CynaString path, bool foll
     struct stat status;
     const int queried = follow_symlinks ? stat(buffer, &status) : lstat(buffer, &status);
     const int query_errno = queried == 0 ? 0 : errno;
-    cyna_runtime_tracked_free(buffer);
+    cyna_rt_tracked_free(buffer);
     if (queried != 0) return cyna_std_fs_result_metadata_err(cyna_map_fs_errno(query_errno));
     return cyna_std_fs_metadata_from_stat(&status);
 #endif
@@ -783,7 +783,7 @@ CynaResultVoidFsError cyna_std_fs_set_permissions_raw(
     if (buffer == NULL) return cyna_std_fs_result_void_err(CYNA_FS_IO_ERROR);
     const int applied = chmod(buffer, (mode_t)(unix_mode & 07777u));
     const int apply_errno = applied == 0 ? 0 : errno;
-    cyna_runtime_tracked_free(buffer);
+    cyna_rt_tracked_free(buffer);
     if (applied != 0) return cyna_std_fs_result_void_err(cyna_map_fs_errno(apply_errno));
 #endif
     return cyna_std_fs_result_void_ok();
@@ -1006,65 +1006,65 @@ static CynaResultU64FsError cyna_std_fs_copy_posix(
     char *source_path = cyna_path_buf(from);
     char *destination_path = cyna_path_buf(to);
     if (source_path == NULL || destination_path == NULL) {
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_IO_ERROR);
     }
 
     const CynaFsError destination_state = cyna_std_fs_copy_destination_state(destination_path);
     if (destination_state == CYNA_FS_IS_DIRECTORY) {
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_IS_DIRECTORY);
     }
     if (destination_state == CYNA_FS_ALREADY_EXISTS && !replace) {
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_ALREADY_EXISTS);
     }
     if (destination_state != CYNA_FS_NOT_FOUND && destination_state != CYNA_FS_ALREADY_EXISTS) {
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(destination_state);
     }
 
     struct stat source_status;
     if (stat(source_path, &source_status) != 0) {
         const CynaFsError err = cyna_map_fs_errno(errno);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(err);
     }
     if (S_ISDIR(source_status.st_mode)) {
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_IS_DIRECTORY);
     }
     if (!S_ISREG(source_status.st_mode)) {
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_NOT_REGULAR_FILE);
     }
 
     const int source_fd = open(source_path, O_RDONLY);
     if (source_fd < 0) {
         const CynaFsError err = cyna_map_fs_errno(errno);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(err);
     }
     struct stat opened_source;
     if (fstat(source_fd, &opened_source) != 0) {
         const CynaFsError err = cyna_map_fs_errno(errno);
         close(source_fd);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(err);
     }
     if (!S_ISREG(opened_source.st_mode)) {
         close(source_fd);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_NOT_REGULAR_FILE);
     }
 
@@ -1073,11 +1073,11 @@ static CynaResultU64FsError cyna_std_fs_copy_posix(
     int output_fd = -1;
     if (replace) {
         size_t capacity = strlen(destination_path) + 32u;
-        output_path = (char *)cyna_runtime_tracked_alloc_site(capacity, __FILE__, __LINE__, "std.fs.copy.temp_path");
+        output_path = (char *)cyna_rt_tracked_alloc_site(capacity, __FILE__, __LINE__, "std.fs.copy.temp_path");
         if (output_path != NULL) {
             const int written = snprintf(output_path, capacity, "%s.cyna-copy-XXXXXX", destination_path);
             if (written < 0 || (size_t)written >= capacity) {
-                cyna_runtime_tracked_free(output_path);
+                cyna_rt_tracked_free(output_path);
                 output_path = NULL;
             } else {
                 output_fd = mkstemp(output_path);
@@ -1099,9 +1099,9 @@ static CynaResultU64FsError cyna_std_fs_copy_posix(
             err = cyna_map_fs_errno(output_errno);
         }
         close(source_fd);
-        if (owns_output_path) cyna_runtime_tracked_free(output_path);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        if (owns_output_path) cyna_rt_tracked_free(output_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(err);
     }
     struct stat owned_output;
@@ -1109,9 +1109,9 @@ static CynaResultU64FsError cyna_std_fs_copy_posix(
         close(output_fd);
         unlink(output_path);
         close(source_fd);
-        if (owns_output_path) cyna_runtime_tracked_free(output_path);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        if (owns_output_path) cyna_rt_tracked_free(output_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(CYNA_FS_IO_ERROR);
     }
 
@@ -1150,14 +1150,14 @@ static CynaResultU64FsError cyna_std_fs_copy_posix(
     }
     if (failure != CYNA_FS_NOT_FOUND) {
         cyna_std_fs_copy_cleanup(output_path, &owned_output, -1);
-        if (owns_output_path) cyna_runtime_tracked_free(output_path);
-        cyna_runtime_tracked_free(source_path);
-        cyna_runtime_tracked_free(destination_path);
+        if (owns_output_path) cyna_rt_tracked_free(output_path);
+        cyna_rt_tracked_free(source_path);
+        cyna_rt_tracked_free(destination_path);
         return cyna_std_fs_result_u64_err(failure);
     }
-    if (owns_output_path) cyna_runtime_tracked_free(output_path);
-    cyna_runtime_tracked_free(source_path);
-    cyna_runtime_tracked_free(destination_path);
+    if (owns_output_path) cyna_rt_tracked_free(output_path);
+    cyna_rt_tracked_free(source_path);
+    cyna_rt_tracked_free(destination_path);
     return cyna_std_fs_result_u64_ok(copied);
 }
 #endif
@@ -1307,7 +1307,7 @@ CynaResultHandleFsError cyna_std_fs_file_open_raw(CynaString path, uint8_t mode)
     flags |= _O_BINARY;
     const int fd = _open(path_buf, flags, _S_IREAD | _S_IWRITE);
     const int saved_errno = errno;
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (fd < 0) return cyna_std_fs_result_handle_err(cyna_map_fs_errno(saved_errno));
     FILE *file = _fdopen(fd, file_mode);
     const int fdopen_errno = errno;
@@ -1318,7 +1318,7 @@ CynaResultHandleFsError cyna_std_fs_file_open_raw(CynaString path, uint8_t mode)
 #else
     const int fd = open(path_buf, flags, 0666);
     const int saved_errno = errno;
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (fd < 0) return cyna_std_fs_result_handle_err(cyna_map_fs_errno(saved_errno));
     FILE *file = fdopen(fd, file_mode);
     const int fdopen_errno = errno;
@@ -1412,7 +1412,7 @@ CynaResultStringFsError cyna_std_fs_read_file(CynaString path) {
     if (path_buf == NULL) return cyna_std_fs_result_string_err(CYNA_FS_IO_ERROR);
 
     FILE *file = fopen(path_buf, "rb");
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (file == NULL) return cyna_std_fs_result_string_err(cyna_map_fs_errno(errno));
 
     if (fseek(file, 0, SEEK_END) != 0) {
@@ -1430,7 +1430,7 @@ CynaResultStringFsError cyna_std_fs_read_file(CynaString path) {
     }
 
     int64_t size = (int64_t)size_long;
-    CynaString value = cyna_runtime_string_new_uninit(size);
+    CynaString value = cyna_rt_string_new_uninit(size);
     if (size != 0) {
         size_t read = fread((char *)value.ptr, 1, (size_t)size, file);
         if (read != (size_t)size) {
@@ -1440,7 +1440,7 @@ CynaResultStringFsError cyna_std_fs_read_file(CynaString path) {
         }
     }
     fclose(file);
-    if (!cyna_runtime_utf8_valid((const unsigned char *)value.ptr, (size_t)size)) {
+    if (!cyna_rt_utf8_valid((const unsigned char *)value.ptr, (size_t)size)) {
         cyna_string_release(value);
         return cyna_std_fs_result_string_err(CYNA_FS_INVALID_UTF8);
     }
@@ -1453,7 +1453,7 @@ CynaResultBytesFsError cyna_std_fs_read_bytes(CynaString path) {
     if (path_buf == NULL) return cyna_std_fs_result_bytes_err(CYNA_FS_IO_ERROR);
 
     FILE *file = fopen(path_buf, "rb");
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (file == NULL) return cyna_std_fs_result_bytes_err(cyna_map_fs_errno(errno));
 
     if (fseek(file, 0, SEEK_END) != 0) {
@@ -1478,8 +1478,8 @@ CynaResultBytesFsError cyna_std_fs_read_bytes(CynaString path) {
     }
     if (size != 0) {
         if (fread(dense->data, 1, (size_t)size, file) != (size_t)size) {
-            cyna_runtime_tracked_free(dense->data);
-            cyna_runtime_tracked_free(dense);
+            cyna_rt_tracked_free(dense->data);
+            cyna_rt_tracked_free(dense);
             fclose(file);
             return cyna_std_fs_result_bytes_err(CYNA_FS_IO_ERROR);
         }
@@ -1494,7 +1494,7 @@ CynaResultVoidFsError cyna_std_fs_write_bytes_raw(CynaString path, CynaBytes dat
     if (path_buf == NULL) return cyna_std_fs_result_void_err(CYNA_FS_IO_ERROR);
 
     FILE *file = fopen(path_buf, "wb");
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (file == NULL) return cyna_std_fs_result_void_err(cyna_map_fs_errno(errno));
     if (data.len != 0) {
         if (fwrite(data.ptr, 1, (size_t)data.len, file) != (size_t)data.len) {
@@ -1516,7 +1516,7 @@ int32_t cyna_std_fs_exists_status(CynaString path) {
     int rc = access(path_buf, F_OK);
 #endif
     int err = errno;
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (rc == 0) return 1;
     if (err == ENOENT) return 0;
     switch (cyna_map_fs_errno(err)) {
@@ -1606,7 +1606,7 @@ CynaResultVoidFsError cyna_std_fs_make_dir_raw(CynaString path, bool recursive) 
     const int err = recursive
         ? cyna_std_fs_make_dir_recursive(path_buf)
         : cyna_std_fs_make_dir_one(path_buf);
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (err == 0) return cyna_std_fs_result_void_ok();
     return cyna_std_fs_result_void_err(cyna_map_fs_errno(err));
 }
@@ -1722,7 +1722,7 @@ CynaResultVoidFsError cyna_std_fs_remove_dir_raw(CynaString path, bool recursive
         err = rmdir(path_buf) == 0 ? 0 : errno;
 #endif
     }
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     if (err == 0) return cyna_std_fs_result_void_ok();
     return cyna_std_fs_result_void_err(cyna_map_fs_errno(err));
 }
@@ -1782,7 +1782,7 @@ CynaResultHandleFsError cyna_std_fs_open_dir(CynaString path) {
     cyna_string_release(path);
     if (path_buf == NULL) return cyna_std_fs_result_handle_err(CYNA_FS_IO_ERROR);
     const CynaResultHandleFsError result = cyna_std_fs_open_dir_buf(path_buf);
-    cyna_runtime_tracked_free(path_buf);
+    cyna_rt_tracked_free(path_buf);
     return result;
 }
 
@@ -1960,14 +1960,14 @@ CynaResultHandleFsError cyna_std_fs_walk_open_raw(CynaString path) {
 
     CynaWalker *walker = (CynaWalker *)calloc(1u, sizeof(CynaWalker));
     if (walker == NULL) {
-        cyna_runtime_tracked_free(root_path);
+        cyna_rt_tracked_free(root_path);
         return cyna_std_fs_result_handle_err(CYNA_FS_IO_ERROR);
     }
     walker->root_path = cyna_std_fs_walk_dup(root_path);
     walker->root_kind = metadata.ok.kind;
     walker->root_pending = 1;
     if (walker->root_path == NULL) {
-        cyna_runtime_tracked_free(root_path);
+        cyna_rt_tracked_free(root_path);
         free(walker);
         return cyna_std_fs_result_handle_err(CYNA_FS_IO_ERROR);
     }
@@ -1975,7 +1975,7 @@ CynaResultHandleFsError cyna_std_fs_walk_open_raw(CynaString path) {
     if (metadata.ok.kind == 1) {
         char *frame_path = cyna_std_fs_walk_dup(root_path);
         if (frame_path == NULL) {
-            cyna_runtime_tracked_free(root_path);
+            cyna_rt_tracked_free(root_path);
             free(walker->root_path);
             free(walker);
             return cyna_std_fs_result_handle_err(CYNA_FS_IO_ERROR);
@@ -1983,14 +1983,14 @@ CynaResultHandleFsError cyna_std_fs_walk_open_raw(CynaString path) {
         const CynaFsError pushed = cyna_std_fs_walk_push_frame(walker, frame_path);
         if (pushed != CYNA_FS_NOT_FOUND) {
             free(frame_path);
-            cyna_runtime_tracked_free(root_path);
+            cyna_rt_tracked_free(root_path);
             free(walker->root_path);
             free(walker);
             return cyna_std_fs_result_handle_err(pushed);
         }
     }
 
-    cyna_runtime_tracked_free(root_path);
+    cyna_rt_tracked_free(root_path);
     return cyna_std_fs_result_handle_ok((size_t)(uintptr_t)walker);
 }
 

@@ -23,6 +23,7 @@ DOC_PAGES = {
     "CONCURRENCY": "concurrency",
     "SEMANTICS": "semantics",
     "RUNTIME": "runtime",
+    "std_runtime": "std-runtime",
     "STD_RUNTIME_API": "std-runtime-api",
     "PHILOSOPHY": "philosophy",
     "STATUS": "status",
@@ -55,7 +56,6 @@ API_PAGES = {
     "THREAD": "std-thread",
     "SYNC": "std-sync",
     "OWN": "std-own",
-    "RUNTIME_BOUNDARY": "std-runtime-boundary",
 }
 
 SEMVER_PATTERN = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"

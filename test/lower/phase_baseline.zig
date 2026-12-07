@@ -24,11 +24,14 @@ test "checked origin scalar operators and interpolation use typed children" {
         \\    return value;
         \\}
     ;
-    const tokens = try lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try parser.parse(allocator, "scalar_origin.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try sema.buildSir(allocator, "scalar_origin.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try sema.buildSir(allocator, root_path, loaded.program);
     defer module.deinit(allocator);
     const types = if (module.canonical_types) |*value| value else return error.TestUnexpectedResult;
     const adapter = generic_origins.TypeAdapter{ .types = types };
@@ -87,8 +90,14 @@ test "checked origin scalar operators and interpolation use typed children" {
     try std.testing.expectError(error.IncorrectResultType, invalid_literal.run(&store));
 
     const formatted_return = formatted.body[0].@"return" orelse return error.TestUnexpectedResult;
-    try std.testing.expect(formatted_return.* == .interpolated_string);
-    const hole = for (formatted_return.interpolated_string) |part| switch (part) {
+    const interpolated = if (formatted_return.* == .call) blk: {
+        const call = formatted_return.call;
+        try std.testing.expectEqual(compiler.intrinsics.Id.interpolate, call.intrinsic_id.?);
+        try std.testing.expectEqual(@as(usize, 1), call.args.len);
+        try std.testing.expect(call.args[0].value.* == .interpolated_string);
+        break :blk call.args[0].value;
+    } else if (formatted_return.* == .interpolated_string) formatted_return else return error.TestUnexpectedResult;
+    const hole = for (interpolated.interpolated_string) |part| switch (part) {
         .value => |value| break value.expr,
         .literal => continue,
     } else return error.TestUnexpectedResult;
@@ -2874,13 +2883,13 @@ test "representative LLVM artifact remains stable" {
         \\
         \\declare void @llvm.trap()
         \\declare void @cyna_trace_release_abi(ptr, ptr)
-        \\declare void @cyna_assert_fail()
-        \\declare void @cyna_runtime_assertion_fail()
-        \\declare void @cyna_runtime_bounds_fail(i64, i64)
-        \\declare void @cyna_runtime_capacity_fail(i64, i64)
-        \\declare ptr @cyna_runtime_tracked_alloc(i64)
-        \\declare ptr @cyna_runtime_tracked_alloc_site(i64, ptr, i64, ptr)
-        \\declare void @cyna_runtime_tracked_free(ptr)
+        \\declare void @cyna_rt_assert_fail()
+        \\declare void @cyna_rt_assertion_fail()
+        \\declare void @cyna_rt_bounds_fail(i64, i64)
+        \\declare void @cyna_rt_capacity_fail(i64, i64)
+        \\declare ptr @cyna_rt_tracked_alloc(i64)
+        \\declare ptr @cyna_rt_tracked_alloc_site(i64, ptr, i64, ptr)
+        \\declare void @cyna_rt_tracked_free(ptr)
         \\define i32 @main() !dbg !5 {
         \\bb0_bb0:
         \\  call void asm sideeffect "", ""(), !dbg !6
@@ -3884,7 +3893,7 @@ test "checked concurrency payload transfers reject corrupted identity and payloa
         const value_type = node.task_result_take.value_type_id;
         node.task_result_take.intrinsic_id = null;
         try std.testing.expectError(error.MissingIntrinsicIdentity, runVariant(&probe, &store, task_join, body));
-        node.task_result_take.intrinsic_id = .std_task_result_take_impl;
+        node.task_result_take.intrinsic_id = .task_result_take;
         node.task_result_take.value_type_id = null;
         try std.testing.expectError(error.MissingCallResult, runVariant(&probe, &store, task_join, body));
         node.task_result_take.value_type_id = value_type;

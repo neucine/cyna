@@ -245,54 +245,21 @@ extern c fn thread_id_equals(lhs: ThreadId, rhs: ThreadId): bool;
 extern c fn join(thread: Thread): ThreadOpRaw;
 extern c fn detach(thread: Thread): ThreadOpRaw;
 
-fn group_spawn_impl<T, R>(group_raw: c_ulong, entry: fn (T): R, input: T): TaskSpawnRaw {
-    const ignored_group = group_raw;
-    const ignored_entry = entry;
-    const ignored_input = input;
-    return TaskSpawnRaw {
-        status: TaskStatus.invalid,
-        handle: TaskHandle {
-            raw: 0
-        }
-    };
-}
+@intrinsic("task_group_spawn")
+fn group_spawn_impl<T, R>(group_raw: c_ulong, entry: fn (T): R, input: T): TaskSpawnRaw;
 
-fn group_spawn_context_impl<T, R>(group_raw: c_ulong, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw {
-    const ignored_group = group_raw;
-    const ignored_entry = entry;
-    const ignored_input = input;
-    return TaskSpawnRaw {
-        status: TaskStatus.invalid,
-        handle: TaskHandle {
-            raw: 0
-        }
-    };
-}
+@intrinsic("task_group_spawn_context")
+fn group_spawn_context_impl<T, R>(group_raw: c_ulong, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw;
 
-fn task_context_spawn_impl<T, R>(context_raw: *c_void, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw {
-    const ignored_context = context_raw;
-    const ignored_entry = entry;
-    const ignored_input = input;
-    return TaskSpawnRaw {
-        status: TaskStatus.invalid,
-        handle: TaskHandle {
-            raw: 0
-        }
-    };
-}
+@intrinsic("task_context_spawn")
+fn task_context_spawn_impl<T, R>(context_raw: *c_void, entry: fn (&TaskContext, T): R, input: T): TaskSpawnRaw;
 
-fn task_result_take_impl<R>(task: Task<R>, result: *c_void): R ! TaskStatus {
-    const ignored_task = task;
-    const ignored = result;
-    throw TaskStatus.invalid;
-}
+@intrinsic("task_result_take")
+fn task_result_take_impl<R>(task: Task<R>, result: *c_void): R ! TaskStatus;
 
 pub fn current_id(): ThreadId {
     return current_id_raw();
 }
 
-pub fn spawn<T>(entry: fn (T): void, value: T): Thread ! ThreadError {
-    const ignored_entry = entry;
-    const ignored_value = value;
-    return unsupported();
-}
+@intrinsic("spawn")
+pub fn spawn<T>(entry: fn (T): void, value: T): Thread ! ThreadError;

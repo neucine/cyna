@@ -69,14 +69,12 @@ impl<T> Arc<T>: Clone {
     }
 }
 
-fn arc<T>(value: T): Arc<T> {
-    const ignored_value = value;
-    return Arc<T> {
-        handle: ArcHandle {
-            raw: 0
-        }
-    };
+pub fn arc<T>(value: T): Arc<T> {
+    return arc_new(value);
 }
+
+@intrinsic("arc_new")
+fn arc_new<T>(value: T): Arc<T>;
 
 @abi("c")
 @link.import ("cyna_std_sync_arc_new_boxed")

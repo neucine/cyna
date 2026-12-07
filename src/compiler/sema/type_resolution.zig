@@ -12,6 +12,7 @@ const language_contracts = @import("../language_contracts.zig");
 const protocols = @import("protocols.zig");
 const sir = @import("sir.zig");
 const intrinsics = @import("../intrinsics.zig");
+const builtin = @import("../builtin.zig");
 
 pub const Error = error{ SemanticFailed, OutOfMemory };
 
@@ -518,8 +519,8 @@ pub fn isFixedWidthIntegerName(name: []const u8) bool {
 }
 
 pub fn isBuiltinTypeName(name: []const u8) bool {
-    for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "isize", "usize", "f32", "f64" }) |builtin| {
-        if (std.mem.eql(u8, name, builtin)) return true;
+    for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "isize", "usize", "f32", "f64" }) |builtin_name| {
+        if (std.mem.eql(u8, name, builtin_name)) return true;
     }
     return isFixedWidthIntegerName(name) or isCAbiScalarTypeName(name);
 }
@@ -2340,7 +2341,7 @@ pub fn typeBuiltinLenMethod(context: Context, type_id: semantic_types.TypeId) ?T
     };
 }
 
-pub fn intrinsicReceiverForType(context: Context, type_id: semantic_types.TypeId) ?intrinsics.Receiver {
+pub fn intrinsicReceiverForType(context: Context, type_id: semantic_types.TypeId) ?builtin.Receiver {
     return switch (typeKind(context, type_id)) {
         .string => .string,
         .dense_array => .sequence,

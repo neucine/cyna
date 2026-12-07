@@ -3670,3 +3670,11 @@ fn with<U>(self: Arc<T>, context: U, action: fn(&T, U): void): SyncStatus
 ```cyna
 fn with_result<U, R>(self: Arc<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
 ```
+
+### Functions
+
+##### `arc`
+
+```cyna
+fn arc<T>(value: T): Arc<T>
+```

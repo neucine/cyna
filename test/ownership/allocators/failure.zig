@@ -4,13 +4,13 @@ const test_exec = @import("../../support.zig");
 
 test "root allocator failure aborts instead of producing a nullable allocation" {
     const llvm_ir =
-        \\declare ptr @cyna_runtime_tracked_alloc(i64)
+        \\declare ptr @cyna_rt_tracked_alloc(i64)
         \\declare void @cyna_test_install_failing_allocator()
         \\
         \\define i64 @main() {
         \\entry:
         \\  call void @cyna_test_install_failing_allocator()
-        \\  %ptr = call ptr @cyna_runtime_tracked_alloc(i64 8)
+        \\  %ptr = call ptr @cyna_rt_tracked_alloc(i64 8)
         \\  ret i64 99
         \\}
     ;
@@ -29,7 +29,7 @@ test "root allocator failure aborts instead of producing a nullable allocation" 
         \\    CynaAllocatorFreeFn free;
         \\} CynaAllocator;
         \\
-        \\extern void cyna_runtime_install_root_allocator(CynaAllocator allocator);
+        \\extern void cyna_rt_install_root_allocator(CynaAllocator allocator);
         \\
         \\static void *fail_alloc(void *ctx, size_t size) {
         \\    (void)ctx;
@@ -50,7 +50,7 @@ test "root allocator failure aborts instead of producing a nullable allocation" 
         \\}
         \\
         \\void cyna_test_install_failing_allocator(void) {
-        \\    cyna_runtime_install_root_allocator((CynaAllocator){
+        \\    cyna_rt_install_root_allocator((CynaAllocator){
         \\        .ctx = NULL,
         \\        .alloc = fail_alloc,
         \\        .realloc = fail_realloc,

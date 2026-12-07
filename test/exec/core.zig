@@ -496,7 +496,7 @@ test "nested if else binds correctly with else if chains" {
 test "native runtime writer receives installed writes" {
     const llvm_ir =
         \\declare void @cyna_std_io_install_stdout_writer(ptr, ptr)
-        \\declare void @cyna_runtime_writer_write(ptr, i64)
+        \\declare void @cyna_rt_writer_write(ptr, i64)
         \\declare void @cyna_std_io_clear_stdout_writer()
         \\declare i64 @cyna_test_sink_write(ptr, i64, ptr)
         \\declare i64 @cyna_test_verify_writer()
@@ -508,9 +508,9 @@ test "native runtime writer receives installed writes" {
         \\entry:
         \\  call void @cyna_std_io_install_stdout_writer(ptr @cyna_test_sink_write, ptr null)
         \\  %msg0_ptr = getelementptr [6 x i8], ptr @msg0, i64 0, i64 0
-        \\  call void @cyna_runtime_writer_write(ptr %msg0_ptr, i64 5)
+        \\  call void @cyna_rt_writer_write(ptr %msg0_ptr, i64 5)
         \\  %msg1_ptr = getelementptr [2 x i8], ptr @msg1, i64 0, i64 0
-        \\  call void @cyna_runtime_writer_write(ptr %msg1_ptr, i64 1)
+        \\  call void @cyna_rt_writer_write(ptr %msg1_ptr, i64 1)
         \\  call void @cyna_std_io_clear_stdout_writer()
         \\  %status = call i64 @cyna_test_verify_writer()
         \\  ret i64 %status
@@ -560,23 +560,23 @@ test "native runtime writer receives installed writes" {
 
 test "native runtime tracked allocations use installed root allocator" {
     const llvm_ir =
-        \\declare void @cyna_runtime_clear_root_allocator()
-        \\declare i1 @cyna_runtime_has_root_allocator()
-        \\declare ptr @cyna_runtime_tracked_alloc(i64)
-        \\declare void @cyna_runtime_tracked_free(ptr)
+        \\declare void @cyna_rt_clear_root_allocator()
+        \\declare i1 @cyna_rt_has_root_allocator()
+        \\declare ptr @cyna_rt_tracked_alloc(i64)
+        \\declare void @cyna_rt_tracked_free(ptr)
         \\declare void @cyna_test_install_allocator()
         \\declare i64 @cyna_test_verify_allocator()
         \\
         \\define i64 @main() {
         \\entry:
-        \\  call void @cyna_runtime_clear_root_allocator()
+        \\  call void @cyna_rt_clear_root_allocator()
         \\  call void @cyna_test_install_allocator()
-        \\  %has = call i1 @cyna_runtime_has_root_allocator()
+        \\  %has = call i1 @cyna_rt_has_root_allocator()
         \\  br i1 %has, label %alloc, label %fail
         \\
         \\alloc:
-        \\  %ptr = call ptr @cyna_runtime_tracked_alloc(i64 8)
-        \\  call void @cyna_runtime_tracked_free(ptr %ptr)
+        \\  %ptr = call ptr @cyna_rt_tracked_alloc(i64 8)
+        \\  call void @cyna_rt_tracked_free(ptr %ptr)
         \\  %status = call i64 @cyna_test_verify_allocator()
         \\  ret i64 %status
         \\
@@ -601,8 +601,8 @@ test "native runtime tracked allocations use installed root allocator" {
         \\    CynaAllocatorFreeFn free;
         \\} CynaAllocator;
         \\
-        \\extern void cyna_runtime_install_root_allocator(CynaAllocator allocator);
-        \\extern uint8_t cyna_runtime_has_root_allocator(void);
+        \\extern void cyna_rt_install_root_allocator(CynaAllocator allocator);
+        \\extern uint8_t cyna_rt_has_root_allocator(void);
         \\
         \\static int64_t cyna_test_alloc_calls = 0;
         \\static int64_t cyna_test_free_calls = 0;
@@ -625,7 +625,7 @@ test "native runtime tracked allocations use installed root allocator" {
         \\}
         \\
         \\void cyna_test_install_allocator(void) {
-        \\    cyna_runtime_install_root_allocator((CynaAllocator){
+        \\    cyna_rt_install_root_allocator((CynaAllocator){
         \\        .ctx = NULL,
         \\        .alloc = cyna_test_alloc,
         \\        .realloc = cyna_test_realloc,
@@ -634,7 +634,7 @@ test "native runtime tracked allocations use installed root allocator" {
         \\}
         \\
         \\int64_t cyna_test_verify_allocator(void) {
-        \\    if (!cyna_runtime_has_root_allocator()) return 1;
+        \\    if (!cyna_rt_has_root_allocator()) return 1;
         \\    if (cyna_test_alloc_calls < 1) return 2;
         \\    if (cyna_test_free_calls < 1) return 3;
         \\    return 0;

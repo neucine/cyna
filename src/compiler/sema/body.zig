@@ -15,12 +15,25 @@ const generic_definition_body_check = generic_origins.definition_body;
 const generic_origins = @import("generic_origins.zig");
 const identity = @import("identity.zig");
 const intrinsics = @import("../intrinsics.zig");
+const builtin = @import("../builtin.zig");
 const language_contracts = @import("../language_contracts.zig");
 const method_use_settlement = generic_origins.method_use;
 const ownership_owner = @import("ownership.zig");
 const semantic_types = @import("types.zig");
 const sir = @import("sir.zig");
 const sir_method_use_ids = generic_origins.method_use;
+
+const NativeDeclarationRef = struct {
+    module_name: []const u8,
+    owner: ?[]const u8,
+    name: []const u8,
+};
+
+const native_share_boxed: NativeDeclarationRef = .{ .module_name = "std.sync", .owner = null, .name = "share_boxed" };
+const native_arc_new_boxed: NativeDeclarationRef = .{ .module_name = "std.own", .owner = null, .name = "arc_new_boxed" };
+const native_thread_spawn_boxed: NativeDeclarationRef = .{ .module_name = "std.thread", .owner = null, .name = "spawn_boxed" };
+const native_task_group_spawn_boxed: NativeDeclarationRef = .{ .module_name = "std.thread", .owner = null, .name = "task_group_spawn_boxed" };
+const native_task_context_spawn_boxed: NativeDeclarationRef = .{ .module_name = "std.thread", .owner = null, .name = "task_context_spawn_boxed" };
 
 /// Field access resolution shared by the body owner and the entry relays that
 /// expose it to other semantic modules.
@@ -77,6 +90,16 @@ pub fn Owner(comptime host: anytype) type {
         const canonicalConstRefTypeId = canonical.constRefType;
         const canonicalRefTypeId = canonical.refType;
         const finalizeAndRecordExprSemantics = host.finalizeAndRecordExprSemantics;
+        fn callableForDecl(context: *SemaContext, maybe_decl_id: ?identity.DeclId) identity.CallableDecl {
+            const decl_id = maybe_decl_id orelse return .source;
+            const registry = if (context.declarations.registry) |*value| value else return .source;
+            const decl = registry.decl(decl_id) orelse return .source;
+            return decl.callable orelse .source;
+        }
+        fn intrinsicForDecl(context: *SemaContext, maybe_decl_id: ?identity.DeclId) ?sir.IntrinsicId {
+            const code = callableForDecl(context, maybe_decl_id).intrinsicCode() orelse return null;
+            return @fromBackingInt(@intCast(code));
+        }
         fn findLocal(locals: []const LocalBinding, needle: []const u8) ?LocalBinding {
             var index = locals.len;
             while (index > 0) {
@@ -1997,8 +2020,12 @@ pub fn Owner(comptime host: anytype) type {
             defer allocator.free(function_hover_name);
             try maybeRecordSemanticHoverFact(context, allocator, path, program, function.module_name, function.name_token, function_hover_name, return_type, .none());
 
+            const decl_id = maybeRegisteredDeclId(context, function.module_name, lowered_owner, lowered_name, .function);
+            const callable = callableForDecl(context, decl_id);
             return .{
-                .decl_id = maybeRegisteredDeclId(context, function.module_name, lowered_owner, lowered_name, .function),
+                .callable = callable,
+                .syntax_role = function.syntax_role,
+                .decl_id = decl_id,
                 .module_name = function.module_name,
                 .owner = lowered_owner,
                 .name = lowered_name,
@@ -3818,11 +3845,11 @@ pub fn Owner(comptime host: anytype) type {
             };
         }
 
-        fn isResourceFromRawInitializer(expr: *ast.Expr) bool {
-            return expr.* == .method_call and
-                expr.method_call.object.* == .name and
-                std.mem.eql(u8, expr.method_call.object.name.text, "resource") and
-                std.mem.eql(u8, expr.method_call.method, "from_raw");
+        fn isOwnedFromRawInitializer(expr: *ast.Expr) bool {
+            return expr.* == .call and
+                expr.call.owner == null and
+                expr.call.subject == null and
+                std.mem.eql(u8, expr.call.callee, "owned_from_raw");
         }
 
         pub fn lowerStmt(
@@ -3880,9 +3907,9 @@ pub fn Owner(comptime host: anytype) type {
                         .message = "binding type annotation declared here",
                     } else null;
                     defer context.function_state.expected_type_origin = saved_expectation_origin;
-                    const saved_resource_from_raw_initializer = context.function_state.resource_from_raw_initializer;
-                    context.function_state.resource_from_raw_initializer = isResourceFromRawInitializer(local.init);
-                    defer context.function_state.resource_from_raw_initializer = saved_resource_from_raw_initializer;
+                    const saved_owned_from_raw_initializer = context.function_state.owned_from_raw_initializer;
+                    context.function_state.owned_from_raw_initializer = isOwnedFromRawInitializer(local.init);
+                    defer context.function_state.owned_from_raw_initializer = saved_owned_from_raw_initializer;
                     const init = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals.items, local.init, local_type_id);
                     errdefer init.expr.destroy(allocator);
                     const final_local_type_id = local_type_id orelse init.type_id;
@@ -5358,7 +5385,7 @@ pub fn Owner(comptime host: anytype) type {
                     .object = object,
                     .index = final_index,
                 } };
-                return withIntrinsic(makeTypedExprFromId(out, lowered_place.type_id), .sparse_take);
+                return withBuiltinMethod(makeTypedExprFromId(out, lowered_place.type_id), .sparse_take);
             }
             defer lowered_place.deinit(allocator);
             if (lowered_place.steps.len == 1) switch (lowered_place.steps[0]) {
@@ -6603,7 +6630,7 @@ pub fn Owner(comptime host: anytype) type {
                     out.* = .{ .string = literal.text };
                     return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string));
                 },
-                .interpolated_string => |interpolated| return lowerInterpolatedString(context, allocator, path, program, current_module, globals, locals, out, interpolated),
+                .interpolated_string => |interpolated| return lowerInterpolateIntrinsic(context, allocator, path, program, current_module, globals, locals, out, interpolated),
                 .bool => |literal| {
                     out.* = .{ .bool = literal.value };
                     return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool));
@@ -8631,7 +8658,7 @@ pub fn Owner(comptime host: anytype) type {
             );
             const owned_args = try args.toOwnedSlice(allocator);
             out.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, lowered_owner, lowered_name),
+                .intrinsic_id = intrinsicForDecl(context, lowered_decl_id),
                 .decl_id = lowered_decl_id,
                 .module_name = method.module_name,
                 .owner = lowered_owner,
@@ -9002,7 +9029,7 @@ pub fn Owner(comptime host: anytype) type {
             const return_type = try resolvedFunctionReturnType(context, path, program, method, concrete.params, concrete.args);
             const owned_args = try args.toOwnedSlice(allocator);
             out.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, concrete.owner, concrete.name),
+                .intrinsic_id = intrinsicForDecl(context, concrete.decl_id),
                 .decl_id = concrete.decl_id,
                 .module_name = method.module_name,
                 .owner = concrete.owner,
@@ -9047,16 +9074,25 @@ pub fn Owner(comptime host: anytype) type {
             expected_type_id: ?semantic_types.TypeId,
         ) SemaError!TypedExpr {
             var call = input_call;
-            if (intrinsics.resolveCall(call.owner, call.callee)) |intrinsic| {
-                if (hasNamedCallArguments(call.args)) {
-                    try rejectNamedCallArguments(context, path, call.args, "built-in calls");
-                    return SemaError.SemanticFailed;
+            const static_builtin_owner: ?[]const u8 = blk: {
+                if (call.owner) |owner| break :blk owner;
+                if (call.subject) |subject| {
+                    if (subject.module_name == null and subject.args.len == 0) break :blk subject.name;
                 }
-                switch (intrinsic) {
-                    .builtin_print, .builtin_println, .builtin_eprint, .builtin_eprintln => return lowerBuiltinPrintCall(context, allocator, path, program, current_module, globals, locals, out, call),
-                    .builtin_assert => return lowerBuiltinAssertCall(context, allocator, path, program, current_module, globals, locals, out, call),
-                    .string_from => return lowerBuiltinStringFromCall(context, allocator, path, program, current_module, globals, locals, out, call),
-                    else => {},
+                break :blk null;
+            };
+            if (static_builtin_owner) |owner| {
+                if (call.protocol_qualifier == null) {
+                    if (builtin.resolveStaticMethod(owner, call.callee)) |method| switch (method.id) {
+                        .string_from => {
+                            if (hasNamedCallArguments(call.args)) {
+                                try rejectNamedCallArguments(context, path, call.args, "built-in calls");
+                                return SemaError.SemanticFailed;
+                            }
+                            return lowerBuiltinStringFromCall(context, allocator, path, program, current_module, globals, locals, out, call);
+                        },
+                        else => {},
+                    };
                 }
             }
             if (call.protocol_qualifier != null) {
@@ -9183,6 +9219,36 @@ pub fn Owner(comptime host: anytype) type {
                 try rejectNamedCallArguments(context, path, call.args, "C ABI calls");
                 return SemaError.SemanticFailed;
             }
+            if (callee.intrinsic_name) |intrinsic_name| {
+                const intrinsic_id = intrinsics.resolveExplicit(intrinsic_name) orelse return SemaError.SemanticFailed;
+                switch (intrinsic_id) {
+                    .builtin_print, .builtin_println, .builtin_eprint, .builtin_eprintln => {
+                        if (hasNamedCallArguments(call.args)) {
+                            try rejectNamedCallArguments(context, path, call.args, "intrinsic calls");
+                            return SemaError.SemanticFailed;
+                        }
+                        return lowerBuiltinPrintCall(context, allocator, path, program, current_module, globals, locals, out, call);
+                    },
+                    .builtin_assert => {
+                        if (hasNamedCallArguments(call.args)) {
+                            try rejectNamedCallArguments(context, path, call.args, "intrinsic calls");
+                            return SemaError.SemanticFailed;
+                        }
+                        return lowerBuiltinAssertCall(context, allocator, path, program, current_module, globals, locals, out, call);
+                    },
+                    .owned_from_raw => {
+                        if (hasNamedCallArguments(call.args)) {
+                            try rejectNamedCallArguments(context, path, call.args, "intrinsic calls");
+                            return SemaError.SemanticFailed;
+                        }
+                        return lowerOwnedFromRawCall(context, allocator, path, program, current_module, globals, locals, out, call);
+                    },
+                    .value_eq, .interpolate_into => {
+                        return lowerExplicitIntrinsicCall(context, allocator, path, program, current_module, globals, locals, out, call, callee);
+                    },
+                    else => {},
+                }
+            }
             var normalized: ?call_normalization.NormalizedCall = null;
             defer if (normalized) |result| result.deinit(allocator);
             var evaluation_order: []const u32 = &.{};
@@ -9219,10 +9285,6 @@ pub fn Owner(comptime host: anytype) type {
             if (callee.type_params.len == 0) {
                 try validateBoundaryCall(context, allocator, path, program, current_module, globals, call, callee, null, null);
             }
-            if (callee.intrinsic_name != null) {
-                return lowerExplicitIntrinsicCall(context, allocator, path, program, current_module, globals, locals, out, call, callee);
-            }
-
             var args: std.ArrayListUnmanaged(sir.CallArg) = .empty;
             errdefer {
                 for (args.items) |arg| arg.deinit(allocator);
@@ -9260,7 +9322,7 @@ pub fn Owner(comptime host: anytype) type {
                 const return_type = try resolvedFunctionReturnType(context, path, program, callee, context.function_state.current_generic_params, context.function_state.current_generic_args);
                 const owned_args = try args.toOwnedSlice(allocator);
                 out.* = .{ .call = .{
-                    .intrinsic_id = intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name),
+                    .intrinsic_id = intrinsicForDecl(context, resolved_callee.id),
                     .decl_id = resolved_callee.id,
                     .module_name = callee.module_name,
                     .owner = call.owner,
@@ -9281,7 +9343,7 @@ pub fn Owner(comptime host: anytype) type {
                 );
             }
 
-            if (intrinsics.resolveCall(call.owner, call.callee)) |intrinsic| {
+            if (intrinsicForDecl(context, resolved_callee.id)) |intrinsic| {
                 if (concurrency.contractForIntrinsic(intrinsic)) |contract| {
                     const resolved_args = if (call.type_args.len != 0)
                         try resolveExplicitGenericArgs(context, path, program, current_module, callee, call.type_args)
@@ -9500,7 +9562,7 @@ pub fn Owner(comptime host: anytype) type {
 
             const owned_args = try args.toOwnedSlice(allocator);
             out.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name),
+                .intrinsic_id = intrinsicForDecl(context, resolved_callee.id),
                 .decl_id = maybeRegisteredDeclId(context, concrete.module_name, concrete.owner, concrete.name, .function),
                 .module_name = concrete.module_name,
                 .owner = concrete.owner,
@@ -9540,6 +9602,9 @@ pub fn Owner(comptime host: anytype) type {
                 return SemaError.SemanticFailed;
             }
             const intrinsic_id = intrinsics.resolveExplicit(callee.intrinsic_name.?) orelse return SemaError.SemanticFailed;
+            if (intrinsic_id == .interpolate_into) {
+                return lowerFmtInterpolateIntoIntrinsic(context, allocator, path, program, current_module, globals, locals, out, call, callee);
+            }
             switch (intrinsic_id) {
                 .value_eq => {},
                 else => unreachable,
@@ -9578,6 +9643,50 @@ pub fn Owner(comptime host: anytype) type {
                 .right = right,
             } };
             return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool));
+        }
+
+        fn lowerFmtInterpolateIntoIntrinsic(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            callee: ast.Function,
+        ) SemaError!TypedExpr {
+            if (call.type_args.len != 0 or call.args.len != 2 or call.args[1].value.* != .interpolated_string) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "interpolate_into intrinsic expects a destination and one interpolated string", .{});
+                return SemaError.SemanticFailed;
+            }
+            const dest_type = try parseCanonicalType(context, path, program, callee.module_name, callee.params[0].type_name);
+            const dest = try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.args[0].value, dest_type);
+            errdefer dest.expr.destroy(allocator);
+            try expectType(context, path, firstExprToken(call.args[0].value), dest_type, dest.type_id);
+            const literal_out = try allocator.create(sir.Expr);
+            literal_out.* = .none;
+            errdefer literal_out.destroy(allocator);
+            var literal = try lowerInterpolatedString(context, allocator, path, program, current_module, globals, locals, literal_out, call.args[1].value.interpolated_string);
+            errdefer literal.expr.destroy(allocator);
+            try finalizeAndRecordExprSemantics(context, path, program, current_module, &literal);
+            const resolved = findAstFunctionExact(context, program, callee.module_name, callee.owner, callee.name) orelse return SemaError.SemanticFailed;
+            const args = try allocator.alloc(sir.CallArg, 2);
+            errdefer allocator.free(args);
+            args[0] = .{ .value = dest.expr };
+            args[1] = .{ .value = literal.expr };
+            out.* = .{ .call = .{
+                .intrinsic_id = .interpolate_into,
+                .decl_id = resolved.id,
+                .module_name = callee.module_name,
+                .owner = callee.owner,
+                .callee = callee.name,
+                .args = args,
+            } };
+            const return_type = try parseCanonicalType(context, path, program, callee.module_name, callee.return_type orelse return SemaError.SemanticFailed);
+            try attachCheckedCallUse(context, out, return_type, context.function_state.active_source_decl_id, call.callee_token.offset);
+            return makeTypedExprFromId(out, return_type);
         }
 
         pub fn lowerIndirectCall(
@@ -9803,7 +9912,61 @@ pub fn Owner(comptime host: anytype) type {
             const error_decl_id = maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "Utf8Error", .@"enum") orelse return error.SemanticFailed;
             const error_type = try canonicalNominalTypeId(context, .@"enum", error_decl_id, null);
             const result_type = try canonicalResultTypeId(context, try canonicalPrimitiveTypeId(context, .string), error_type);
-            return withIntrinsic(makeTypedExprFromId(out, result_type), .string_from);
+            return withBuiltinMethod(makeTypedExprFromId(out, result_type), .string_from);
+        }
+
+        pub fn lowerOwnedFromRawCall(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+        ) SemaError!TypedExpr {
+            const initializing_local = context.function_state.owned_from_raw_initializer;
+            if (!initializing_local) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "owned_from_raw must directly initialize an owning local", .{});
+                return SemaError.SemanticFailed;
+            }
+            context.function_state.owned_from_raw_initializer = false;
+            defer context.function_state.owned_from_raw_initializer = initializing_local;
+            if (call.type_args.len != 0) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "owned_from_raw does not accept explicit type arguments", .{});
+                return SemaError.SemanticFailed;
+            }
+            if (call.args.len != 1) {
+                try context.diagnostic_context.emitToken(path, call.callee_token, "owned_from_raw expects one raw pointer", .{});
+                return SemaError.SemanticFailed;
+            }
+            const raw = try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.args[0].value, null);
+            errdefer raw.expr.destroy(allocator);
+            const raw_type = canonicalTypeNode(context, raw.type_id).*;
+            if (raw_type != .raw) {
+                try context.diagnostic_context.emitToken(path, firstExprToken(call.args[0].value), "owned_from_raw expects a non-optional `*T` raw pointer", .{});
+                return SemaError.SemanticFailed;
+            }
+            const pointee = raw_type.raw.target;
+            if (canonicalTypeKind(context, pointee) == .function or
+                canonicalTypeKind(context, pointee) == .arrow_callable)
+            {
+                try context.diagnostic_context.emitToken(path, firstExprToken(call.args[0].value), "owned_from_raw cannot reconstruct a callable value", .{});
+                return SemaError.SemanticFailed;
+            }
+            if (call.args[0].value.* == .name) {
+                try markLocalHandedOff(context, path, @constCast(locals), call.args[0].value.name);
+            }
+            out.* = .{ .from_raw = .{
+                .expr = raw.expr,
+                .is_volatile = raw_type.raw.is_volatile,
+            } };
+            const owned_type = try canonicalOwnedTypeId(context, pointee);
+            return withIntrinsic(
+                try makeTypedExprWithProvenance(context, out, owned_type, .none()),
+                .owned_from_raw,
+            );
         }
 
         pub fn lowerBuiltinAssertCall(
@@ -10036,6 +10199,47 @@ pub fn Owner(comptime host: anytype) type {
 
             out.* = .{ .interpolated_string = try parts.toOwnedSlice(allocator) };
             return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string));
+        }
+
+        fn lowerInterpolateIntrinsic(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            out: *sir.Expr,
+            interpolated: ast.InterpolatedString,
+        ) SemaError!TypedExpr {
+            const literal_out = try allocator.create(sir.Expr);
+            literal_out.* = .none;
+            errdefer literal_out.destroy(allocator);
+            var literal = try lowerInterpolatedString(context, allocator, path, program, current_module, globals, locals, literal_out, interpolated);
+            try finalizeAndRecordExprSemantics(context, path, program, current_module, &literal);
+
+            const resolved = findAstFunctionExact(context, program, package_manifest.prelude_module_name, null, "interpolate") orelse {
+                const literal_expr = literal.expr;
+                out.* = literal_expr.*;
+                literal_expr.* = .none;
+                literal_expr.destroy(allocator);
+                literal.expr = out;
+                return withIntrinsic(literal, .interpolate);
+            };
+            const args = try allocator.alloc(sir.CallArg, 1);
+            errdefer allocator.free(args);
+            args[0] = .{ .value = literal.expr };
+            out.* = .{ .call = .{
+                .intrinsic_id = .interpolate,
+                .decl_id = resolved.id,
+                .module_name = package_manifest.prelude_module_name,
+                .owner = null,
+                .callee = "interpolate",
+                .args = args,
+            } };
+            const return_type = try canonicalPrimitiveTypeId(context, .string);
+            try attachCheckedCallUse(context, out, return_type, context.function_state.active_source_decl_id, interpolated.token.offset);
+            return makeTypedExprFromId(out, return_type);
         }
 
         pub fn lowerMethodInferenceArg(
@@ -10281,72 +10485,6 @@ pub fn Owner(comptime host: anytype) type {
                 try rejectNamedCallArguments(context, path, call.args, "method calls");
                 return SemaError.SemanticFailed;
             }
-            if (call.object.* == .name) {
-                const object_name = call.object.name.text;
-                if (std.mem.eql(u8, object_name, "resource") and findLocal(locals, object_name) == null) {
-                    if (std.mem.eql(u8, call.method, "leak")) {
-                        if (call.type_args.len != 0) {
-                            try context.diagnostic_context.emitToken(path, call.method_token, "resource.leak does not accept explicit type arguments", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        if (call.args.len != 1) {
-                            try context.diagnostic_context.emitToken(path, call.method_token, "resource.leak expects one owned value", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        return lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, .{
-                            .object = call.args[0].value,
-                            .method = "leak",
-                            .method_token = call.method_token,
-                            .type_args = &.{},
-                            .args = &.{},
-                        }, null);
-                    }
-                    if (std.mem.eql(u8, call.method, "from_raw")) {
-                        const initializing_local = context.function_state.resource_from_raw_initializer;
-                        if (!initializing_local) {
-                            try context.diagnostic_context.emitToken(path, call.method_token, "resource.from_raw must directly initialize an owning local", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        context.function_state.resource_from_raw_initializer = false;
-                        defer context.function_state.resource_from_raw_initializer = initializing_local;
-                        if (call.type_args.len != 0) {
-                            try context.diagnostic_context.emitToken(path, call.method_token, "resource.from_raw does not accept explicit type arguments", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        if (call.args.len != 1) {
-                            try context.diagnostic_context.emitToken(path, call.method_token, "resource.from_raw expects one raw pointer", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        const raw = try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.args[0].value, null);
-                        errdefer raw.expr.destroy(allocator);
-                        const raw_type = canonicalTypeNode(context, raw.type_id).*;
-                        if (raw_type != .raw) {
-                            try context.diagnostic_context.emitToken(path, firstExprToken(call.args[0].value), "resource.from_raw expects a non-optional `*T` raw pointer", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        const pointee = raw_type.raw.target;
-                        if (canonicalTypeKind(context, pointee) == .function or
-                            canonicalTypeKind(context, pointee) == .arrow_callable)
-                        {
-                            try context.diagnostic_context.emitToken(path, firstExprToken(call.args[0].value), "resource.from_raw cannot reconstruct a callable value", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        if (call.args[0].value.* == .name) {
-                            try markLocalHandedOff(context, path, @constCast(locals), call.args[0].value.name);
-                        }
-                        out.* = .{ .from_raw = .{
-                            .expr = raw.expr,
-                            .is_volatile = raw_type.raw.is_volatile,
-                        } };
-                        const owned_type = try canonicalOwnedTypeId(context, pointee);
-                        return withIntrinsic(
-                            try makeTypedExprWithProvenance(context, out, owned_type, .none()),
-                            .resource_from_raw,
-                        );
-                    }
-                }
-            }
-
             const object = prelowered_receiver orelse try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.object, null);
             var owns_object_expr = true;
             errdefer if (owns_object_expr) object.expr.destroy(allocator);
@@ -10370,10 +10508,11 @@ pub fn Owner(comptime host: anytype) type {
             }
             const forced_protocol = if (checked_authority) |authority| authority.protocol else shape_protocol;
             const forced_method = if (checked_authority) |authority| authority.method else null;
-            const builtin_method_id = if (type_resolution.intrinsicReceiverForType(typeConstructionContext(context), object.type_id)) |receiver|
-                intrinsics.resolveMethod(receiver, call.method)
+            const builtin_method = if (type_resolution.intrinsicReceiverForType(typeConstructionContext(context), object.type_id)) |receiver|
+                builtin.resolveMethod(receiver, call.method)
             else
                 null;
+            const builtin_method_id = if (builtin_method) |method| method.id else null;
             if (qualified_protocol) |protocol_id| {
                 const dense_type = if (object.kind(context) == .ref) canonicalRefTarget(context, object.type_id) else object.type_id;
                 if (canonicalTypeKind(context, dense_type) == .dense_array and std.mem.eql(u8, call.method, "clone")) {
@@ -10402,7 +10541,7 @@ pub fn Owner(comptime host: anytype) type {
                             break :blk loaded;
                         } else object.expr;
                         out.* = .{ .unary = .{ .op = .copy_list, .expr = source_expr } };
-                        return withIntrinsic(makeTypedExprFromIdWithProvenance(
+                        return withBuiltinMethod(makeTypedExprFromIdWithProvenance(
                             out,
                             dense_type,
                             try propagatedProvenanceForTypeId(context, path, program, current_module, dense_type, object.provenance),
@@ -10421,7 +10560,7 @@ pub fn Owner(comptime host: anytype) type {
                     .op = .copy_list,
                     .expr = object.expr,
                 } };
-                return withIntrinsic(makeTypedExprFromIdWithProvenance(
+                return withBuiltinMethod(makeTypedExprFromIdWithProvenance(
                     out,
                     object.type_id,
                     try propagatedProvenanceForTypeId(context, path, program, current_module, object.type_id, object.provenance),
@@ -10495,14 +10634,14 @@ pub fn Owner(comptime host: anytype) type {
                             var owns_bytes_expr = true;
                             errdefer if (owns_bytes_expr) bytes_expr.destroy(allocator);
                             const bytes_type = try canonicalSliceTypeId(context, try canonicalIntegerTypeId(context, "u8"), true);
-                            var bytes_typed = withIntrinsic(
+                            var bytes_typed = withBuiltinMethod(
                                 makeTypedExprFromIdWithProvenance(bytes_expr, bytes_type, try sourceViewProvenance(context, path, program, current_module, globals, locals, call.object)),
                                 .string_bytes,
                             );
                             try finalizeAndRecordExprSemantics(context, path, program, current_module, &bytes_typed);
                             out.* = .{ .string_from = bytes_expr };
                             owns_bytes_expr = false;
-                            return withIntrinsic(makeTypedExprFromId(out, object.type_id), .string_from);
+                            return withBuiltinMethod(makeTypedExprFromId(out, object.type_id), .string_from);
                         }
                     }
                 }
@@ -10519,7 +10658,7 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     owns_object_expr = false;
                     out.* = .{ .string_is_empty = object.expr };
-                    return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool)), .string_is_empty);
+                    return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool)), .string_is_empty);
                 }
                 if (builtin_method_id == .string_bytes) {
                     if (call.args.len != 0) {
@@ -10528,7 +10667,7 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     owns_object_expr = false;
                     out.* = .{ .string_bytes = object.expr };
-                    return withIntrinsic(makeTypedExprFromIdWithProvenance(
+                    return withBuiltinMethod(makeTypedExprFromIdWithProvenance(
                         out,
                         try canonicalSliceTypeId(context, try canonicalIntegerTypeId(context, "u8"), true),
                         try sourceViewProvenance(context, path, program, current_module, globals, locals, call.object),
@@ -10563,20 +10702,20 @@ pub fn Owner(comptime host: anytype) type {
                             .object = object.expr,
                             .value = other.expr,
                         } };
-                        return withIntrinsic(makeTypedExprFromId(out, try canonicalOptionalTypeId(context, try canonicalIntegerTypeId(context, "usize"))), .string_find);
+                        return withBuiltinMethod(makeTypedExprFromId(out, try canonicalOptionalTypeId(context, try canonicalIntegerTypeId(context, "usize"))), .string_find);
                     } else if (builtin_method_id == .string_rfind) {
                         out.* = .{ .string_rfind = .{
                             .object = object.expr,
                             .value = other.expr,
                         } };
-                        return withIntrinsic(makeTypedExprFromId(out, try canonicalOptionalTypeId(context, try canonicalIntegerTypeId(context, "usize"))), .string_rfind);
+                        return withBuiltinMethod(makeTypedExprFromId(out, try canonicalOptionalTypeId(context, try canonicalIntegerTypeId(context, "usize"))), .string_rfind);
                     } else {
                         out.* = .{ .string_contains = .{
                             .object = object.expr,
                             .value = other.expr,
                         } };
                     }
-                    return withIntrinsic(
+                    return withBuiltinMethod(
                         makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool)),
                         builtin_method_id.?,
                     );
@@ -10599,12 +10738,12 @@ pub fn Owner(comptime host: anytype) type {
                         .end = end.expr,
                     } };
                     if (builtin_method_id == .string_slice) {
-                        return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string)), .string_slice);
+                        return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .string)), .string_slice);
                     }
                     const error_decl_id = maybeRegisteredDeclId(context, package_manifest.prelude_module_name, null, "SliceError", .@"enum") orelse return error.SemanticFailed;
                     const error_type = try canonicalNominalTypeId(context, .@"enum", error_decl_id, null);
                     const result_type = try canonicalResultTypeId(context, try canonicalPrimitiveTypeId(context, .string), error_type);
-                    return withIntrinsic(makeTypedExprFromId(out, result_type), .string_try_slice);
+                    return withBuiltinMethod(makeTypedExprFromId(out, result_type), .string_try_slice);
                 }
                 try context.diagnostic_context.emitToken(path, call.method_token, "string has no method `{s}`", .{call.method});
                 return SemaError.SemanticFailed;
@@ -10630,7 +10769,7 @@ pub fn Owner(comptime host: anytype) type {
                     owns_object_expr = false;
                     out.* = .{ .sparse_indices = object.expr };
                     const result_type_id = try canonicalDenseArrayTypeId(context, try canonicalInferredIntegerTypeId(context));
-                    return withIntrinsic(
+                    return withBuiltinMethod(
                         makeTypedExprFromIdWithProvenance(out, result_type_id, try propagatedProvenanceForTypeId(context, path, program, current_module, result_type_id, object.provenance.derived())),
                         .sparse_indices,
                     );
@@ -10666,7 +10805,7 @@ pub fn Owner(comptime host: anytype) type {
                         .index = index_value.expr,
                         .value = value.expr,
                     } };
-                    return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), .sparse_insert);
+                    return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), .sparse_insert);
                 }
                 if (builtin_method_id == .sparse_take) {
                     if (call.args.len != 1) {
@@ -10684,7 +10823,7 @@ pub fn Owner(comptime host: anytype) type {
                         .object = object.expr,
                         .index = index_value.expr,
                     } };
-                    return withIntrinsic(
+                    return withBuiltinMethod(
                         makeTypedExprFromIdWithProvenance(out, result_type_id, try propagatedProvenanceForTypeId(context, path, program, current_module, result_type_id, object.provenance.derived())),
                         .sparse_take,
                     );
@@ -10734,7 +10873,7 @@ pub fn Owner(comptime host: anytype) type {
                 } else {
                     out.* = .{ .raw_owned_local = name.text };
                 }
-                return withIntrinsic(
+                return withBuiltinMethod(
                     makeTypedExprFromId(out, try canonicalRawTypeId(context, canonicalUnwrapOwned(context, object.type_id), false)),
                     builtin_method_id.?,
                 );
@@ -10791,7 +10930,7 @@ pub fn Owner(comptime host: anytype) type {
                     var owned_args = try args.toOwnedSlice(allocator);
                     errdefer allocator.free(owned_args);
                     out.* = .{ .call = .{
-                        .intrinsic_id = intrinsics.resolveDeclaration(resolved.union_decl.module_name, resolved.union_decl.name, resolved.method.name),
+                        .intrinsic_id = intrinsicForDecl(context, union_callee_decl_id),
                         .decl_id = union_callee_decl_id,
                         .checked_method_use = union_use,
                         .module_name = resolved.union_decl.module_name,
@@ -11124,7 +11263,7 @@ pub fn Owner(comptime host: anytype) type {
                 allocator.free(owned_args);
             }
             out.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(method.module_name, lowered_method_owner, lowered_method_name) orelse hook_id,
+                .intrinsic_id = intrinsicForDecl(context, lowered_callee_decl_id) orelse hook_id,
                 .decl_id = lowered_callee_decl_id,
                 .checked_method_use = lowered_use,
                 .module_name = method.module_name,
@@ -11186,7 +11325,7 @@ pub fn Owner(comptime host: anytype) type {
                 .object = object.expr,
                 .value = value.expr,
             } };
-            return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), .sequence_push);
+            return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), .sequence_push);
         }
 
         pub fn lowerBuiltinReserveMethodCall(
@@ -11211,7 +11350,7 @@ pub fn Owner(comptime host: anytype) type {
                 .object = object.expr,
                 .capacity = capacity.expr,
             } };
-            return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), .sequence_reserve);
+            return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), .sequence_reserve);
         }
 
         pub fn inferGenericArgsFromBoundaryPayload(
@@ -13946,7 +14085,7 @@ pub fn Owner(comptime host: anytype) type {
                 .sparse => out.* = .{ .sparse_len = object_expr },
                 .slice => out.* = .{ .slice_len = object_expr },
             }
-            return withIntrinsic(makeTypedExprFromId(out, try canonicalIntegerTypeId(context, "usize")), switch (kind) {
+            return withBuiltinMethod(makeTypedExprFromId(out, try canonicalIntegerTypeId(context, "usize")), switch (kind) {
                 .string => .string_len,
                 .sequence => .sequence_len,
                 .sparse => .sparse_len,
@@ -13959,7 +14098,7 @@ pub fn Owner(comptime host: anytype) type {
                 .sequence => out.* = .{ .sequence_clear = object_expr },
                 .sparse => out.* = .{ .sparse_clear = object_expr },
             }
-            return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), switch (kind) {
+            return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .void)), switch (kind) {
                 .sequence => .sequence_clear,
                 .sparse => .sparse_clear,
             });
@@ -13972,7 +14111,7 @@ pub fn Owner(comptime host: anytype) type {
                     .index = arg_expr,
                 } },
             }
-            return withIntrinsic(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool)), .sparse_contains_index);
+            return withBuiltinMethod(makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool)), .sparse_contains_index);
         }
 
         pub fn lowerBuiltinPopMethodCall(
@@ -13994,7 +14133,7 @@ pub fn Owner(comptime host: anytype) type {
             try prepareMutableContainerMethod(context, path, program, current_module, globals, locals, call.object, object.type_id, method_builtin.receiver_name, call.method_token, method_builtin.mutation_action);
             out.* = .{ .sequence_pop = object.expr };
             const item_type = method_builtin.item_type_id;
-            return withIntrinsic(
+            return withBuiltinMethod(
                 try makeTypedExprWithProvenance(context, out, item_type, try propagatedProvenanceForType(context, path, program, current_module, item_type, object.provenance.derived())),
                 .sequence_pop,
             );
@@ -14268,7 +14407,7 @@ pub fn Owner(comptime host: anytype) type {
         pub fn isDeclaredGenericStorageOperation(origin: GenericReceiverOrigin, method: []const u8) bool {
             // `^T.ptr/leak` belong to the explicitly declared ownership wrapper, not
             // to behavior discovered on T after substitution.
-            return origin.owned_wrapper and intrinsics.resolveMethod(.owned, method) != null;
+            return origin.owned_wrapper and builtin.resolveMethod(.owned, method) != null;
         }
         /// The binder a lowered receiver still stands for at its declaration's
         /// definition site. The canonical type is the authority: a receiver carries
@@ -14800,7 +14939,7 @@ pub fn Owner(comptime host: anytype) type {
             const call_expr = try allocator.create(sir.Expr);
             errdefer call_expr.destroy(allocator);
             call_expr.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(target.module_name, target.owner, target.name),
+                .intrinsic_id = intrinsicForDecl(context, maybeRegisteredDeclId(context, target.module_name, target.owner, target.name, .function)),
                 .decl_id = maybeRegisteredDeclId(context, target.module_name, target.owner, target.name, .function),
                 .module_name = target.module_name,
                 .owner = target.owner,
@@ -14903,10 +15042,9 @@ pub fn Owner(comptime host: anytype) type {
             const call_expr = try allocator.create(sir.Expr);
             errdefer call_expr.destroy(allocator);
             call_expr.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(
-                    target.module_name,
-                    target.owner,
-                    target.name,
+                .intrinsic_id = intrinsicForDecl(
+                    context,
+                    maybeRegisteredDeclId(context, target.module_name, target.owner, target.name, .function),
                 ),
                 .decl_id = maybeRegisteredDeclId(
                     context,
@@ -15564,7 +15702,7 @@ pub fn Owner(comptime host: anytype) type {
             resolved_args: []const semantic_types.GenericArgument,
             lowered_args: []TypedExpr,
         ) SemaError!?TypedExpr {
-            if (intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name) != .std_sync_share or
+            if (intrinsicForDecl(context, maybeRegisteredDeclId(context, callee.module_name, callee.owner, callee.name, .function)) != .sync_share or
                 resolved_args.len != 1)
             {
                 return null;
@@ -15577,15 +15715,15 @@ pub fn Owner(comptime host: anytype) type {
             try lowerImplicitHandoff(context, path, program, locals, call.args[0].value, payload_type_id, lowered_args[0].expr);
             try markCheckedNamedHandoff(context, path, program, @constCast(locals), call.args[0].value, lowered_args[0].expr, payload_type_id);
 
-            const primitive_contract = intrinsics.definition(.std_sync_share_boxed);
-            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name.?, primitive_contract.owner, primitive_contract.name) orelse {
+            const primitive_contract = native_share_boxed;
+            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name, primitive_contract.owner, primitive_contract.name) orelse {
                 try context.diagnostic_context.emitToken(path, callee.name_token, "std.sync internal shared-value construction requires hosted primitive `share_boxed`", .{});
                 return SemaError.SemanticFailed;
             };
             const primitive = resolved_primitive.decl;
             const return_type = try resolvedFunctionReturnType(context, path, program, callee, callee.type_params, resolved_args);
             out.* = .{ .sync_share_boxed = .{
-                .intrinsic_id = .std_sync_share,
+                .intrinsic_id = .sync_share,
                 .decl_id = resolved_primitive.id,
                 .module_name = primitive.module_name,
                 .owner = primitive.owner,
@@ -15609,7 +15747,7 @@ pub fn Owner(comptime host: anytype) type {
             resolved_args: []const semantic_types.GenericArgument,
             lowered_args: []TypedExpr,
         ) SemaError!?TypedExpr {
-            if (intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name) != .std_own_arc or
+            if (intrinsicForDecl(context, maybeRegisteredDeclId(context, callee.module_name, callee.owner, callee.name, .function)) != .arc_new or
                 resolved_args.len != 1)
             {
                 return null;
@@ -15627,15 +15765,15 @@ pub fn Owner(comptime host: anytype) type {
             try lowerImplicitHandoff(context, path, program, locals, call.args[0].value, payload_type_id, lowered_args[0].expr);
             try markCheckedNamedHandoff(context, path, program, @constCast(locals), call.args[0].value, lowered_args[0].expr, payload_type_id);
 
-            const primitive_contract = intrinsics.definition(.std_own_arc_new_boxed);
-            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name.?, primitive_contract.owner, primitive_contract.name) orelse {
-                try context.diagnostic_context.emitToken(path, callee.name_token, "Arc.init requires hosted primitive `arc_new_boxed`", .{});
+            const primitive_contract = native_arc_new_boxed;
+            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name, primitive_contract.owner, primitive_contract.name) orelse {
+                try context.diagnostic_context.emitToken(path, callee.name_token, "std.own.arc requires hosted primitive `arc_new_boxed`", .{});
                 return SemaError.SemanticFailed;
             };
             const primitive = resolved_primitive.decl;
             const return_type = try resolvedFunctionReturnType(context, path, program, callee, callee.type_params, resolved_args);
             out.* = .{ .sync_share_boxed = .{
-                .intrinsic_id = .std_own_arc,
+                .intrinsic_id = .arc_new,
                 .decl_id = resolved_primitive.id,
                 .module_name = primitive.module_name,
                 .owner = primitive.owner,
@@ -15658,15 +15796,15 @@ pub fn Owner(comptime host: anytype) type {
             resolved_args: []const semantic_types.GenericArgument,
             lowered_args: []const TypedExpr,
         ) SemaError!?TypedExpr {
-            if (intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name) != .std_thread_spawn or
+            if (intrinsicForDecl(context, maybeRegisteredDeclId(context, callee.module_name, callee.owner, callee.name, .function)) != .spawn or
                 resolved_args.len != 1)
             {
                 return null;
             }
             if (lowered_args.len != 2) return null;
 
-            const primitive_contract = intrinsics.definition(.std_thread_spawn_boxed);
-            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name.?, primitive_contract.owner, primitive_contract.name) orelse {
+            const primitive_contract = native_thread_spawn_boxed;
+            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name, primitive_contract.owner, primitive_contract.name) orelse {
                 try context.diagnostic_context.emitToken(path, call.callee_token, "std.thread.spawn requires hosted primitive `spawn_boxed`", .{});
                 return SemaError.SemanticFailed;
             };
@@ -15690,7 +15828,7 @@ pub fn Owner(comptime host: anytype) type {
                 try canonicalPrimitiveTypeId(context, .void);
             lowered_args[0].expr.destroy(allocator);
             out.* = .{ .thread_spawn_boxed = .{
-                .intrinsic_id = .std_thread_spawn,
+                .intrinsic_id = .spawn,
                 .decl_id = resolved_primitive.id,
                 .module_name = primitive.module_name,
                 .owner = primitive.owner,
@@ -15718,23 +15856,23 @@ pub fn Owner(comptime host: anytype) type {
             resolved_args: []const semantic_types.GenericArgument,
             lowered_args: []const TypedExpr,
         ) SemaError!?TypedExpr {
-            const spawn_kind = intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name) orelse return null;
-            if (spawn_kind != .std_task_group_spawn_impl and
-                spawn_kind != .std_task_group_spawn_context_impl and
-                spawn_kind != .std_task_context_spawn_impl) return null;
+            const spawn_kind = intrinsicForDecl(context, maybeRegisteredDeclId(context, callee.module_name, callee.owner, callee.name, .function)) orelse return null;
+            if (spawn_kind != .task_group_spawn and
+                spawn_kind != .task_group_spawn_context and
+                spawn_kind != .task_context_spawn) return null;
             if (resolved_args.len != 2 or resolved_args[0] != .type or resolved_args[1] != .type or lowered_args.len != 3) return error.SemanticFailed;
-            const primitive_contract = intrinsics.definition(if (spawn_kind == .std_task_context_spawn_impl)
-                .std_task_context_spawn_boxed
+            const primitive_contract = if (spawn_kind == .task_context_spawn)
+                native_task_context_spawn_boxed
             else
-                .std_task_group_spawn_boxed);
-            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name.?, primitive_contract.owner, primitive_contract.name) orelse {
+                native_task_group_spawn_boxed;
+            const resolved_primitive = findAstFunctionExact(context, program, primitive_contract.module_name, primitive_contract.owner, primitive_contract.name) orelse {
                 try context.diagnostic_context.emitToken(path, call.callee_token, "std.thread.TaskGroup.spawn requires hosted primitive `task_group_spawn_boxed`", .{});
                 return error.SemanticFailed;
             };
             const primitive = resolved_primitive.decl;
             const input_type = resolved_args[0].type;
             const result_type = resolved_args[1].type;
-            const trampoline_name = try synthesizeTaskGroupTrampoline(context, allocator, path, program, callee.module_name, call.callee_token, input_type, result_type, spawn_kind != .std_task_group_spawn_impl);
+            const trampoline_name = try synthesizeTaskGroupTrampoline(context, allocator, path, program, callee.module_name, call.callee_token, input_type, result_type, spawn_kind != .task_group_spawn);
             const return_type = try parseCanonicalType(context, path, program, primitive.module_name, primitive.return_type orelse return error.SemanticFailed);
             out.* = .{ .task_group_spawn_boxed = .{
                 .intrinsic_id = spawn_kind,
@@ -15766,7 +15904,7 @@ pub fn Owner(comptime host: anytype) type {
             resolved_args: []const semantic_types.GenericArgument,
             lowered_args: []const TypedExpr,
         ) SemaError!?TypedExpr {
-            if (intrinsics.resolveDeclaration(callee.module_name, callee.owner, callee.name) != .std_task_result_take_impl) return null;
+            if (intrinsicForDecl(context, maybeRegisteredDeclId(context, callee.module_name, callee.owner, callee.name, .function)) != .task_result_take) return null;
             if (resolved_args.len != 1 or resolved_args[0] != .type or lowered_args.len != 2) return error.SemanticFailed;
             const return_type = try parseTypeWithBindings(
                 context,
@@ -17343,6 +17481,11 @@ pub fn Owner(comptime host: anytype) type {
         pub fn withIntrinsic(typed: TypedExpr, intrinsic_id: sir.IntrinsicId) TypedExpr {
             var result = typed;
             result.intrinsic_id = intrinsic_id;
+            return result;
+        }
+        pub fn withBuiltinMethod(typed: TypedExpr, builtin_method_id: sir.BuiltinMethodId) TypedExpr {
+            var result = typed;
+            result.builtin_method_id = builtin_method_id;
             return result;
         }
         pub fn makeTypedExpr(context: *SemaContext, expr: *sir.Expr, ty: anytype) SemaError!TypedExpr {

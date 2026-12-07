@@ -95,5 +95,5 @@ test "32-bit targets convert length results and runtime indexes explicitly" {
     try expectLlvmContains(text, "and i64");
     try expectLlvmContains(text, "trunc i64");
     try expectLlvmContains(text, "zext i32");
-    try expectLlvmContains(text, "call void @cyna_runtime_slice_swap(ptr");
+    try expectLlvmContains(text, "call void @cyna_rt_slice_swap(ptr");
 }

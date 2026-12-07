@@ -745,7 +745,7 @@ test "hosted Arc construction transfers its resource payload and result" {
     try module.verifyValueActions();
     try trace.verifyModule(allocator, &module);
     for (module.expr_metadata) |entry| {
-        if (entry.expr.* != .sync_share_boxed or entry.expr.sync_share_boxed.intrinsic_id != .std_own_arc) continue;
+        if (entry.expr.* != .sync_share_boxed or entry.expr.sync_share_boxed.intrinsic_id != .arc_new) continue;
         const share = &@constCast(entry.expr).sync_share_boxed;
         const payload = share.checked_payload_transfer orelse return error.TestUnexpectedResult;
         const result = share.checked_result_effect orelse return error.TestUnexpectedResult;
@@ -1963,7 +1963,7 @@ test "module effect flow orders short circuit view effects" {
     const module = try compiler.sema.buildSir(allocator, "effect_short_circuit.cy", program);
     defer module.deinit(allocator);
     try trace.verifyModule(allocator, &module);
-    const flow = @constCast(module.functions[0].effect_flow);
+    const flow = @constCast(compiler.sema.findFunction(module, "main").?.effect_flow);
     var rhs_at: ?usize = null;
     var join_at: ?usize = null;
     var borrow_at: ?usize = null;
@@ -1997,14 +1997,17 @@ test "module effect flow orders a view borrow through loop branch and defer" {
         \\    return 0;
         \\}
     ;
-    const tokens = try compiler.lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try compiler.parser.parse(allocator, "effect_nested_flow.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try compiler.sema.buildSir(allocator, "effect_nested_flow.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "effect_nested_flow.cy", loaded.program);
     defer module.deinit(allocator);
     try trace.verifyModule(allocator, &module);
-    const flow = @constCast(module.functions[0].effect_flow);
+    const flow = @constCast(compiler.sema.findFunction(module, "main").?.effect_flow);
     var header: ?usize = null;
     var rhs: ?usize = null;
     var borrow: ?usize = null;
@@ -2103,11 +2106,14 @@ test "ordinary scalar expressions reject fabricated checked effects" {
         \\    return -value;
         \\}
     ;
-    const tokens = try compiler.lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try compiler.parser.parse(allocator, "effect_neutral_scalar.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try compiler.sema.buildSir(allocator, "effect_neutral_scalar.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "effect_neutral_scalar.cy", loaded.program);
     defer module.deinit(allocator);
     try module.verifyValueActions();
     var forged: ?sir.Record = null;
@@ -2194,7 +2200,7 @@ test "module effect flow preserves branch and loop order and rejects a missing e
     const module = try compiler.sema.buildSir(allocator, "effect_flow.cy", program);
     defer module.deinit(allocator);
     try trace.verifyModule(allocator, &module);
-    const function = &@constCast(module.functions)[0];
+    const function = compiler.sema.findFunction(module, "main").?;
     const flow = @constCast(function.effect_flow);
     var header: ?usize = null;
     var then_enter: ?usize = null;
@@ -2278,14 +2284,17 @@ test "module effect flow marks deferred evaluation as an exit template" {
         \\    return 0;
         \\}
     ;
-    const tokens = try compiler.lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try compiler.parser.parse(allocator, "effect_defer_flow.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try compiler.sema.buildSir(allocator, "effect_defer_flow.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "effect_defer_flow.cy", loaded.program);
     defer module.deinit(allocator);
     try trace.verifyModule(allocator, &module);
-    const function = &@constCast(module.functions)[0];
+    const function = compiler.sema.findFunction(module, "main").?;
     const flow = @constCast(function.effect_flow);
     var registration: ?usize = null;
     var body: ?usize = null;
@@ -2335,11 +2344,14 @@ test "module effect flow routes defers to continue and nested try error edges" {
         \\    return 0;
         \\}
     ;
-    const tokens = try compiler.lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try compiler.parser.parse(allocator, "effect_defer_edges.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try compiler.sema.buildSir(allocator, "effect_defer_edges.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "effect_defer_edges.cy", loaded.program);
     defer module.deinit(allocator);
     try trace.verifyModule(allocator, &module);
     var found_probe = false;
@@ -3798,11 +3810,14 @@ test "break effect edge invokes loop defers without invoking outer defers" {
         \\    while true { defer assert(true); break; }
         \\}
     ;
-    const tokens = try compiler.lexer.lexAll(allocator, source);
-    defer allocator.free(tokens);
-    const program = try compiler.parser.parse(allocator, "break_effect.cy", source, tokens);
-    defer program.deinit(allocator);
-    const module = try compiler.sema.buildSir(allocator, "break_effect.cy", program);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const root_path = try compat.tmpDirRealpathAlloc(allocator, &tmp, "main.cy");
+    defer allocator.free(root_path);
+    var loaded = try compiler.loader.loadProgram(allocator, root_path);
+    defer loaded.deinit(allocator);
+    const module = try compiler.sema.buildSir(allocator, "break_effect.cy", loaded.program);
     defer module.deinit(allocator);
     try trace.verifyModule(allocator, &module);
     for (module.functions) |function| {

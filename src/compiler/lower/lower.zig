@@ -386,6 +386,7 @@ const ModuleBuilder = struct {
     pub fn lowerFunctions(self: *ModuleBuilder) LowerError!void {
         for (self.sir_mod.functions) |sir_fn| {
             if (sir_fn.decl_id == null) return LowerError.InvalidIdentity;
+            if (!sir_fn.is_extern and sir_fn.body.len == 0 and sir_fn.callable.intrinsicCode() != null) continue;
             const is_local = self.options.module_name == null or
                 std.mem.eql(u8, self.options.module_name.?, sir_fn.module_name);
             var lowered_source = sir_fn;

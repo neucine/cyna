@@ -126,15 +126,15 @@ pub fn expectCommandReportedProgramExit(argv: []const []const u8, expected_progr
 const runtime_leak_check_source =
     \\#include <stdlib.h>
     \\
-    \\extern void cyna_runtime_assert_no_leaks(void);
+    \\extern void cyna_rt_assert_no_leaks(void);
     \\
-    \\static void cyna_runtime_check_at_exit(void) {
-    \\    cyna_runtime_assert_no_leaks();
+    \\static void cyna_rt_check_at_exit(void) {
+    \\    cyna_rt_assert_no_leaks();
     \\}
     \\
     \\__attribute__((constructor))
-    \\static void cyna_runtime_register_leak_check(void) {
-    \\    atexit(cyna_runtime_check_at_exit);
+    \\static void cyna_rt_register_leak_check(void) {
+    \\    atexit(cyna_rt_check_at_exit);
     \\}
 ;
 
@@ -660,7 +660,7 @@ fn buildCachedNativeExecutable(
         try extra_paths.append(allocator, try std.fs.path.join(allocator, &.{ tmp_root, extra.name }));
     }
     if (artifact_deps.runtime or artifact_deps.std) {
-        const leak_check_name = "cyna_runtime_leak_check.c";
+        const leak_check_name = "cyna_rt_leak_check.c";
         try compat.dirWriteFile(tmp.dir, .{ .sub_path = leak_check_name, .data = runtime_leak_check_source });
         try extra_paths.append(allocator, try std.fs.path.join(allocator, &.{ tmp_root, leak_check_name }));
     }
@@ -934,11 +934,11 @@ test "native helper accepts declared and defined generated LLVM descriptor symbo
 
 test "native runtime leak checker fails leaked runtime allocations" {
     const llvm_ir =
-        \\declare ptr @cyna_runtime_tracked_alloc(i64)
+        \\declare ptr @cyna_rt_tracked_alloc(i64)
         \\
         \\define i64 @main() {
         \\entry:
-        \\  %list = call ptr @cyna_runtime_tracked_alloc(i64 8)
+        \\  %list = call ptr @cyna_rt_tracked_alloc(i64 8)
         \\  ret i64 0
         \\}
     ;
@@ -975,7 +975,7 @@ test "native runtime leak checker fails leaked runtime allocations" {
     defer std.testing.allocator.free(std_thread_object);
     const std_sync_object = try getCachedNativeObjectPath(std.testing.allocator, "std_sync.o", "packages/std/src/std_sync.c", null);
     defer std.testing.allocator.free(std_sync_object);
-    const leak_check_object = try getCachedNativeObjectPath(std.testing.allocator, "cyna_runtime_leak_check.o", "test/support.zig", runtime_leak_check_source);
+    const leak_check_object = try getCachedNativeObjectPath(std.testing.allocator, "cyna_rt_leak_check.o", "test/support.zig", runtime_leak_check_source);
     defer std.testing.allocator.free(leak_check_object);
 
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -1009,13 +1009,13 @@ test "native runtime leak checker fails leaked runtime allocations" {
 
 test "native runtime leak checker ignores assertion abort cleanup gaps" {
     const llvm_ir =
-        \\declare ptr @cyna_runtime_tracked_alloc(i64)
-        \\declare void @cyna_assert_fail()
+        \\declare ptr @cyna_rt_tracked_alloc(i64)
+        \\declare void @cyna_rt_assert_fail()
         \\
         \\define i64 @main() {
         \\entry:
-        \\  %list = call ptr @cyna_runtime_tracked_alloc(i64 8)
-        \\  call void @cyna_assert_fail()
+        \\  %list = call ptr @cyna_rt_tracked_alloc(i64 8)
+        \\  call void @cyna_rt_assert_fail()
         \\  ret i64 0
         \\}
     ;
@@ -1052,7 +1052,7 @@ test "native runtime leak checker ignores assertion abort cleanup gaps" {
     defer std.testing.allocator.free(std_thread_object);
     const std_sync_object = try getCachedNativeObjectPath(std.testing.allocator, "std_sync.o", "packages/std/src/std_sync.c", null);
     defer std.testing.allocator.free(std_sync_object);
-    const leak_check_object = try getCachedNativeObjectPath(std.testing.allocator, "cyna_runtime_leak_check.o", "test/support.zig", runtime_leak_check_source);
+    const leak_check_object = try getCachedNativeObjectPath(std.testing.allocator, "cyna_rt_leak_check.o", "test/support.zig", runtime_leak_check_source);
     defer std.testing.allocator.free(leak_check_object);
 
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);

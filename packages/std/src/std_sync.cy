@@ -168,17 +168,11 @@ pub struct Shared<T> {
 }
 
 pub fn shared<T>(value: T): Shared<T> {
-    return share(value);
+    return sync_share(value);
 }
 
-fn share<T>(value: T): Shared<T> {
-    const ignored_value = value;
-    return Shared<T> {
-        handle: SharedHandle {
-            raw: 0
-        }
-    };
-}
+@intrinsic("sync_share")
+fn sync_share<T>(value: T): Shared<T>;
 
 @concurrency.shareable
 pub struct Locked<T> {
@@ -186,7 +180,7 @@ pub struct Locked<T> {
 
     pub fn init(value: T): Locked<T> {
         return Locked<T> {
-            shared: share(value)
+            shared: sync_share(value)
         };
     }
 
@@ -228,7 +222,7 @@ pub struct Locked<T> {
 
 pub fn locked<T>(value: T): Locked<T> {
     return Locked<T> {
-        shared: share(value)
+        shared: sync_share(value)
     };
 }
 
@@ -242,7 +236,7 @@ pub struct ConcurrentList<T> {
             capacity: 0
         };
         return ConcurrentList<T> {
-            shared: share(items)
+            shared: sync_share(items)
         };
     }
 
@@ -378,7 +372,7 @@ pub fn concurrent_list<T>(): ConcurrentList<T> {
         capacity: 0
     };
     return ConcurrentList<T> {
-        shared: share(items)
+        shared: sync_share(items)
     };
 }
 
@@ -394,7 +388,7 @@ pub struct ConcurrentSlotMap<T> {
             capacity: 0
         };
         return ConcurrentSlotMap<T> {
-            shared: share(items)
+            shared: sync_share(items)
         };
     }
 
@@ -485,7 +479,7 @@ pub fn concurrent_slot_map<T>(): ConcurrentSlotMap<T> {
         capacity: 0
     };
     return ConcurrentSlotMap<T> {
-        shared: share(items)
+        shared: sync_share(items)
     };
 }
 

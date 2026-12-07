@@ -348,7 +348,7 @@ fn emitDescriptorHelperBody(
                 try writer.writeAll("dense_copy_zero:\n");
                 try writer.writeAll("  br label %dense_copy_start\n");
                 try writer.writeAll("dense_copy_alloc:\n");
-                try writer.writeAll("  %dense_alloc_raw = call ptr @cyna_runtime_tracked_alloc_site(i64 %dense_alloc_bytes, ptr @.cyna.alloc.file, i64 765, ptr @.cyna.alloc.dense.copy.data)\n");
+                try writer.writeAll("  %dense_alloc_raw = call ptr @cyna_rt_tracked_alloc_site(i64 %dense_alloc_bytes, ptr @.cyna.alloc.file, i64 765, ptr @.cyna.alloc.dense.copy.data)\n");
                 try writer.writeAll("  br label %dense_copy_start\n");
                 try writer.writeAll("dense_copy_start:\n");
                 try writer.writeAll("  %dense_dst_data = phi ptr [ null, %dense_copy_zero ], [ %dense_alloc_raw, %dense_copy_alloc ]\n");
@@ -399,7 +399,7 @@ fn emitDescriptorHelperBody(
                 try writer.writeAll("  %dense_has_data = icmp ne ptr %dense_data, null\n");
                 try writer.writeAll("  br i1 %dense_has_data, label %dense_drop_free, label %dense_drop_cont\n");
                 try writer.writeAll("dense_drop_free:\n");
-                try writer.writeAll("  call void @cyna_runtime_tracked_free(ptr %dense_data)\n");
+                try writer.writeAll("  call void @cyna_rt_tracked_free(ptr %dense_data)\n");
                 try writer.writeAll("  br label %dense_drop_cont\n");
                 try writer.writeAll("dense_drop_cont:\n");
             }
@@ -423,8 +423,8 @@ fn emitDescriptorHelperBody(
                 try writer.writeAll("sparse_copy_zero:\n");
                 try writer.writeAll("  br label %sparse_copy_start\n");
                 try writer.writeAll("sparse_copy_alloc:\n");
-                try writer.writeAll("  %sparse_alloc_occ = call ptr @cyna_runtime_tracked_alloc_site(i64 %src_cap, ptr @.cyna.alloc.file, i64 837, ptr @.cyna.alloc.sparse.copy.occupied)\n");
-                try writer.writeAll("  %sparse_alloc_data = call ptr @cyna_runtime_tracked_alloc_site(i64 %sparse_data_bytes, ptr @.cyna.alloc.file, i64 838, ptr @.cyna.alloc.sparse.copy.data)\n");
+                try writer.writeAll("  %sparse_alloc_occ = call ptr @cyna_rt_tracked_alloc_site(i64 %src_cap, ptr @.cyna.alloc.file, i64 837, ptr @.cyna.alloc.sparse.copy.occupied)\n");
+                try writer.writeAll("  %sparse_alloc_data = call ptr @cyna_rt_tracked_alloc_site(i64 %sparse_data_bytes, ptr @.cyna.alloc.file, i64 838, ptr @.cyna.alloc.sparse.copy.data)\n");
                 try writer.writeAll("  br label %sparse_copy_start\n");
                 try writer.writeAll("sparse_copy_start:\n");
                 try writer.writeAll("  %sparse_dst_occ = phi ptr [ null, %sparse_copy_zero ], [ %sparse_alloc_occ, %sparse_copy_alloc ]\n");
@@ -491,13 +491,13 @@ fn emitDescriptorHelperBody(
                 try writer.writeAll("  %sparse_has_occ = icmp ne ptr %sparse_occ, null\n");
                 try writer.writeAll("  br i1 %sparse_has_occ, label %sparse_drop_free_occ, label %sparse_drop_after_occ\n");
                 try writer.writeAll("sparse_drop_free_occ:\n");
-                try writer.writeAll("  call void @cyna_runtime_tracked_free(ptr %sparse_occ)\n");
+                try writer.writeAll("  call void @cyna_rt_tracked_free(ptr %sparse_occ)\n");
                 try writer.writeAll("  br label %sparse_drop_after_occ\n");
                 try writer.writeAll("sparse_drop_after_occ:\n");
                 try writer.writeAll("  %sparse_has_data = icmp ne ptr %sparse_data, null\n");
                 try writer.writeAll("  br i1 %sparse_has_data, label %sparse_drop_free_data, label %sparse_drop_cont\n");
                 try writer.writeAll("sparse_drop_free_data:\n");
-                try writer.writeAll("  call void @cyna_runtime_tracked_free(ptr %sparse_data)\n");
+                try writer.writeAll("  call void @cyna_rt_tracked_free(ptr %sparse_data)\n");
                 try writer.writeAll("  br label %sparse_drop_cont\n");
                 try writer.writeAll("sparse_drop_cont:\n");
             }
@@ -531,7 +531,7 @@ fn emitDescriptorHelperBody(
             if (struct_ty.drop_runtime != .none and is_copy) {
                 // Affine runtime handles have no retain operation. Reaching a
                 // descriptor copy is a compiler/runtime contract violation.
-                try writer.writeAll("  call void @cyna_assert_fail()\n");
+                try writer.writeAll("  call void @cyna_rt_assert_fail()\n");
                 return;
             }
             if (struct_ty.drop_runtime != .none and !is_copy) {

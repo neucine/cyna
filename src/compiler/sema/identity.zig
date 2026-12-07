@@ -1,4 +1,5 @@
 const std = @import("std");
+const ast = @import("../parser/ast.zig");
 
 pub const SourceId = enum(u32) { _ };
 pub const ModuleId = enum(u32) { _ };
@@ -7,6 +8,7 @@ pub const BindingId = enum(u64) { _ };
 pub const TemporaryId = enum(u64) { _ };
 pub const GenericScopeId = enum(u32) { _ };
 pub const GenericParamId = struct { scope: GenericScopeId, ordinal: u32 };
+pub const SyntaxRole = ast.SyntaxRole;
 
 pub const DeclKind = enum {
     global,
@@ -17,6 +19,44 @@ pub const DeclKind = enum {
     protocol,
     protocol_method,
     @"struct",
+};
+
+pub const NativeProvider = enum {
+    compiler_runtime,
+    package_native_c,
+};
+
+pub const NativeAbi = enum {
+    c,
+};
+
+pub const NativeSpec = struct {
+    provider: NativeProvider,
+    abi: NativeAbi = .c,
+    symbol: ?[]const u8 = null,
+};
+
+/// How a callable declaration is implemented. The declaration's `DeclId` is
+/// still the only call identity; these values are evidence attached to it.
+pub const CallableDecl = union(enum) {
+    source,
+    intrinsic: u16,
+    builtin_method: u16,
+    native: NativeSpec,
+
+    pub fn intrinsicCode(self: CallableDecl) ?u16 {
+        return switch (self) {
+            .intrinsic => |code| code,
+            else => null,
+        };
+    }
+
+    pub fn builtinMethodCode(self: CallableDecl) ?u16 {
+        return switch (self) {
+            .builtin_method => |code| code,
+            else => null,
+        };
+    }
 };
 
 pub const Source = struct {
@@ -33,6 +73,8 @@ pub const Decl = struct {
     owner: ?[]const u8,
     name: []const u8,
     kind: DeclKind,
+    callable: ?CallableDecl = null,
+    syntax_role: ?ast.SyntaxRole = null,
 };
 
 pub const RegisterError = error{
@@ -86,6 +128,17 @@ pub const Registry = struct {
         return id;
     }
 
+    /// Reserve registry storage before a batch of registrations. This keeps
+    /// allocation points independent of hash-table growth order.
+    pub fn reserve(self: *Registry, source_count: usize, module_count: usize, decl_count: usize) RegisterError!void {
+        try self.sources.ensureTotalCapacity(self.allocator, source_count);
+        try self.source_by_path.ensureTotalCapacity(self.allocator, @intCast(source_count));
+        try self.modules.ensureTotalCapacity(self.allocator, module_count);
+        try self.module_by_name.ensureTotalCapacity(self.allocator, @intCast(module_count));
+        try self.decls.ensureTotalCapacity(self.allocator, decl_count);
+        try self.decl_by_key.ensureTotalCapacity(self.allocator, @intCast(decl_count));
+    }
+
     pub fn registerModule(self: *Registry, source_id: SourceId, name: []const u8) RegisterError!ModuleId {
         if (self.source(source_id) == null) return error.InvalidSource;
         if (self.module_by_name.contains(name)) return error.DuplicateModule;
@@ -105,6 +158,18 @@ pub const Registry = struct {
         name: []const u8,
         kind: DeclKind,
     ) RegisterError!DeclId {
+        return self.registerDeclWithMetadata(module_id, owner, name, kind, null, null);
+    }
+
+    pub fn registerDeclWithMetadata(
+        self: *Registry,
+        module_id: ModuleId,
+        owner: ?[]const u8,
+        name: []const u8,
+        kind: DeclKind,
+        callable: ?CallableDecl,
+        syntax_role: ?ast.SyntaxRole,
+    ) RegisterError!DeclId {
         if (self.module(module_id) == null) return error.InvalidModule;
         const query = DeclQuery{ .module = module_id, .owner = owner orelse "", .name = name, .kind = kind };
         if (self.decl_by_key.contains(query)) return error.DuplicateDecl;
@@ -119,6 +184,8 @@ pub const Registry = struct {
             .owner = owned_owner,
             .name = owned_name,
             .kind = kind,
+            .callable = callable,
+            .syntax_role = syntax_role,
         });
         errdefer _ = self.decls.pop();
         try self.decl_by_key.put(self.allocator, .{ .module = module_id, .owner = owned_owner orelse "", .name = owned_name, .kind = kind }, id);

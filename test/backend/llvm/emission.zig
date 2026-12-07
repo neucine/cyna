@@ -2171,7 +2171,7 @@ test "LLVM emits for loops over array list slice and set" {
     try std.testing.expect(std.mem.indexOf(u8, text, "call i64 @cyna_dense_len") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_dense_data") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_sparse_indices") == null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_runtime_tracked_alloc_site(i64 %") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_rt_tracked_alloc_site(i64 %") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call i1 @cyna_sparse_get_copy") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "_copy_fn") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "extractvalue { ptr, i64, i64 }") != null);
@@ -2244,7 +2244,7 @@ test "LLVM emits explicit drop for resource locals" {
 
     try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_dense_drop(ptr, ptr)") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_drop_") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_runtime_tracked_free(ptr %dense_data)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_rt_tracked_free(ptr %dense_data)") != null);
 }
 
 test "LLVM frees dense primitive storage without per-element drop calls" {
@@ -2399,8 +2399,8 @@ test "LLVM emits generated descriptors for list struct elements" {
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_dense_push_copy") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_dense_copy") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_drop_") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_runtime_tracked_alloc_site(i64 %dense_alloc_bytes") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_runtime_tracked_free(ptr %dense_data)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_rt_tracked_alloc_site(i64 %dense_alloc_bytes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_rt_tracked_free(ptr %dense_data)") != null);
 }
 
 test "partitioned COFF descriptor helpers use COMDAT groups" {
@@ -2447,7 +2447,7 @@ test "LLVM declares list clone for generated aggregate helpers" {
 
     try std.testing.expect(std.mem.indexOf(u8, text, "declare ptr @cyna_dense_copy(ptr, ptr)") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "_clone(ptr sret") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_runtime_tracked_alloc_site(i64 %dense_alloc_bytes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_rt_tracked_alloc_site(i64 %dense_alloc_bytes") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "ptr @cyna_desc_") != null);
 }
 

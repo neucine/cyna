@@ -160,6 +160,36 @@ test "markdown docs can include private declarations" {
     try std.testing.expect(std.mem.indexOf(u8, markdown, "fn close(): void") != null);
 }
 
+test "markdown docs restore declaration source order" {
+    const source =
+        \\pub fn first(): void {}
+        \\pub fn second(): void {}
+    ;
+
+    var context = cyna.compiler.diagnostics.Context.discarded();
+    const tokens = try cyna.compiler.lexer.lexAll(std.testing.allocator, source);
+    defer std.testing.allocator.free(tokens);
+    var program = try cyna.compiler.parser.parseWithDiagnostics(std.testing.allocator, "docs_order.cy", source, tokens, &context);
+    defer program.deinit(std.testing.allocator);
+
+    std.mem.swap(cyna.compiler.ast.Function, &program.functions[0], &program.functions[1]);
+
+    const markdown = try cyna.docgen.renderModule(
+        std.testing.allocator,
+        program,
+        "docs_order.cy",
+        "",
+        source,
+        program.module_doc,
+        .{},
+    );
+    defer std.testing.allocator.free(markdown);
+
+    const first = std.mem.indexOf(u8, markdown, "fn first(): void").?;
+    const second = std.mem.indexOf(u8, markdown, "fn second(): void").?;
+    try std.testing.expect(first < second);
+}
+
 test "doc command renders a package and checks stale output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

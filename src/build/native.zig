@@ -108,15 +108,15 @@ const ToolActivity = struct {
 const runtime_leak_check_source =
     \\#include <stdlib.h>
     \\
-    \\extern void cyna_runtime_assert_no_leaks(void);
+    \\extern void cyna_rt_assert_no_leaks(void);
     \\
-    \\static void cyna_runtime_check_at_exit(void) {
-    \\    cyna_runtime_assert_no_leaks();
+    \\static void cyna_rt_check_at_exit(void) {
+    \\    cyna_rt_assert_no_leaks();
     \\}
     \\
     \\__attribute__((constructor))
-    \\static void cyna_runtime_register_leak_check(void) {
-    \\    atexit(cyna_runtime_check_at_exit);
+    \\static void cyna_rt_register_leak_check(void) {
+    \\    atexit(cyna_rt_check_at_exit);
     \\}
 ;
 
@@ -754,11 +754,11 @@ fn appendRuntimeLeakCheckObject(
     object_paths: *std.ArrayListUnmanaged([]const u8),
     target: build_model.BuildTarget,
 ) !void {
-    const source_path = try std.fs.path.join(allocator, &.{ tmp_root, "cyna_runtime_leak_check.c" });
+    const source_path = try std.fs.path.join(allocator, &.{ tmp_root, "cyna_rt_leak_check.c" });
     defer allocator.free(source_path);
     try compat.writeTextFile(source_path, runtime_leak_check_source);
 
-    const object_path = try std.fs.path.join(allocator, &.{ tmp_root, "cyna_runtime_leak_check.o" });
+    const object_path = try std.fs.path.join(allocator, &.{ tmp_root, "cyna_rt_leak_check.o" });
     errdefer allocator.free(object_path);
     try compileCSource(allocator, resolved_tools, source_path, object_path, target, &.{}, &.{}, target.opt, .{});
     try object_paths.append(allocator, object_path);

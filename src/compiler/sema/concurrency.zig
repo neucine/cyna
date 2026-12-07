@@ -310,8 +310,7 @@ pub fn Walker(comptime host: anytype) type {
         fn canonicalArcPayloadType(context: *SemaContext, type_id: semantic_types.TypeId) ?semantic_types.TypeId {
             const node = canonicalTypeNode(context, type_id);
             if (node.* != .generic_instance or node.generic_instance.kind != .@"struct") return null;
-            const arc_contract = intrinsics.definition(.std_own_arc_type);
-            const arc_decl_id = maybeRegisteredDeclId(context, arc_contract.module_name.?, arc_contract.owner, arc_contract.name, .@"struct") orelse return null;
+            const arc_decl_id = maybeRegisteredDeclId(context, "std.own", null, "Arc", .@"struct") orelse return null;
             if (node.generic_instance.base_decl_id != arc_decl_id or node.generic_instance.args.len != 1) return null;
             return switch (node.generic_instance.args[0]) {
                 .type => |payload| payload,
@@ -654,7 +653,9 @@ pub fn Walker(comptime host: anytype) type {
             generic_params: ?[]const ast.GenericParam,
             generic_args: ?[]const semantic_types.GenericArgument,
         ) SemaError!void {
-            const intrinsic = intrinsics.resolveCall(call.owner, call.callee) orelse return;
+            const decl_id = maybeRegisteredDeclId(context, callee.module_name, callee.owner, callee.name, .function) orelse return;
+            const registry = if (context.declarations.registry) |*value| value else return;
+            const intrinsic = intrinsics.forDeclId(registry, decl_id) orelse return;
             const contract = contractForIntrinsic(intrinsic) orelse return;
             const owner = call.owner orelse return;
             return validateBoundaryArguments(context, allocator, path, program, current_module, globals, owner, call.callee, call.callee_token, call.args, callee, generic_params, generic_args, contract);
@@ -1357,7 +1358,7 @@ const spawn_payload_arg_indices = [_]usize{1};
 
 pub fn contractForIntrinsic(id: intrinsics.Id) ?Contract {
     return switch (id) {
-        .std_thread_spawn, .embedded_task_spawn => .{
+        .spawn, .embedded_task_spawn => .{
             .kind = .concurrent_spawn,
             .entry_arg_index = 0,
             .payload_arg_indices = spawn_payload_arg_indices[0..],
@@ -1385,7 +1386,7 @@ pub fn payloadNonTransferHelp(kind: PayloadKind) []const u8 {
 }
 
 test "contract lookup recognizes hosted thread spawn" {
-    const contract = contractForIntrinsic(.std_thread_spawn) orelse return error.TestExpectedEqual;
+    const contract = contractForIntrinsic(.spawn) orelse return error.TestExpectedEqual;
     try std.testing.expect(contract.kind == .concurrent_spawn);
     try std.testing.expect(contract.entry_arg_index == 0);
     try std.testing.expect(contract.payload_arg_indices.len == 1);
@@ -1407,7 +1408,7 @@ test "contract lookup recognizes embedded task spawn" {
 
 test "contract lookup ignores ordinary calls" {
     try std.testing.expect(contractForIntrinsic(.builtin_print) == null);
-    try std.testing.expect(contractForIntrinsic(.std_sync_share) == null);
+    try std.testing.expect(contractForIntrinsic(.sync_share) == null);
 }
 
 test "payload diagnostics explain detached boundary categories" {
@@ -1694,9 +1695,14 @@ pub fn TrampolineOwner(comptime host: anytype) type {
             const call_expr = try allocator.create(sir.Expr);
             var call_owned = true;
             errdefer if (call_owned) call_expr.destroy(allocator);
+            const entry_decl_id = maybeRegisteredDeclId(context, entry.module_name, entry.owner, entry.name, .function);
+            const entry_intrinsic = if (entry_decl_id) |decl_id|
+                if (context.declarations.registry) |*registry| intrinsics.forDeclId(registry, decl_id) else null
+            else
+                null;
             call_expr.* = .{ .call = .{
-                .intrinsic_id = intrinsics.resolveDeclaration(entry.module_name, entry.owner, entry.name),
-                .decl_id = maybeRegisteredDeclId(context, entry.module_name, entry.owner, entry.name, .function),
+                .intrinsic_id = entry_intrinsic,
+                .decl_id = entry_decl_id,
                 .module_name = entry.module_name,
                 .owner = entry.owner,
                 .callee = entry.name,

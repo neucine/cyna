@@ -4,6 +4,9 @@ pub enum FormatError: i32 {
     buffer_too_small = 0,
 }
 
+@intrinsic("interpolate_into")
+fn interpolate_into(dest: []u8, text: string): usize ! FormatError;
+
 type ByteSlice = []const u8;
 pub union Formattable = ByteSlice | bool | u64 | i64 | string;
 

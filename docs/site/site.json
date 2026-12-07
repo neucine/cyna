@@ -189,8 +189,8 @@
           "link": "/std-own.html"
         },
         {
-          "text": "Runtime API",
-          "link": "/std-runtime-boundary.html"
+          "text": "Compiler contract",
+          "link": "/std-runtime.html"
         }
       ]
     }

@@ -2860,6 +2860,8 @@ test "boundary validation accepts isolated entrypoint and transferable payload" 
             .module_name = "std.thread",
             .owner = null,
             .name = "spawn",
+            .intrinsic_name = "spawn",
+            .intrinsic_token = zero,
             .type_params = &.{},
             .params = params[0..],
             .return_type = null,
@@ -2944,6 +2946,8 @@ test "boundary validation accepts resource-safe unmarked entrypoint" {
             .module_name = "embedded.task",
             .owner = null,
             .name = "spawn",
+            .intrinsic_name = "spawn",
+            .intrinsic_token = zero,
             .type_params = &.{},
             .params = params[0..],
             .return_type = null,
@@ -3029,6 +3033,8 @@ test "boundary validation rejects entrypoint reaching mutable global" {
             .module_name = "std.thread",
             .owner = null,
             .name = "spawn",
+            .intrinsic_name = "spawn",
+            .intrinsic_token = zero,
             .type_params = &.{},
             .params = params[0..],
             .return_type = null,
@@ -3485,6 +3491,8 @@ test "boundary validation rejects non-transferable payload type" {
             .module_name = "std.thread",
             .owner = null,
             .name = "spawn",
+            .intrinsic_name = "spawn",
+            .intrinsic_token = zero,
             .type_params = &.{},
             .params = params[0..],
             .return_type = null,
@@ -3527,6 +3535,8 @@ test "boundary validation rejects non-transferable payload type" {
         .functions = functions[0..],
         .tests = &.{},
     };
+    try initCanonicalTestProgram(context, "boundary-non-transferable.cy", program);
+    defer deinitCanonicalTestProgram(context);
     var worker_expr = ast.Expr{ .name = .{ .text = "worker", .token = zero } };
     var payload_expr = ast.Expr{ .name = .{ .text = "view", .token = zero } };
     var args = [_]ast.CallArg{

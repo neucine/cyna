@@ -1311,7 +1311,7 @@ test "alias success return accepts parameter and local carriers" {
         \\    return view;
         \\}
     ;
-    try helpers.expectSemanticSuccess(std.testing.allocator, "alias_success_return", source);
+    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "alias_success_return", source);
 }
 
 test "alias success return retains lifetime ownership and access guards" {

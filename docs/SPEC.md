@@ -2211,20 +2211,20 @@ const ptr: *User = user.ptr();
 Handing cleanup responsibility to C is more explicit:
 
 ```cyna
-const raw: *User = resource.leak(user);
+const raw: *User = user.leak();
 ```
 
 Reconstructing cleanup responsibility is explicit:
 
 ```cyna
-var user: ^User = resource.from_raw(raw);
+var user: ^User = owned_from_raw(raw);
 ```
 
-`resource.from_raw(raw)` must directly initialize an owning local. When `raw`
+`owned_from_raw(raw)` must directly initialize an owning local. When `raw`
 names a local or parameter, reconstruction consumes that binding so the same
 handle cannot be reconstructed twice through the same name. The local's scope
 exit drops its nested owned values before releasing the outer allocation
-created by `resource.leak(...)`.
+created by `user.leak()`.
 
 ### 11.6 Volatile Raw Pointers
 
@@ -2848,11 +2848,10 @@ io.println(a); // "Hello, Chao!"
 io.println(b); // "Hello, Chao"
 ```
 
-`std.fmt.format(dest, $"...")` uses the same interpolation grammar and writes
-directly into caller-provided `[]u8` storage. It does not create an
-intermediate string. A buffer that is too small reports
-`FormatError.buffer_too_small`; a failed multi-part interpolation may leave the
-successfully written prefix in the buffer.
+`std.fmt.format(dest, $"...")` is an ordinary function call. The interpolated
+string is built first, then `format` writes that string into caller-provided
+`[]u8` storage. A buffer that is too small reports
+`FormatError.buffer_too_small`.
 
 Required rules:
 
