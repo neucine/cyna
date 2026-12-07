@@ -1,4 +1,4 @@
-# Cyna API
+# Cyna standard library API
 
 _Generated from Cyna source by `cyna doc`._
 
