@@ -1678,9 +1678,9 @@ test "isolated function accepts trusted extern call" {
     try helpers.expectSemanticSuccess(std.testing.allocator, "isolated_accepts_trusted_extern", source);
 }
 
-test "shareable attribute is std core only" {
+test "sendable attribute is std core only" {
     const source =
-        \\@concurrency.shareable
+        \\@concurrency.sendable
         \\struct Mutex {
         \\    value: i32;
         \\}
@@ -1692,13 +1692,25 @@ test "shareable attribute is std core only" {
 
     try helpers.expectSemanticFailedMessage(
         std.testing.allocator,
-        "shareable_rejects_user_module",
+        "sendable_rejects_user_module",
         source,
-        "attribute `concurrency.shareable` is only supported in std/core modules",
+        "attribute `concurrency.sendable` is only supported in std/core modules",
     );
 }
 
 test "former concurrency attribute spellings are rejected" {
+    const old_shareable =
+        \\@concurrency.shareable
+        \\struct Mutex { value: i32; }
+    ;
+    try helpers.expectParseFailedMessage(std.testing.allocator, "old_shareable_attribute", old_shareable, "unknown attribute `concurrency.shareable`");
+
+    const old_shared_value =
+        \\@shared_value
+        \\struct Arc { raw: c_ulong; }
+    ;
+    try helpers.expectParseFailedMessage(std.testing.allocator, "old_shared_value_attribute", old_shared_value, "unknown attribute `shared_value`");
+
     const old_isolated =
         \\@isolated
         \\fn worker(): void {}
@@ -2386,7 +2398,7 @@ test "sync resource struct is transferable and shareable boundary" {
         .fields = borrowed_fields[0..],
         .methods = &.{},
         .is_pub = true,
-        .is_concurrency_shareable = true,
+        .is_concurrency_sendable = true,
         .name_token = zero,
     }};
     const program = ast.Program{
@@ -2440,7 +2452,7 @@ test "std shared resource is a transferable boundary" {
             .fields = handle_fields[0..],
             .methods = &.{},
             .is_pub = true,
-            .is_concurrency_shareable = true,
+            .is_concurrency_sendable = true,
             .name_token = zero,
         },
         .{
@@ -2451,7 +2463,7 @@ test "std shared resource is a transferable boundary" {
             .fields = shared_fields[0..],
             .methods = &.{},
             .is_pub = true,
-            .is_concurrency_shareable = true,
+            .is_concurrency_sendable = true,
             .name_token = zero,
         },
     };
@@ -2615,7 +2627,7 @@ test "non-transferable resource path stops at sync resource" {
             .fields = object_store_fields[0..],
             .methods = &.{},
             .is_pub = false,
-            .is_concurrency_shareable = true,
+            .is_concurrency_sendable = true,
             .name_token = zero,
         },
         .{
@@ -3273,7 +3285,7 @@ test "thread boundary analysis allows mutable global sync resource method receiv
         .fields = &.{},
         .methods = &.{},
         .is_pub = true,
-        .is_concurrency_shareable = true,
+        .is_concurrency_sendable = true,
         .name_token = zero,
     }};
     const program = ast.Program{
@@ -3354,7 +3366,7 @@ test "thread boundary analysis allows nested sync resource field method receiver
             .fields = &.{},
             .methods = &.{},
             .is_pub = true,
-            .is_concurrency_shareable = true,
+            .is_concurrency_sendable = true,
             .name_token = zero,
         },
         .{
@@ -3433,7 +3445,7 @@ test "thread boundary analysis still rejects sync resource global replacement" {
         .fields = &.{},
         .methods = &.{},
         .is_pub = true,
-        .is_concurrency_shareable = true,
+        .is_concurrency_sendable = true,
         .name_token = zero,
     }};
     const program = ast.Program{

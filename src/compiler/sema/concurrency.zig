@@ -302,9 +302,9 @@ pub fn Walker(comptime host: anytype) type {
             return canonicalFirstNonTransferableResourcePath(context, allocator, path, program, type_id, root, &visited);
         }
 
-        fn canonicalTypeIsConcurrencyShareable(context: *SemaContext, program: ast.Program, type_id: semantic_types.TypeId) bool {
+        fn canonicalTypeIsConcurrencySendable(context: *SemaContext, program: ast.Program, type_id: semantic_types.TypeId) bool {
             const decl = canonicalStructLookup(context, program, type_id) orelse return false;
-            return decl.is_concurrency_shareable;
+            return decl.is_concurrency_sendable;
         }
 
         fn canonicalArcPayloadType(context: *SemaContext, type_id: semantic_types.TypeId) ?semantic_types.TypeId {
@@ -410,7 +410,7 @@ pub fn Walker(comptime host: anytype) type {
             if (canonicalArcPayloadType(context, type_id)) |payload| {
                 return canonicalTypeSatisfiesThreadCapability(context, path, program, payload, visited, true);
             }
-            if (canonicalTypeIsConcurrencyShareable(context, program, type_id)) return true;
+            if (canonicalTypeIsConcurrencySendable(context, program, type_id)) return true;
             if (canonicalTypeVisited(visited.items, type_id)) return true;
             try visited.append(context.allocator, type_id);
             defer _ = visited.pop();
@@ -535,7 +535,7 @@ pub fn Walker(comptime host: anytype) type {
             if (canonicalArcPayloadType(context, type_id)) |payload| {
                 return canonicalFirstNonTransferableResourcePath(context, allocator, path, program, payload, prefix, visited);
             }
-            if (canonicalTypeIsConcurrencyShareable(context, program, type_id)) return null;
+            if (canonicalTypeIsConcurrencySendable(context, program, type_id)) return null;
             if (canonicalTypeVisited(visited.items, type_id)) return null;
             try visited.append(allocator, type_id);
             defer _ = visited.pop();
@@ -1266,7 +1266,7 @@ pub fn Walker(comptime host: anytype) type {
             object: *const ast.Expr,
         ) SemaError!bool {
             const ty = (try mutableGlobalReceiverType(context, path, program, current_module, globals, locals, object)) orelse return false;
-            return canonicalTypeIsConcurrencyShareable(context, program, ty);
+            return canonicalTypeIsConcurrencySendable(context, program, ty);
         }
 
         fn mutableGlobalReceiverType(

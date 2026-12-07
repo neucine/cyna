@@ -20,7 +20,7 @@ pub enum MemoryOrder: i32 {
     seq_cst,
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub c struct Mutex {
     raw: c_size_t;
 
@@ -56,7 +56,7 @@ pub c struct Mutex {
 
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub c struct Condvar {
     raw: c_size_t;
 
@@ -92,12 +92,12 @@ pub c struct Condvar {
 
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub c struct SharedHandle {
     raw: c_size_t;
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub struct Shared<T> {
     handle: SharedHandle;
 
@@ -174,7 +174,7 @@ pub fn shared<T>(value: T): Shared<T> {
 @intrinsic("sync_share")
 fn sync_share<T>(value: T): Shared<T>;
 
-@concurrency.shareable
+@concurrency.sendable
 pub struct Locked<T> {
     shared: Shared<T>;
 
@@ -226,7 +226,7 @@ pub fn locked<T>(value: T): Locked<T> {
     };
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub struct ConcurrentList<T> {
     shared: Shared<List<T>>;
 
@@ -376,7 +376,7 @@ pub fn concurrent_list<T>(): ConcurrentList<T> {
     };
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub struct ConcurrentSlotMap<T> {
     shared: Shared<SlotMap<T>>;
 
@@ -483,7 +483,7 @@ pub fn concurrent_slot_map<T>(): ConcurrentSlotMap<T> {
     };
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub c struct AtomicI32 {
     raw: c_size_t;
 
@@ -534,7 +534,7 @@ pub c struct AtomicI32 {
 
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub c struct AtomicUsize {
     raw: c_size_t;
 
@@ -585,7 +585,7 @@ pub c struct AtomicUsize {
 
 }
 
-@concurrency.shareable
+@concurrency.sendable
 pub c struct AtomicBool {
     raw: c_size_t;
 

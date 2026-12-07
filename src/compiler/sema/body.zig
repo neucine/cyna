@@ -14757,7 +14757,7 @@ pub fn Owner(comptime host: anytype) type {
                     .layout = decl.layout,
                     .is_shared_value = decl.is_shared_value,
                     .is_owned_value = decl.is_owned_value,
-                    .is_concurrency_shareable = decl.is_concurrency_shareable,
+                    .is_concurrency_sendable = decl.is_concurrency_sendable,
                     .fields = .{ .ast_fields = decl.fields },
                 };
             }
@@ -14767,7 +14767,7 @@ pub fn Owner(comptime host: anytype) type {
                     .layout = decl.layout,
                     .is_shared_value = decl.is_shared_value,
                     .is_owned_value = decl.is_owned_value,
-                    .is_concurrency_shareable = decl.is_concurrency_shareable,
+                    .is_concurrency_sendable = decl.is_concurrency_sendable,
                     .fields = .{ .ast_fields = decl.fields },
                 };
             }
@@ -14777,7 +14777,7 @@ pub fn Owner(comptime host: anytype) type {
                     .layout = decl.layout,
                     .is_shared_value = decl.is_shared_value,
                     .is_owned_value = decl.is_owned_value,
-                    .is_concurrency_shareable = decl.is_concurrency_shareable,
+                    .is_concurrency_sendable = decl.is_concurrency_sendable,
                     .fields = .{ .inst_fields = decl.fields },
                 };
             }

@@ -102,14 +102,15 @@ test "parser accepts module import pub and distinct declarations" {
     try std.testing.expectEqual(@as(usize, 0), program.tests.len);
 }
 
-test "parser records thread safety attributes" {
+test "parser records concurrency and ownership attributes" {
     const source =
-        \\@concurrency.shareable
+        \\@concurrency.sendable
         \\pub struct Mutex {
         \\    raw: c_ulong;
         \\}
         \\
-        \\@shared_value
+        \\@concurrency.sendable
+        \\@ownership.shared
         \\pub struct Arc {
         \\    raw: c_ulong;
         \\}
@@ -133,7 +134,8 @@ test "parser records thread safety attributes" {
     defer program.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 3), program.structs.len);
-    try std.testing.expect(program.structs[0].is_concurrency_shareable);
+    try std.testing.expect(program.structs[0].is_concurrency_sendable);
+    try std.testing.expect(program.structs[1].is_concurrency_sendable);
     try std.testing.expect(program.structs[1].is_shared_value);
     try std.testing.expect(program.structs[2].is_owned_value);
     try std.testing.expectEqual(@as(usize, 2), program.functions.len);

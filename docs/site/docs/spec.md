@@ -5979,17 +5979,19 @@ The concurrency attributes have distinct contracts:
 | Attribute | Valid declaration | Meaning |
 | --- | --- | --- |
 | `@concurrency.isolated` | Cyna function or method with a body | The compiler checks reachable calls and access to mutable global state under the isolated function rules. Worker entrypoints do not need this attribute when the compiler can inspect their reachable calls. |
-| `@concurrency.shareable` | Non-packed struct in a trusted std/core module | The type's implementation promises that values can cross a worker boundary and be shared across workers. The compiler accepts this promise without checking the struct's fields for those capabilities. |
+| `@concurrency.sendable` | Non-packed struct in a trusted std/core module | The type's implementation promises that values can cross a worker boundary and be shared across workers. The compiler accepts this promise without checking the struct's fields for those capabilities. |
 | `@concurrency.trusted_extern` | Imported extern function | The declaration author promises that the opaque call is safe to use from isolated or worker code. The compiler cannot inspect the foreign body. |
 
 `@ownership.owned` and `@ownership.shared` govern value handoff and backing
-storage. They do not grant either concurrency capability. `@ownership.owned`
-is a trusted std/core declaration. `@ownership.shared` uses the explicit
-`std.prelude.SharedHandle` contract described above, so a package can define
-its own shared handle type. Application code normally uses the `std.sync`
-types and inferred worker checks rather than these ownership declarations. The
-former `@sync_resource`, `@unchecked_thread_safe`, and `@isolated` spellings
-are no longer accepted.
+storage. They do not grant either concurrency capability, but
+`@ownership.shared` and `@concurrency.sendable` may be used together when both
+contracts hold. `@ownership.owned` is a trusted std/core declaration.
+`@ownership.shared` uses the explicit `std.prelude.SharedHandle` contract
+described above, so a package can define its own shared handle type. Application
+code normally uses the `std.sync` types and inferred worker checks rather than
+these ownership declarations. The former `@sync_resource`,
+`@unchecked_thread_safe`, `@isolated`, `@concurrency.shareable`, and
+`@shared_value` spellings are no longer accepted.
 `@concurrency.isolated` is a limited static check, not a proof that every
 runtime effect or foreign function body is safe.
 

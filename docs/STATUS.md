@@ -125,7 +125,8 @@ implementation gaps. Availability is not a claim of complete verification.
 - `std.sync` primitives expose opaque hosted handles with private
   implementation-defined native/runtime storage, not portable identities
 - recognized thread-boundary analysis treats `std.sync` handles marked
-  `@concurrency.shareable` as transferable and shareable; arbitrary user extern
+  `@concurrency.sendable` as transferable and safe for shared concurrent
+  access; arbitrary user extern
   calls remain rejected unless explicitly marked `@concurrency.trusted_extern`
 - runtime string retain/release uses atomic refcounting, so immutable string
   backing can be safely shared across hosted concurrency boundaries
