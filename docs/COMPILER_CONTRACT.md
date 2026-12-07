@@ -17,15 +17,30 @@ the parts of the language the compiler owns directly.
 A builtin is a language surface, not a library function. Builtin types and
 operations are understood by the compiler without a normal `.cy` declaration.
 
-Examples include:
+The compiler's closed builtin type and method catalog is in
+`src/compiler/builtin.zig`. It contains these receiver types and methods:
 
-- `string`, slices, `[:]T`, `[;]T`, optionals, error unions, and tuples.
-- Operators and conversions that must have exact language meaning.
-- Builtin members such as `string.from`, which the compiler recognizes as a
-  builtin method rather than a callable intrinsic.
+| Type | Builtin methods |
+| --- | --- |
+| `string` | `len`, `is_empty`, `bytes`, `starts_with`, `ends_with`, `contains`, `find`, `rfind`, `slice`, `try_slice`, static `from` |
+| `[:]T` (dense storage) | `len`, `clone`, `clear`, `push`, `reserve`, `pop` |
+| `[;]T` (sparse storage) | `len`, `clear`, `contains_index`, `indices`, `insert`, `take` |
+| `[]T` / `[]const T` (slice) | `len` |
+| owned value | `ptr`, `leak` |
 
-A builtin has no body and no module you can import it from. The compiler owns
-its meaning, checking, and lowering.
+Other builtins are language syntax rather than entries in that method catalog:
+`i1` through `i64`, `u1` through `u64`, `isize`, `usize`, `f32`, `f64`,
+`bool`, `char`, `void`, `string`, C scalar types, pointers, borrows, slices,
+optionals, error unions, tuples, operators, literals, and conversions. The
+[language specification](SPEC.md) defines their rules.
+
+The compiler also classifies `print`, `println`, `eprint`, `eprintln`, and
+`assert` as language builtins. Their declarations use `@intrinsic` in
+`std.prelude`, so they also appear in the intrinsic list below.
+
+Builtin types and methods have no ordinary `.cy` implementation or importable
+module. The compiler owns their meaning, checking, and lowering. The five
+callable language builtins above have declarations in `std.prelude`.
 
 ## Intrinsics
 
@@ -46,8 +61,20 @@ cannot do the job, or when a plain function would add cost the language promises
 not to add. An intrinsic may lower directly to compiler output, or it may call a
 runtime function.
 
-Typical intrinsics cover printing and assertions, value equality, owned-value
-construction, interpolation, slice swapping, and hosted concurrency primitives.
+The complete named `@intrinsic` catalog in `src/compiler/intrinsics.zig` is:
+
+| Declaring module | Intrinsic names |
+| --- | --- |
+| `std.prelude` | `print`, `println`, `eprint`, `eprintln`, `assert`, `value.eq`, `owned_from_raw`, `interpolate` |
+| `std.fmt` | `interpolate_into` |
+| `std.slice` | `slice_swap` |
+| `std.sync` | `sync_share` |
+| `std.own` | `arc_new` |
+| `std.thread` | `spawn`, `task_group_spawn`, `task_group_spawn_context`, `task_context_spawn`, `task_result_take` |
+
+The same registry also has compiler-known syntax hooks (`index`, `index_set`,
+`iter`, `iter_has_next`, `iter_next`, and `iter_item`) and the
+`embedded.task.spawn` contract. These are not named `@intrinsic` declarations.
 
 ## Runtime
 
@@ -89,16 +116,26 @@ compiler metadata, not calls that execute at runtime. A declaration still needs
 a valid signature, visibility, and ownership rules; an attribute only tells a
 compiler phase how to read or lower that declaration.
 
-Examples include `@intrinsic`, `@abi`, `@link.import`, `@syntax.*`, and the
-`@concurrency.*` contracts. The compiler reads them during parsing, semantic
-analysis, lowering, or code generation. They do not create a public call surface
-by themselves.
+The parser accepts these attributes:
+
+| Attribute | Purpose |
+| --- | --- |
+| `@abi("c")` | Use the C calling convention. |
+| `@link.import("symbol")`, `@link.export("symbol")` | Name an imported or exported C symbol; the symbol argument is optional. |
+| `@asm.export("symbol")` | Export an assembly-visible symbol; the symbol argument is optional. |
+| `@intrinsic("name")` | Bind a compiler-owned declaration to a named intrinsic. |
+| `@concurrency.isolated`, `@concurrency.sendable`, `@concurrency.trusted_extern` | Declare concurrency boundaries and trusted external calls. |
+| `@ownership.owned`, `@ownership.shared` | Declare ownership contracts. |
+| `@syntax.index`, `@syntax.index_set` | Bind indexing and indexed assignment. |
+| `@syntax.iter`, `@syntax.iter_has_next`, `@syntax.iter_next`, `@syntax.iter_item` | Bind iteration operations. |
+| `@syntax.slice_view`, `@syntax.sequence_literal` | Bind slice views and sequence literals. |
+
+The compiler reads them during parsing, semantic analysis, lowering, or code
+generation. They do not create a public call surface by themselves.
 
 Attributes are not a general extension mechanism for application code. Keep the
 set small, and prefer a plain function or a `std` declaration when the same
-contract can be stated without metadata. The attribute set will be redesigned
-in a later work; this page describes the current boundary, not a stability
-promise for individual attributes.
+contract can be stated without metadata.
 
 ## Related pages
 
