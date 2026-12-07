@@ -181,7 +181,7 @@ pub fn needsExternImportValueBridge(function: lir.Function) bool {
 pub fn needsIndirectReturn(module: lir.Module, function: lir.Function, ty: lir.TypeId) Error!bool {
     const c_boundary = usesCallableBoundary(function);
     if (!module.target_abi.is_aarch64 and !((module.target_abi.is_x86_64_sysv or module.target_abi.is_x86_64_windows) and c_boundary)) return false;
-    if (module.target_abi.is_aarch64_darwin and usesCallableBoundary(function) and cStructHomogeneousFloatFields(module, ty) != null) return false;
+    if (module.target_abi.is_aarch64 and usesCallableBoundary(function) and cStructHomogeneousFloatFields(module, ty) != null) return false;
 
     if (!isAggregateBoundaryType(module, ty) and !(module.target_abi.is_x86_64_windows and c_boundary and module.types[ty] == .string)) return false;
 
@@ -196,7 +196,7 @@ pub fn needsIndirectReturn(module: lir.Module, function: lir.Function, ty: lir.T
 pub fn indirectParamInfo(module: lir.Module, function: lir.Function, ty: lir.TypeId) Error!?SizeAlign {
     const c_boundary = usesCallableBoundary(function);
     if (!module.target_abi.is_aarch64 and !((module.target_abi.is_x86_64_sysv or module.target_abi.is_x86_64_windows) and c_boundary)) return null;
-    if (module.target_abi.is_aarch64_darwin and usesCallableBoundary(function) and cStructHomogeneousFloatFields(module, ty) != null) return null;
+    if (module.target_abi.is_aarch64 and usesCallableBoundary(function) and cStructHomogeneousFloatFields(module, ty) != null) return null;
 
     if (!isAggregateBoundaryType(module, ty) and !(module.target_abi.is_x86_64_windows and c_boundary and module.types[ty] == .string)) return null;
 
@@ -226,7 +226,7 @@ pub fn cLayoutAbiCoercionType(
     module: lir.Module,
     ty: lir.TypeId,
 ) Error!?[]u8 {
-    if (!module.target_abi.is_aarch64_darwin and !module.target_abi.is_x86_64_sysv and
+    if (!module.target_abi.is_aarch64_darwin and !module.target_abi.is_aarch64_linux and !module.target_abi.is_x86_64_sysv and
         !module.target_abi.is_x86_64_windows) return null;
     if (isNullablePointer(module, ty)) return null;
     if (module.target_abi.is_x86_64_windows) {
@@ -298,7 +298,7 @@ fn cStructHomogeneousFloatFields(module: lir.Module, ty: lir.TypeId) ?u16 {
 
 fn hasCLayoutScalarCoercion(module: lir.Module, ty: lir.TypeId) Error!bool {
     if (isNullablePointer(module, ty)) return false;
-    if (!module.target_abi.is_aarch64_darwin and !module.target_abi.is_x86_64_sysv and
+    if (!module.target_abi.is_aarch64_darwin and !module.target_abi.is_aarch64_linux and !module.target_abi.is_x86_64_sysv and
         !module.target_abi.is_x86_64_windows) return false;
     if (module.target_abi.is_x86_64_windows) {
         if (!isAggregateBoundaryType(module, ty)) return false;
@@ -685,7 +685,7 @@ test "returnType and paramType use normalized public callable-boundary dense ABI
 }
 
 test "target ABI layout controls indirect C aggregate returns" {
-    for ([_][]const u8{ "aarch64-apple-darwin", "x86_64-unknown-linux-gnu" }) |target| {
+    for ([_][]const u8{ "aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu" }) |target| {
         const module = lir.Module{
             .types = &.{
                 .{ .int = .{ .bits = 64, .signed = true } },

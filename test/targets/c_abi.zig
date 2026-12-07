@@ -25,6 +25,12 @@ test "C ABI large cstruct boundary follows target aggregate policy" {
 
     const checks = [_]parity.LlvmCheck{
         .{
+            .target = .{ .name = "aarch64-linux", .triple = "aarch64-unknown-linux-gnu" },
+            .contains = &.{
+                "define void @bounce(ptr sret({ i64, i64, i64 }) %retptr, ptr %abi_arg0)",
+            },
+        },
+        .{
             .target = parity.freestanding_64[0],
             .contains = &.{
                 "define void @bounce(ptr sret({ i64, i64, i64 }) %retptr, ptr %abi_arg0)",
@@ -64,6 +70,11 @@ test "AArch64 C ABI small cstruct boundary remains direct" {
     ;
 
     const checks = [_]parity.LlvmCheck{
+        .{
+            .target = .{ .name = "aarch64-linux", .triple = "aarch64-unknown-linux-gnu" },
+            .contains = &.{"define [2 x i64] @bounce_pair([2 x i64] %abi_arg0)"},
+            .excludes = &.{"sret({ i64, i64 })"},
+        },
         .{
             .target = parity.aarch64[0],
             .contains = &.{"define { i64, i64 } @bounce_pair({ i64, i64 } %arg0)"},

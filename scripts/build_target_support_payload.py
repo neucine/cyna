@@ -34,6 +34,7 @@ def compile_object(clang: Path, zig: Path | None, source: Path, output: Path, ta
     if zig is not None:
         zig_targets = {
             "x86_64-unknown-linux-gnu": "x86_64-linux-gnu",
+            "aarch64-unknown-linux-gnu": "aarch64-linux-gnu",
             "aarch64-" + "apple-darwin": "aarch64-macos",
         }
         zig_target = zig_targets.get(target)

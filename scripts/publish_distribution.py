@@ -16,6 +16,7 @@ from clang_resources import stage_clang_resource_headers, resource_header_manife
 SUPPORTED_TARGETS = [
     ("aarch64-apple-darwin", True),
     ("x86_64-unknown-linux-gnu", True),
+    ("aarch64-unknown-linux-gnu", True),
     ("aarch64-none-elf", False),
     ("x86_64-none-elf", False),
     ("riscv64-none-elf", False),
