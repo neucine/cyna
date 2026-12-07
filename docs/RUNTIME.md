@@ -10,7 +10,7 @@ The public source-level API is listed in
 [standard library and runtime API](STD_RUNTIME_API.md).
 
 The compiler contract for builtins, intrinsics, and runtime symbols is described
-in [compiler contract](std_runtime.md).
+in [compiler contract](COMPILER_CONTRACT.md).
 
 ## What is linked
 

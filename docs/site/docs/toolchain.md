@@ -58,25 +58,38 @@ linking libraries for a different target.
 
 ## Host and build targets
 
-The **host** is where the compiler runs. The **target** is where its output
-runs. Cyna targets development hosts: macOS on Apple Silicon, Linux on x86-64,
-and Windows on x86-64. It can cross-build for the freestanding
-targets `aarch64-none-elf`, `x86_64-none-elf`, `riscv64-none-elf`,
+The **host** is where the Cyna compiler runs. The **target** is where the
+program it builds runs. Cyna has three compiler hosts:
+
+| Compiler host | `native` builds for |
+| --- | --- |
+| Apple Silicon macOS | `aarch64-apple-darwin` |
+| x86-64 Linux | `x86_64-unknown-linux-gnu` |
+| x86-64 Windows | `x86_64-pc-windows-gnu` |
+
+Each host accepts the same explicit target list: the three targets above,
+`aarch64-unknown-linux-gnu` (ARM Linux), and the freestanding targets
+`aarch64-none-elf`, `x86_64-none-elf`, `riscv64-none-elf`,
 `riscv32-none-elf`, `arm-none-eabi`, and `thumbv7em-none-eabi`.
-Server-only hosted targets such as `aarch64-unknown-linux-gnu` are out of
-scope.
+For example, an x86-64 Linux compiler can target ARM Linux. This does not
+require a Cyna compiler distribution that runs on ARM Linux.
+
+Target selection and a complete linked program are separate: a cross-build
+needs target support, matching C headers and link libraries, and any required
+SDK or linker setup on the host. An installed distribution may provide some
+of these inputs; extra project dependencies must also match the target.
 
 Use `target = "native"` (or omit it) to build for the host. Hosted targets
-also accept `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, and
-`x86_64-pc-windows-gnu`. Windows builds use the GNU toolchain conventions;
-the Windows distribution includes the matching C headers and runtime libraries.
-Selecting a cross-target still requires its matching headers and link libraries.
+also accept `aarch64-apple-darwin`, `aarch64-unknown-linux-gnu`,
+`x86_64-unknown-linux-gnu`, and `x86_64-pc-windows-gnu`. Windows builds use
+the GNU toolchain conventions; the Windows distribution includes the matching
+C headers and runtime libraries.
 
 Select a target in a project's `cyna.toml`:
 
 ```toml
 [build]
-target = "aarch64-none-elf"
+target = "aarch64-unknown-linux-gnu"
 ```
 
 `cyna run` and `cyna test` execute native outputs on the supported host.
