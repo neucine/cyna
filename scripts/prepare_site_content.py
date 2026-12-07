@@ -23,7 +23,7 @@ DOC_PAGES = {
     "CONCURRENCY": "concurrency",
     "SEMANTICS": "semantics",
     "RUNTIME": "runtime",
-    "std_runtime": "std-runtime",
+    "COMPILER_CONTRACT": "compiler-contract",
     "STD_RUNTIME_API": "std-runtime-api",
     "PHILOSOPHY": "philosophy",
     "STATUS": "status",
