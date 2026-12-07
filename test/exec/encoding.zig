@@ -38,10 +38,10 @@ test "native std.encoding hex round trip and strict errors" {
         \\
         \\fn main(): i32 {
         \\    const input: [5]u8 = [0, 1, 15, 16, 255];
-        \\    const encoded = encoding.hex_encode(input[..]);
+        \\    const encoded = encoding.encode_hex(input[..]);
         \\    if encoded != "00010f10ff" { return 1; }
         \\
-        \\    const decoded = encoding.hex_decode(encoded) catch (problem) {
+        \\    const decoded = encoding.decode_hex(encoded) catch (problem) {
         \\        const ignored = problem;
         \\        return 2;
         \\    };

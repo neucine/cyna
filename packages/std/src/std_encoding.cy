@@ -47,6 +47,10 @@ pub fn hex_encode(bytes: []const u8): string {
     };
 }
 
+pub fn encode_hex(bytes: []const u8): string {
+    return hex_encode(bytes);
+}
+
 pub fn hex_decode(text: string): List<u8> !HexError {
     const bytes = text.bytes();
     if bytes.len() % 2 != 0 {
@@ -71,4 +75,8 @@ pub fn hex_decode(text: string): List<u8> !HexError {
         index = index + 2;
     }
     return decoded;
+}
+
+pub fn decode_hex(text: string): List<u8> !HexError {
+    return try hex_decode(text);
 }

@@ -139,7 +139,8 @@ All three atomic types provide these methods:
 | Method | Signature | Description |
 | --- | --- | --- |
 | `is_valid` | `fn is_valid(self: AtomicT): bool` | Reports whether the handle is valid. |
-| `deinit` | `fn deinit(self: AtomicT): SyncStatus` | Destroys the atomic. |
+| `destroy` | `fn destroy(self: AtomicT): SyncStatus` | Destroys the atomic. |
+| `deinit` | `fn deinit(self: AtomicT): SyncStatus` | Earlier name for `destroy`. |
 | `load` | `fn load(self: AtomicT, order: MemoryOrder): T` | Reads the current value. |
 | `store` | `fn store(self: AtomicT, value: T, order: MemoryOrder): SyncStatus` | Writes a value. |
 | `exchange` | `fn exchange(self: AtomicT, value: T, order: MemoryOrder): T` | Replaces and returns the old value. |

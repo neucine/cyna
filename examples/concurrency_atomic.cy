@@ -50,7 +50,7 @@ fn main(): i32 {
     }
 
     const total = counter.load(MemoryOrder.seq_cst);
-    if counter.deinit() != SyncStatus.ok {
+    if counter.destroy() != SyncStatus.ok {
         return 6;
     }
     return total;

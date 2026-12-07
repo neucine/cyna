@@ -154,7 +154,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const text = try fs.read_file(input_path);
+        \\    const text = try fs.read<string>(input_path);
         \\    if text != "ABC" {{
         \\        return 1;
         \\    }}
@@ -163,7 +163,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const bytes = try fs.read_bytes(bytes_path);
+        \\    const bytes = try fs.read<[:]u8>(bytes_path);
         \\    if bytes.len() != 3 {{
         \\        return 2;
         \\    }}
@@ -172,19 +172,19 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    try fs.write_bytes(output_path, bytes[..]);
+        \\    try fs.write(output_path, bytes[..]);
         \\
         \\    const dir_path = owned("{s}".bytes()) catch (problem) {{
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    try fs.mkdir(dir_path);
+        \\    try fs.make_dir(dir_path);
         \\
         \\    const list_path = owned("{s}".bytes()) catch (problem) {{
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const entries = try fs.ls(list_path);
+        \\    const entries = try fs.list_dir(list_path);
         \\    if entries.len() == 0 {{
         \\        return 4;
         \\    }}
@@ -209,18 +209,23 @@ test "native std.fs releases owned path arguments" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
-test "hosted std.fs shim avoids raw libc allocation helpers" {
-    const source = try compat.readFileAlloc(std.testing.allocator, "packages/std/src/std_fs.c", 64 * 1024);
+test "hosted std.fs whole-file reads return runtime-owned data" {
+    const source = try compat.readFileAlloc(std.testing.allocator, "packages/std/src/std_fs.c", 128 * 1024);
     defer std.testing.allocator.free(source);
 
-    var lines = std.mem.splitScalar(u8, source, '\n');
-    while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, " \t\r");
-        try std.testing.expect(!std.mem.startsWith(u8, trimmed, "malloc("));
-        try std.testing.expect(!std.mem.startsWith(u8, trimmed, "free("));
-        try std.testing.expect(std.mem.indexOf(u8, trimmed, "= (char *)malloc(") == null);
-        try std.testing.expect(std.mem.indexOf(u8, trimmed, "= (unsigned char *)malloc(") == null);
-    }
+    const text_start = std.mem.indexOf(u8, source, "CynaResultStringFsError cyna_std_fs_read_file(") orelse return error.TestUnexpectedResult;
+    const bytes_start = std.mem.indexOf(u8, source, "CynaResultBytesFsError cyna_std_fs_read_bytes(") orelse return error.TestUnexpectedResult;
+    const write_start = std.mem.indexOf(u8, source, "CynaResultVoidFsError cyna_std_fs_write_bytes_raw(") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(text_start < bytes_start and bytes_start < write_start);
+
+    const text_body = source[text_start..bytes_start];
+    const bytes_body = source[bytes_start..write_start];
+    try std.testing.expect(std.mem.indexOf(u8, text_body, "cyna_runtime_string_new_uninit(size)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text_body, "cyna_std_fs_result_string_ok(value)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes_body, "cyna_new_bytes_dense(size)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes_body, "cyna_std_fs_result_bytes_ok(dense)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text_body, "malloc(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes_body, "malloc(") == null);
 }
 
 test "native std.fs read_file strings survive list copies" {

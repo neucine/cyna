@@ -55,6 +55,10 @@ pub struct Object {
         return none;
     }
 
+    pub fn find_index(self: &const Object, key: string): ?usize {
+        return self.find(key);
+    }
+
     pub fn contains(self: &const Object, key: string): bool {
         return self.find(key) != none;
     }
