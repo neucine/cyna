@@ -1626,8 +1626,8 @@ These are the core proof obligations that implementation work should preserve.
 
 ## What Proof-Complete Means Here
 
-"Proof-complete" in this context does not mean a finished mechanized theorem
-prover artifact.
+"Proof-complete" in this context does not mean every part of surface Cyna has
+a mechanized proof.
 
 It means:
 
@@ -1639,6 +1639,12 @@ It means:
 
 If new language features cannot be expressed in this model without inventing a
 second ownership theory, the model is incomplete.
+
+A mechanized Lean proof now covers the ownership rules, runtime model, finite
+control flow, and finite-layout cleanup described in
+[Checked ownership core](OWNERSHIP_PROOF.md). The result is about those rules,
+not about whether the compiler implements them. Compiler compliance and the
+broader surface semantics described below remain separate work.
 
 ## Formalization Roadmap
 
