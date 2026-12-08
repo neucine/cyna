@@ -4,6 +4,10 @@ The Cyna Buildkite pipeline runs a quick macOS check by default. Linux and
 Windows quick checks are opt-in so an ordinary change does not need every
 runner to be awake.
 
+It also checks the Lean ownership proof independently of the compiler checks.
+That job needs Lean's `lake` command on its macOS runner. The proof pins Lean
+4.36.0 in `proofs/ownership/lean-toolchain`.
+
 ## Run the Linux or Windows check
 
 On a pull request, add one of these labels:

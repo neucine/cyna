@@ -1,0 +1,10 @@
+name = "cynaOwnershipKernel"
+version = "0.1.0"
+defaultTargets = ["CynaOwnershipKernel"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "CynaOwnershipKernel"
+roots = ["CynaOwnershipKernel"]
