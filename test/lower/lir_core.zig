@@ -217,8 +217,8 @@ test "LIR lowers c_float fixed array literals as 32-bit floats" {
     const text = try lir_support.lowerLirText(std.testing.allocator, "lir_c_float_array.cy", source);
     defer std.testing.allocator.free(text);
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "[1]f32") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "[1]f64") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "rounded: [1]f32") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "rounded: [1]f64") == null);
 }
 
 test "LIR lowers checked integer and enum casts" {
