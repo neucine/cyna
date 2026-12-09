@@ -5334,7 +5334,7 @@ const call_summary_source =
     \\}
     \\fn prunedCall(value: i32): i32!Failure {
     \\    const total = succeedsWith((alwaysFails()!), value);
- !   \\    return total;
+    \\    return total;
     \\}
 ;
 

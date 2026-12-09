@@ -66,12 +66,12 @@ pub struct Object {
     pub fn bool(self: &const Object, key: string): ?bool {
         if self.has(key) {
             switch self[key] {
-            .bool(flag) => {
-                return flag;
-            }
-            _ => {
-                return none;
-            }
+                .bool(flag) => {
+                    return flag;
+                }
+                _ => {
+                    return none;
+                }
             }
         }
         return none;
@@ -84,16 +84,16 @@ pub struct Object {
     pub fn i64(self: &const Object, key: string): ?i64 {
         if self.has(key) {
             switch self[key] {
-            .number(number) => {
-                const parsed = i64.from_string(number.spelling) catch (problem) {
-                    const ignored = problem;
+                .number(number) => {
+                    const parsed = i64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
                     return none;
-                };
-                return parsed;
-            }
-            _ => {
-                return none;
-            }
+                }
             }
         }
         return none;
@@ -102,16 +102,16 @@ pub struct Object {
     pub fn float(self: &const Object, key: string): ?f64 {
         if self.has(key) {
             switch self[key] {
-            .number(number) => {
-                const parsed = f64.from_string(number.spelling) catch (problem) {
-                    const ignored = problem;
+                .number(number) => {
+                    const parsed = f64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
                     return none;
-                };
-                return parsed;
-            }
-            _ => {
-                return none;
-            }
+                }
             }
         }
         return none;
@@ -120,12 +120,12 @@ pub struct Object {
     pub fn string(self: &const Object, key: string): ?string {
         if self.has(key) {
             switch self[key] {
-            .string(text) => {
-                return text;
-            }
-            _ => {
-                return none;
-            }
+                .string(text) => {
+                    return text;
+                }
+                _ => {
+                    return none;
+                }
             }
         }
         return none;
@@ -150,12 +150,12 @@ pub struct Array {
     pub fn bool(self: &const Array, index: usize): ?bool {
         if index < self.items.len() {
             switch self[index] {
-            .bool(flag) => {
-                return flag;
-            }
-            _ => {
-                return none;
-            }
+                .bool(flag) => {
+                    return flag;
+                }
+                _ => {
+                    return none;
+                }
             }
         }
         return none;
@@ -168,16 +168,16 @@ pub struct Array {
     pub fn i64(self: &const Array, index: usize): ?i64 {
         if index < self.items.len() {
             switch self[index] {
-            .number(number) => {
-                const parsed = i64.from_string(number.spelling) catch (problem) {
-                    const ignored = problem;
+                .number(number) => {
+                    const parsed = i64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
                     return none;
-                };
-                return parsed;
-            }
-            _ => {
-                return none;
-            }
+                }
             }
         }
         return none;
@@ -186,16 +186,16 @@ pub struct Array {
     pub fn float(self: &const Array, index: usize): ?f64 {
         if index < self.items.len() {
             switch self[index] {
-            .number(number) => {
-                const parsed = f64.from_string(number.spelling) catch (problem) {
-                    const ignored = problem;
+                .number(number) => {
+                    const parsed = f64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
                     return none;
-                };
-                return parsed;
-            }
-            _ => {
-                return none;
-            }
+                }
             }
         }
         return none;
@@ -204,12 +204,12 @@ pub struct Array {
     pub fn string(self: &const Array, index: usize): ?string {
         if index < self.items.len() {
             switch self[index] {
-            .string(text) => {
-                return text;
-            }
-            _ => {
-                return none;
-            }
+                .string(text) => {
+                    return text;
+                }
+                _ => {
+                    return none;
+                }
             }
         }
         return none;

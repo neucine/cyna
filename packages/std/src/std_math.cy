@@ -20,38 +20,62 @@ extern c("floor") fn native_floor_f64(value: c_double): c_double;
 extern c("cyna_std_math_to_f32") fn native_to_f32(value: c_double, output: *c_float): c_int;
 
 pub fn log2<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_log2_f32(value as c_float) as f32; }
-    else { return native_log2_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_log2_f32(value as c_float) as f32;
+    } else {
+        return native_log2_f64(value as c_double) as f64;
+    }
 }
 // Host libm handles nonfinite inputs and domains: log(0) is -infinity,
 // log(negative) is NaN, and exp overflows to positive infinity.
 pub fn log<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_log_f32(value as c_float) as f32; }
-    else { return native_log_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_log_f32(value as c_float) as f32;
+    } else {
+        return native_log_f64(value as c_double) as f64;
+    }
 }
 pub fn exp<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_exp_f32(value as c_float) as f32; }
-    else { return native_exp_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_exp_f32(value as c_float) as f32;
+    } else {
+        return native_exp_f64(value as c_double) as f64;
+    }
 }
 pub fn sqrt<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_sqrt_f32(value as c_float) as f32; }
-    else { return native_sqrt_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_sqrt_f32(value as c_float) as f32;
+    } else {
+        return native_sqrt_f64(value as c_double) as f64;
+    }
 }
 pub fn pow<T: FloatValue>(base: T, exponent: T): T {
-    if (T == f32) { return native_pow_f32(base as c_float, exponent as c_float) as f32; }
-    else { return native_pow_f64_bits(base as c_double, exponent as c_double) as~ f64; }
+    if (T == f32) {
+        return native_pow_f32(base as c_float, exponent as c_float) as f32;
+    } else {
+        return native_pow_f64_bits(base as c_double, exponent as c_double) as~ f64;
+    }
 }
 pub fn round<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_round_f32(value as c_float) as f32; }
-    else { return native_round_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_round_f32(value as c_float) as f32;
+    } else {
+        return native_round_f64(value as c_double) as f64;
+    }
 }
 pub fn exp2<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_exp2_f32(value as c_float) as f32; }
-    else { return native_exp2_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_exp2_f32(value as c_float) as f32;
+    } else {
+        return native_exp2_f64(value as c_double) as f64;
+    }
 }
 pub fn floor<T: FloatValue>(value: T): T {
-    if (T == f32) { return native_floor_f32(value as c_float) as f32; }
-    else { return native_floor_f64(value as c_double) as f64; }
+    if (T == f32) {
+        return native_floor_f32(value as c_float) as f32;
+    } else {
+        return native_floor_f64(value as c_double) as f64;
+    }
 }
 
 // Returns none for nonfinite input or a magnitude above the largest finite f32.
