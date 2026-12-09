@@ -71,10 +71,10 @@ Call these through the module or an imported name.
 | `read_to_end` | `fn read_to_end<R: Reader>(reader: &R, max_bytes: usize): List<u8> ! IoError` | Reads at most `max_bytes` into an owned list. |
 | `read_exact` | `fn read_exact<R: Reader>(reader: &R, dest: []u8): void ! IoError` | Fills `dest` or reports `unexpected_eof`. |
 | `write_all` | `fn write_all<W: Writer>(writer: &W, data: []const u8): void ! IoError` | Repeats partial writes until every byte is written. |
-| `buffered_reader` | `fn buffered_reader<R: Reader>(reader: R): BufferedReader<R> ! IoError` | Creates a reader with the default buffer size. |
-| `buffered_reader_with_capacity` | `fn buffered_reader_with_capacity<R: Reader>(reader: R, capacity: usize): BufferedReader<R> ! IoError` | Creates a reader with a chosen buffer size. |
-| `buffered_writer` | `fn buffered_writer<W: Writer & Flushable>(writer: W): BufferedWriter<W> ! IoError` | Creates a writer with the default buffer size. |
-| `buffered_writer_with_capacity` | `fn buffered_writer_with_capacity<W: Writer & Flushable>(writer: W, capacity: usize): BufferedWriter<W> ! IoError` | Creates a writer with a chosen buffer size. |
+| `buffered_reader` | `fn buffered_reader<R: Reader>(reader: R): BufferedReader<R>` | Creates a reader with the default 8192-byte buffer. |
+| `buffered_reader_with_capacity` | `fn buffered_reader_with_capacity<R: Reader>(reader: R, capacity: usize): BufferedReader<R> ! IoError` | Creates a reader with a chosen buffer size and rejects zero capacity. |
+| `buffered_writer` | `fn buffered_writer<W: Writer & Flushable>(writer: W): BufferedWriter<W>` | Creates a writer with the default 8192-byte buffer. |
+| `buffered_writer_with_capacity` | `fn buffered_writer_with_capacity<W: Writer & Flushable>(writer: W, capacity: usize): BufferedWriter<W> ! IoError` | Creates a writer with a chosen buffer size and rejects zero capacity. |
 | `write_string` | `fn write_string(value: string): void` | Writes a string through the builtin print path. |
 | `write_line` | `fn write_line(value: string): void` | Writes a string and a newline through the builtin print path. |
 | `stdin` / `stdout` / `stderr` | `fn stdin(): Stdin`, `fn stdout(): Stdout`, `fn stderr(): Stderr` | Returns process stream values. |
@@ -169,7 +169,7 @@ Write a string through a generic writer:
 import { IoError, Writer, write_all } from std.io;
 
 fn save<W: Writer>(writer: &W, message: string): void ! IoError {
-    try write_all(writer, message.bytes());
+    write_all(writer, message.bytes())!;
     return;
 }
 ```
@@ -181,10 +181,10 @@ import std.io;
 import { IoError } from std.io;
 
 fn write_report(): void ! IoError {
-    var writer = try io.buffered_writer(io.stdout());
-    try io.write_all(&writer, "name: Cyna\n".bytes());
-    try io.write_all(&writer, "status: ready\n".bytes());
-    try writer.flush();
+    var writer = io.buffered_writer(io.stdout());
+    io.write_all(&writer, "name: Cyna\n".bytes())!;
+    io.write_all(&writer, "status: ready\n".bytes())!;
+    writer.flush()!;
     return;
 }
 ```

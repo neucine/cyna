@@ -6,6 +6,7 @@ pub enum ConfigError: i32 {
     invalid_value = 0,
     startup_locked,
     readonly,
+    environment,
 }
 
 pub enum Mutability: i32 {
@@ -14,14 +15,13 @@ pub enum Mutability: i32 {
     readonly,
 }
 
-// A setting owns its value. Applications group settings in an ordinary struct.
-// The parser is explicit because Cyna has no struct field reflection.
-pub struct Setting<T> {
+// A setting owns its value and loads its environment text through the subject
+// type's FromString. Applications group settings in an ordinary struct.
+pub struct Setting<T: FromString> {
     value: T;
     env_name: string;
     mutability: Mutability;
     locked: bool;
-    parser: fn (string): T ! ConfigError;
 
     pub fn get(self: &const Setting<T>): T {
         return self.value;
@@ -38,17 +38,55 @@ pub struct Setting<T> {
     }
 
     pub fn load_env(self: &Setting<T>): bool ! ConfigError {
+        if self.mutability == Mutability.startup and self.locked {
+            throw ConfigError.startup_locked;
+        }
+        if self.mutability == Mutability.readonly and self.locked {
+            throw ConfigError.readonly;
+        }
         const env = Env.load() catch (problem) {
             const ignored = problem;
-            throw ConfigError.invalid_value;
+            throw ConfigError.environment;
         };
         const raw = env[self.env_name];
         if raw is none {
             return false;
         }
-        const parse = self.parser;
-        const parsed = parse(raw)!;
-        self.set(parsed)!;
+        const parsed = T.from_string(raw) catch (problem) {
+            const ignored = problem;
+            throw ConfigError.invalid_value;
+        };
+        // The first load populates a readonly value; later loads and set() fail.
+        self.value = parsed;
+        if self.mutability == Mutability.readonly {
+            self.locked = true;
+        }
+        return true;
+    }
+
+    // Load with a parser that adds checks on top of T.from_string, such as a
+    // positive-number rule. The parser error is returned unchanged.
+    pub fn load_env_with(self: &Setting<T>, parser: fn (string): T ! ConfigError): bool ! ConfigError {
+        if self.mutability == Mutability.startup and self.locked {
+            throw ConfigError.startup_locked;
+        }
+        if self.mutability == Mutability.readonly and self.locked {
+            throw ConfigError.readonly;
+        }
+        const env = Env.load() catch (problem) {
+            const ignored = problem;
+            throw ConfigError.environment;
+        };
+        const raw = env[self.env_name];
+        if raw is none {
+            return false;
+        }
+        const parsed = parser(raw)!;
+        // The first load populates a readonly value; later loads and set() fail.
+        self.value = parsed;
+        if self.mutability == Mutability.readonly {
+            self.locked = true;
+        }
         return true;
     }
 
@@ -59,46 +97,35 @@ pub struct Setting<T> {
     }
 }
 
-pub fn startup<T>(env_name: string, default_value: T, parser: fn (string): T ! ConfigError): Setting<T> {
+pub fn startup<T: FromString>(env_name: string, default_value: T): Setting<T> {
     return Setting<T> {
         value: default_value,
         env_name: env_name,
         mutability: Mutability.startup,
-        locked: false,
-        parser: parser
+        locked: false
     };
 }
 
-pub fn runtime<T>(env_name: string, default_value: T, parser: fn (string): T ! ConfigError): Setting<T> {
+pub fn runtime<T: FromString>(env_name: string, default_value: T): Setting<T> {
     return Setting<T> {
         value: default_value,
         env_name: env_name,
         mutability: Mutability.runtime,
-        locked: false,
-        parser: parser
+        locked: false
     };
 }
 
-pub fn readonly<T>(env_name: string, default_value: T, parser: fn (string): T ! ConfigError): Setting<T> {
+pub fn readonly<T: FromString>(env_name: string, default_value: T): Setting<T> {
     return Setting<T> {
         value: default_value,
         env_name: env_name,
         mutability: Mutability.readonly,
-        locked: false,
-        parser: parser
+        locked: false
     };
 }
 
-pub fn parse_bool(raw: string): bool ! ConfigError {
-    if raw == "true" or raw == "yes" or raw == "1" or raw == "on" {
-        return true;
-    }
-    if raw == "false" or raw == "no" or raw == "0" or raw == "off" {
-        return false;
-    }
-    throw ConfigError.invalid_value;
-}
-
+// Validation parsers for load_env_with. Plain conversion now lives in
+// FromString, so these only add the extra rule.
 pub fn parse_positive_usize(raw: string): usize ! ConfigError {
     const bytes = raw.bytes();
     if bytes.len() == 0 {

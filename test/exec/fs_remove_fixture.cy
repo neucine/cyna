@@ -4,12 +4,12 @@ import { FsError } from std.fs;
 fn run(): i32 ! FsError {
     const base = "__ROOT_PATH__";
     const file = $"{base}/remove-me.txt";
-    try fs.write_file(file, "payload");
-    if not try fs.exists(file) {
+    fs.write(file, "payload")!;
+    if not fs.exists(file)! {
         return 1;
     }
-    try fs.remove(file);
-    if try fs.exists(file) {
+    fs.remove(file)!;
+    if fs.exists(file)! {
         return 2;
     }
 
@@ -25,7 +25,7 @@ fn run(): i32 ! FsError {
     }
 
     const directory = $"{base}/remove-directory";
-    try fs.mkdir(directory);
+    fs.make_dir(directory)!;
     var directory_rejected = false;
     fs.remove(directory) catch (code) {
         const ignored = code;
@@ -34,19 +34,19 @@ fn run(): i32 ! FsError {
     if not directory_rejected {
         return 5;
     }
-    if not try fs.exists(directory) {
+    if not fs.exists(directory)! {
         return 6;
     }
-    try fs.remove_dir(directory);
+    fs.remove_dir(directory)!;
 
     const link = $"{base}/link-entry";
     const link_target = $"{base}/link-target.txt";
-    if try fs.exists(link) {
-        try fs.remove(link);
-        if try fs.exists(link) {
+    if fs.exists(link)! {
+        fs.remove(link)!;
+        if fs.exists(link)! {
             return 7;
         }
-        if not try fs.exists(link_target) {
+        if not fs.exists(link_target)! {
             return 8;
         }
     }

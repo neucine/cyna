@@ -20,7 +20,7 @@ test "LIR transfers owned result success through catch and try narrowing" {
     const source =
         \\enum Failure { bad; }
         \\fn make(): [:]u8!Failure { return [4, 7]; }
-        \\fn forward(): [:]u8!Failure { return try make(); }
+        \\fn forward(): [:]u8!Failure { return make()!; }
         \\fn main(): i32 {
         \\    const bytes = forward() catch (code) { return 1; };
         \\    return bytes[0] as i32;

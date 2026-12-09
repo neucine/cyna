@@ -140,7 +140,6 @@ All three atomic types provide these methods:
 | --- | --- | --- |
 | `is_valid` | `fn is_valid(self: AtomicT): bool` | Reports whether the handle is valid. |
 | `destroy` | `fn destroy(self: AtomicT): SyncStatus` | Destroys the atomic. |
-| `deinit` | `fn deinit(self: AtomicT): SyncStatus` | Earlier name for `destroy`. |
 | `load` | `fn load(self: AtomicT, order: MemoryOrder): T` | Reads the current value. |
 | `store` | `fn store(self: AtomicT, value: T, order: MemoryOrder): SyncStatus` | Writes a value. |
 | `exchange` | `fn exchange(self: AtomicT, value: T, order: MemoryOrder): T` | Replaces and returns the old value. |
@@ -173,7 +172,7 @@ fn count(): i32 {
     const counter = AtomicI32.init(40);
     const ignored = counter.fetch_add(2, MemoryOrder.seq_cst);
     const value = counter.load(MemoryOrder.seq_cst);
-    const ignored_status = counter.deinit();
+    const ignored_status = counter.destroy();
     return value;
 }
 ```

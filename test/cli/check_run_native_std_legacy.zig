@@ -32,11 +32,11 @@ test "native run supports hosted std.fs string and byte io" {
             \\import {{ FsError }} from std.fs;
             \\
             \\fn run(): i32!FsError {{
-            \\    const text = try fs.read_file("{s}");
+            \\    const text = fs.read<string>("{s}")!;
             \\    if text != "ABC" {{
             \\        return 1;
             \\    }}
-            \\    const bytes = try fs.read_bytes("{s}");
+            \\    const bytes = fs.read<[:]u8>("{s}")!;
             \\    if bytes[0] != 65 or bytes[1] != 66 or bytes[2] != 67 {{
             \\        return 2;
             \\    }}
@@ -44,8 +44,8 @@ test "native run supports hosted std.fs string and byte io" {
             \\    if view.len() != 3 {{
             \\        return 3;
             \\    }}
-            \\    try fs.write_bytes("{s}", view);
-            \\    const written = try fs.read_file("{s}");
+            \\    fs.write("{s}", view)!;
+            \\    const written = fs.read<string>("{s}")!;
             \\    if written != "ABC" {{
             \\        return 4;
             \\    }}
@@ -99,7 +99,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const found = try fs.exists(exists_path);
+        \\    const found = fs.exists(exists_path)!;
         \\    if found == false {{
         \\        return 3;
         \\    }}
@@ -108,7 +108,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const text = try fs.read_file(input_path);
+        \\    const text = fs.read<string>(input_path)!;
         \\    if text != "ABC" {{
         \\        return 1;
         \\    }}
@@ -117,7 +117,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const bytes = try fs.read_bytes(bytes_path);
+        \\    const bytes = fs.read<[:]u8>(bytes_path)!;
         \\    if bytes.len() != 3 {{
         \\        return 2;
         \\    }}
@@ -126,19 +126,19 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    try fs.write_bytes(output_path, bytes[..]);
+        \\    fs.write(output_path, bytes[..])!;
         \\
         \\    const dir_path = owned("{s}".bytes()) catch (problem) {{
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    try fs.mkdir(dir_path);
+        \\    fs.make_dir(dir_path)!;
         \\
         \\    const list_path = owned("{s}".bytes()) catch (problem) {{
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const entries = try fs.ls(list_path);
+        \\    const entries = fs.list_dir(list_path)!;
         \\    if entries.len() == 0 {{
         \\        return 4;
         \\    }}
@@ -203,10 +203,10 @@ test "native std.process command run releases owned program boundary copy" {
         \\
         \\fn run(): i32!ProcessError {
         \\    const program = "/usr/bin/true".clone();
-        \\    const status = try process.command(program)
+        \\    const status = process.command(program)
         \\        .stdout(Stdio.null)
         \\        .stderr(Stdio.null)
-        \\        .run();
+        \\        .run()!;
         \\    if status.success == false {
         \\        drop program;
         \\        return 1;
@@ -242,11 +242,11 @@ test "native std.process command output releases owned boundary copies" {
         \\fn run(): i32!ProcessError {
         \\    const program = "/bin/echo".clone();
         \\    const arg = "sentinel".clone();
-        \\    const out = try process.command(program)
+        \\    const out = process.command(program)
         \\        .arg(arg)
         \\        .stdout(Stdio.piped)
         \\        .stderr(Stdio.piped)
-        \\        .output();
+        \\        .output()!;
         \\    if out.status.success == false {
         \\        drop out;
         \\        drop arg;
@@ -388,33 +388,33 @@ test "native run supports hosted typed time values" {
             \\import { Duration, Instant, TimeError, WallTime } from std.time;
             \\
             \\fn run(): i32!TimeError {
-            \\    const wall = try WallTime.now();
+            \\    const wall = WallTime.now()!;
             \\    if wall.unix_seconds() <= 0 {
             \\        return 1;
             \\    }
-            \\    const start = try Instant.now();
+            \\    const start = Instant.now()!;
             \\    var total: i64 = 0;
             \\    var i: i64 = 0;
             \\    while i < 1000 {
             \\        total = total + i;
             \\        i = i + 1;
             \\    }
-            \\    const finish = try Instant.now();
+            \\    const finish = Instant.now()!;
             \\    if finish.compare(&start) == Ordering.less {
             \\        return 2;
             \\    }
             \\    if total != 499500 {
             \\        return 3;
             \\    }
-            \\    const elapsed = try finish.duration_since(start);
+            \\    const elapsed = finish.duration_since(start)!;
             \\    if elapsed.total_nanoseconds() < 0 {
             \\        return 4;
             \\    }
-            \\    const delay = try Duration.milliseconds(2);
+            \\    const delay = Duration.milliseconds(2)!;
             \\    if delay.total_microseconds() != 2000 {
             \\        return 6;
             \\    }
-            \\    try time.sleep(delay);
+            \\    time.sleep(delay)!;
             \\    time.sleep(Duration.nanoseconds(-1)) catch (code) {
             \\        if code != TimeError.invalid_duration { return 8; }
             \\    };
@@ -832,7 +832,7 @@ test "native std.sync supports atomic and mutex basics" {
             \\    if cell.load(order) != 42 {
             \\        return 8;
             \\    }
-            \\    if cell.deinit() != SyncStatus.ok {
+            \\    if cell.destroy() != SyncStatus.ok {
             \\        return 9;
             \\    }
             \\
@@ -861,7 +861,7 @@ test "native std.sync supports atomic and mutex basics" {
             \\    if index.load(order) != 42 {
             \\        return 27;
             \\    }
-            \\    if index.deinit() != SyncStatus.ok {
+            \\    if index.destroy() != SyncStatus.ok {
             \\        return 28;
             \\    }
             \\
@@ -881,7 +881,7 @@ test "native std.sync supports atomic and mutex basics" {
             \\    if not flag.compare_exchange(false, true, order, MemoryOrder.relaxed) {
             \\        return 14;
             \\    }
-            \\    if flag.deinit() != SyncStatus.ok {
+            \\    if flag.destroy() != SyncStatus.ok {
             \\        return 15;
             \\    }
             \\
@@ -1006,10 +1006,10 @@ test "native std.sync condvar wakes hosted worker" {
             \\    if mutex.destroy() != SyncStatus.ok {
             \\        return 13;
             \\    }
-            \\    if ready.deinit() != SyncStatus.ok {
+            \\    if ready.destroy() != SyncStatus.ok {
             \\        return 14;
             \\    }
-            \\    if done.deinit() != SyncStatus.ok {
+            \\    if done.destroy() != SyncStatus.ok {
             \\        return 15;
             \\    }
             \\    return 42;
@@ -1078,7 +1078,7 @@ test "native std.thread workers share std.sync atomic handle" {
             \\    }
             \\
             \\    const total = counter.load(MemoryOrder.seq_cst);
-            \\    if counter.deinit() != SyncStatus.ok {
+            \\    if counter.destroy() != SyncStatus.ok {
             \\        return 6;
             \\    }
             \\    if total != 42 {
@@ -1150,7 +1150,7 @@ test "native std.thread workers share std.sync atomic usize handle" {
             \\    }
             \\
             \\    const total = counter.load(MemoryOrder.seq_cst);
-            \\    if counter.deinit() != SyncStatus.ok {
+            \\    if counter.destroy() != SyncStatus.ok {
             \\        return 6;
             \\    }
             \\    if total != 42 {
@@ -1168,7 +1168,7 @@ test "native std.thread workers share std.sync atomic usize handle" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
-test "native std.fs read_file strings survive list copies" {
+test "native std.fs read strings survive list copies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -1189,7 +1189,7 @@ test "native std.fs read_file strings survive list copies" {
         \\
         \\fn run(): i32!FsError {{
         \\    var values: List<string> = list<string>();
-        \\    const text = try fs.read_file("{s}");
+        \\    const text = fs.read<string>("{s}")!;
         \\    values.push(text);
         \\    const copied = values[0];
         \\    if text == "ABC" and copied == "ABC" {{
@@ -1216,7 +1216,7 @@ test "native std.fs read_file strings survive list copies" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
-test "native std.fs read_file strings survive set membership" {
+test "native std.fs read strings survive set membership" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -1237,7 +1237,7 @@ test "native std.fs read_file strings survive set membership" {
         \\
         \\fn run(): i32!FsError {{
         \\    var names: Set<string> = set<string>();
-        \\    const text = try fs.read_file("{s}");
+        \\    const text = fs.read<string>("{s}")!;
         \\    names.add(text);
         \\    if names.contains(text) and names.contains("ABC") {{
         \\        return 42;

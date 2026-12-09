@@ -3,12 +3,12 @@ import { IoError } from std.io;
 
 fn run(): i32 ! IoError {
     var output = io.stdout();
-    try io.write_all(&output, "stdout byte stream\n".bytes());
-    try output.flush();
+    io.write_all(&output, "stdout byte stream\n".bytes())!;
+    output.flush()!;
 
     var errors = io.stderr();
-    try io.write_all(&errors, "stderr byte stream\n".bytes());
-    try errors.flush();
+    io.write_all(&errors, "stderr byte stream\n".bytes())!;
+    errors.flush()!;
     print("print stdout\n");
     println(true);
     eprint("eprint stderr\n");

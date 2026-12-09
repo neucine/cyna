@@ -82,8 +82,13 @@ const compact = stringify(&value, false);
 | --- | --- | --- |
 | `len` | `fn len(self: &const Object): usize` | Returns the member count. |
 | `find_index` | `fn find_index(self: &const Object, key: string): ?usize` | Returns the member position, or `none`. |
-| `find` | `fn find(self: &const Object, key: string): ?usize` | Returns the member position, or `none`. |
 | `contains` | `fn contains(self: &const Object, key: string): bool` | Reports whether a key exists. |
+| `has` | `fn has(self: &const Object, key: string): bool` | Reports whether a key exists. Alias for `contains`. |
+| `bool` | `fn bool(self: &const Object, key: string): ?bool` | Reads a boolean member. |
+| `int` | `fn int(self: &const Object, key: string): ?i64` | Reads an integer member. |
+| `i64` | `fn i64(self: &const Object, key: string): ?i64` | Reads an integer member. |
+| `float` | `fn float(self: &const Object, key: string): ?f64` | Reads a numeric member as `f64`. |
+| `string` | `fn string(self: &const Object, key: string): ?string` | Reads a string member. |
 | `index` | `fn index(self: &const Object, key: string): &const Value` | Index syntax. Traps when the key is absent. |
 
 ### `Array`
@@ -91,7 +96,35 @@ const compact = stringify(&value, false);
 | Method | Signature | Description |
 | --- | --- | --- |
 | `len` | `fn len(self: &const Array): usize` | Returns the item count. |
+| `bool` | `fn bool(self: &const Array, index: usize): ?bool` | Reads a boolean item. |
+| `int` | `fn int(self: &const Array, index: usize): ?i64` | Reads an integer item. |
+| `i64` | `fn i64(self: &const Array, index: usize): ?i64` | Reads an integer item. |
+| `float` | `fn float(self: &const Array, index: usize): ?f64` | Reads a numeric item as `f64`. |
+| `string` | `fn string(self: &const Array, index: usize): ?string` | Reads a string item. |
 | `index` | `fn index(self: &const Array, index: usize): &const Value` | Index syntax. Traps when the position is absent. |
+
+### Scalar accessors
+
+The typed accessors read one scalar without trapping. They return `none` when
+the member or item is absent, is `null`, or is a different case:
+
+```cyna
+const count = object.int("count");
+if count is value {
+    // value is i64
+}
+```
+
+`int` and `i64` accept only integer spellings. `float` accepts integer,
+fraction, and exponent spellings and returns `f64`. `bool` and `string` accept
+exactly their matching JSON case.
+
+When absence, `null`, and a wrong type must be told apart, use `has` or `[]`
+with `Value` directly. For example, `object.has("name")` is true for a member
+whose value is `null`, but `object.string("name")` returns `none`.
+
+Use `has(key)` before indexing a container. `object[key]` and `array[index]`
+still trap when the key or position is absent.
 
 ## Errors
 
@@ -112,18 +145,14 @@ const compact = stringify(&value, false);
 import std.json;
 import { Error } from std.json;
 
-fn read_name(document: string): string ! Error {
-    const value = try json.parse(document);
+fn read_name(document: string): ?string ! Error {
+    const value = json.parse(document)!;
     switch value {
     .object(object) => {
-        switch object["name"] {
-        .string(name) => {
+        if object.string("name") is name {
             return name.clone();
         }
-        _ => {
-            throw Error.invalid_token;
-        }
-        }
+        return none;
     }
     _ => {
         throw Error.invalid_token;

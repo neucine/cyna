@@ -92,33 +92,33 @@ test "native run supports hosted typed time values" {
             \\import { Duration, Instant, TimeError, WallTime } from std.time;
             \\
             \\fn run(): i32!TimeError {
-            \\    const wall = try WallTime.now();
+            \\    const wall = WallTime.now()!;
             \\    if wall.unix_seconds() <= 0 {
             \\        return 1;
             \\    }
-            \\    const start = try Instant.now();
+            \\    const start = Instant.now()!;
             \\    var total: i64 = 0;
             \\    var i: i64 = 0;
             \\    while i < 1000 {
             \\        total = total + i;
             \\        i = i + 1;
             \\    }
-            \\    const finish = try Instant.now();
+            \\    const finish = Instant.now()!;
             \\    if finish.compare(&start) == Ordering.less {
             \\        return 2;
             \\    }
             \\    if total != 499500 {
             \\        return 3;
             \\    }
-            \\    const elapsed = try finish.duration_since(start);
+            \\    const elapsed = finish.duration_since(start)!;
             \\    if elapsed.total_nanoseconds() < 0 {
             \\        return 4;
             \\    }
-            \\    const delay = try Duration.milliseconds(2);
+            \\    const delay = Duration.milliseconds(2)!;
             \\    if delay.total_microseconds() != 2000 {
             \\        return 6;
             \\    }
-            \\    try time.sleep(delay);
+            \\    time.sleep(delay)!;
             \\    time.sleep(Duration.nanoseconds(-1)) catch (code) {
             \\        if code != TimeError.invalid_duration { return 8; }
             \\    };

@@ -39,14 +39,21 @@ Unicode scalar-value iteration over a string.
 ### Builtin protocol coverage
 
 The prelude implements `Equal`, `Hash`, `Clone`, `FromString`, and `ToString`
-for the common integer widths and `isize`/`usize`. `FromString` accepts strict
-base-10 text; `ToString` produces decimal text. Unusual fixed widths such as
-`u3` remain valid integer types, but they do not automatically implement these
-protocols.
+for the common integer widths and `isize`/`usize`. Integer `FromString` accepts
+strict base-10 text; `ToString` produces decimal text. Unusual fixed widths
+such as `u3` remain valid integer types, but they do not automatically
+implement these protocols.
 
-`bool`, `string`, `f32`, and `f64` implement `ToString`. `string` and `bool`
-also implement `Clone` or the applicable prelude protocols. Builtin
-`FromString` is intentionally limited to the common integer types.
+`FromString` also covers `bool`, `string`, `char`, `f32`, and `f64`. `bool`
+accepts `true`, `false`, `yes`, `no`, `1`, `0`, `on`, and `off`. `char`
+accepts exactly one Unicode scalar value. Floating-point parsing accepts
+ordinary decimal text and requires the whole input to be valid; empty text and
+trailing characters are rejected. `ToString` covers `bool`, `string`, `char`,
+`f32`, and `f64` as well, so conversion stays symmetric.
+
+Floating-point `FromString` is available on hosted targets. Freestanding
+targets that do not support the C floating-point ABI report
+`ParseError.invalid` for float text.
 
 ### Iterator types
 
@@ -101,6 +108,7 @@ formatted text, and byte slices for arbitrary binary data.
 | Method | Signature | Description |
 | --- | --- | --- |
 | `len` | `fn len(self: &const List<T>): usize` | Returns the element count. |
+| `is_empty` | `fn is_empty(self: &const List<T>): bool` | Reports whether the list has no elements. |
 | `clear` | `fn clear(self: &List<T>): void` | Removes all elements. |
 | `reserve` | `fn reserve(self: &List<T>, capacity: usize): void` | Grows capacity without adding elements. |
 | `push` | `fn push(self: &List<T>, value: T): void` | Appends one element. |
@@ -116,6 +124,7 @@ formatted text, and byte slices for arbitrary binary data.
 | Method | Signature | Description |
 | --- | --- | --- |
 | `len` | `fn len(self: &const Set<T>): usize` | Returns the element count. |
+| `is_empty` | `fn is_empty(self: &const Set<T>): bool` | Reports whether the set has no elements. |
 | `clear` | `fn clear(self: &Set<T>): void` | Removes all elements. |
 | `contains` | `fn contains(self: &const Set<T>, value: T): bool` | Checks membership. |
 | `add` | `fn add(self: &Set<T>, value: T): void` | Adds an element. |
@@ -126,20 +135,25 @@ formatted text, and byte slices for arbitrary binary data.
 | Method | Signature | Description |
 | --- | --- | --- |
 | `len` | `fn len(self: &const Map<K, V>): usize` | Returns the entry count. |
+| `is_empty` | `fn is_empty(self: &const Map<K, V>): bool` | Reports whether the map has no entries. |
 | `clear` | `fn clear(self: &Map<K, V>): void` | Removes all entries. |
 | `contains` | `fn contains(self: &const Map<K, V>, key: K): bool` | Checks whether a key exists. |
 | `keys` | `fn keys(self: &const Map<K, V>): MapKeys<K, V>` | Returns keys in iteration order. |
 | `values` | `fn values(self: &const Map<K, V>): MapValues<K, V>` | Returns values in iteration order. |
 | `index` | `fn index(self: &const Map<K, V>, key: K): V` | Returns a value by key. |
 | `index_set` | `fn index_set(self: &Map<K, V>, key: K, value: V): void` | Inserts or replaces through index syntax. |
+| `remove` | `fn remove(self: &Map<K, V>, key: K): ?V` | Removes an entry and returns its value, or `none` when the key is absent. |
 
 `Map.keys()` and `Map.values()` expose copies, not references into storage.
+`Map.remove` releases the stored key and returns the value, so it can be used
+for owned keys and values.
 
 ### `SlotMap<T>`
 
 | Method | Signature | Description |
 | --- | --- | --- |
 | `len` | `fn len(self: &const SlotMap<T>): usize` | Returns the value count. |
+| `is_empty` | `fn is_empty(self: &const SlotMap<T>): bool` | Reports whether the slot map has no values. |
 | `reserve` | `fn reserve(self: &SlotMap<T>, capacity: usize): void` | Grows capacity. |
 | `clear` | `fn clear(self: &SlotMap<T>): void` | Removes all values. |
 | `contains` | `fn contains(self: &const SlotMap<T>, key: SlotMapKey): bool` | Checks whether a key is live. |

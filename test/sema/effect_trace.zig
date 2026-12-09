@@ -2330,7 +2330,7 @@ test "module effect flow routes defers to continue and nested try error edges" {
         \\fn fail(): i32!E { throw E.no; }
         \\fn probe(): i32!E {
         \\    defer assert(true);
-        \\    const value = try fail();
+        \\    const value = fail()!;
         \\    return value;
         \\}
         \\fn main(): i32 {
@@ -3016,7 +3016,7 @@ test "owned try payload takes the success carrier after its branch" {
         \\enum Error { failed, }
         \\fn make(): ^Box!Error { return new Box { value: 7 }; }
         \\fn probe(): i32!Error {
-        \\    const box = try make();
+        \\    const box = make()!;
         \\    return box.value;
         \\}
     ;
@@ -3064,7 +3064,7 @@ test "named owned try carrier moves from its checked binding" {
         \\fn make(): ^Box!Error { return new Box { value: 7 }; }
         \\fn probe(): i32!Error {
         \\    const carrier = make();
-        \\    const box = try carrier;
+        \\    const box = carrier!;
         \\    return box.value;
         \\}
     ;

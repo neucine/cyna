@@ -299,7 +299,7 @@ test "LIR lowers defer in reverse order before return" {
         \\fn scope(): i32!Status {
         \\    defer mark(2);
         \\    defer mark(4);
-        \\    try ok_step();
+        \\    ok_step()!;
         \\    return 42;
         \\}
     ;
@@ -462,7 +462,7 @@ test "LIR auto-drops dense byte buffer after string.from return" {
     const source =
         \\fn descriptor(): string!Utf8Error {
         \\    var bytes: [:]u8 = [76, 77, 59];
-        \\    const out = try string.from(bytes[..]);
+        \\    const out = string.from(bytes[..])!;
         \\    return out;
         \\}
     ;

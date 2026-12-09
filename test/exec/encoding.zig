@@ -9,28 +9,28 @@ test "native std.encoding hex round trip and strict errors" {
         \\import { HexError } from std.encoding;
         \\
         \\fn rejects_odd_length(): bool {
-        \\    const ignored = encoding.hex_decode("abc") catch (problem) {
+        \\    const ignored = encoding.decode_hex("abc") catch (problem) {
         \\        return problem == HexError.odd_length;
         \\    };
         \\    return false;
         \\}
         \\
         \\fn rejects_invalid_digit(): bool {
-        \\    const ignored = encoding.hex_decode("0x") catch (problem) {
+        \\    const ignored = encoding.decode_hex("0x") catch (problem) {
         \\        return problem == HexError.invalid_digit;
         \\    };
         \\    return false;
         \\}
         \\
         \\fn rejects_non_ascii(): bool {
-        \\    const ignored = encoding.hex_decode("é") catch (problem) {
+        \\    const ignored = encoding.decode_hex("é") catch (problem) {
         \\        return problem == HexError.invalid_digit;
         \\    };
         \\    return false;
         \\}
         \\
         \\fn rejects_whitespace(): bool {
-        \\    const ignored = encoding.hex_decode("aa b") catch (problem) {
+        \\    const ignored = encoding.decode_hex("aa b") catch (problem) {
         \\        return problem == HexError.invalid_digit;
         \\    };
         \\    return false;
@@ -48,23 +48,23 @@ test "native std.encoding hex round trip and strict errors" {
         \\    if decoded.len() != 5 { return 3; }
         \\    if decoded[0] != 0 or decoded[1] != 1 or decoded[2] != 15 or decoded[3] != 16 or decoded[4] != 255 { return 4; }
         \\
-        \\    const upper = encoding.hex_decode("00A1fF") catch (problem) {
+        \\    const upper = encoding.decode_hex("00A1fF") catch (problem) {
         \\        const ignored = problem;
         \\        return 5;
         \\    };
         \\    if upper.len() != 3 { return 6; }
         \\    if upper[0] != 0 or upper[1] != 161 or upper[2] != 255 { return 7; }
         \\
-        \\    const empty_encoded = encoding.hex_encode("".bytes());
+        \\    const empty_encoded = encoding.encode_hex("".bytes());
         \\    if empty_encoded != "" { return 8; }
-        \\    const empty_decoded = encoding.hex_decode("") catch (problem) {
+        \\    const empty_decoded = encoding.decode_hex("") catch (problem) {
         \\        const ignored = problem;
         \\        return 9;
         \\    };
         \\    if empty_decoded.len() != 0 { return 10; }
         \\
         \\    const digest = crypto.sha256("abc".bytes());
-        \\    const digest_text = encoding.hex_encode(digest[..]);
+        \\    const digest_text = encoding.encode_hex(digest[..]);
         \\    if digest_text != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" { return 11; }
         \\
         \\    if not rejects_odd_length() { return 12; }

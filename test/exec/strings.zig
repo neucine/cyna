@@ -15,7 +15,7 @@ test "read_file reports malformed UTF-8" {
         \\import std.fs;
         \\import {{ FsError }} from std.fs;
         \\fn main(): i32 {{
-        \\    const text = fs.read_file("{s}") catch (code) {{
+        \\    const text = fs.read<string>("{s}") catch (code) {{
         \\        if code == FsError.invalid_utf8 {{ return 0; }}
         \\        return 2;
         \\    }};
@@ -117,7 +117,7 @@ test "native std.fs read_file strings survive map key lookup" {
         \\
         \\fn run(): i32!FsError {{
         \\    var scores: Map<string, i32> = map<string, i32>();
-        \\    const text = try fs.read_file("{s}");
+        \\    const text = fs.read<string>("{s}")!;
         \\    scores[text] = 42;
         \\    if scores.contains(text) and scores.contains("ABC") {{
         \\        return scores["ABC"];
@@ -165,7 +165,7 @@ test "native copy string preserves contents for runtime strings" {
         \\import {{ FsError }} from std.fs;
         \\
         \\fn run(): i32!FsError {{
-        \\    const text = try fs.read_file("{s}");
+        \\    const text = fs.read<string>("{s}")!;
         \\    const copied = text.clone();
         \\    if text == "ABC" and copied == "ABC" {{
         \\        return 42;
@@ -325,7 +325,7 @@ test "native struct field list string index bytes compares by content" {
         \\        if self.contains(value) {
         \\            return;
         \\        }
-        \\        const symbol = try string.from(value);
+        \\        const symbol = string.from(value)!;
         \\        self.symbols.push(symbol);
         \\        drop symbol;
         \\    }
@@ -436,8 +436,8 @@ test "native union string payload switch through list index does not drop source
         \\
         \\        var left = "";
         \\        var right = "";
-        \\        try self.text_into(pair.left, &left);
-        \\        try self.text_into(pair.right, &right);
+        \\        self.text_into(pair.left, &left)!;
+        \\        self.text_into(pair.right, &right)!;
         \\        out = Resolved {
         \\            left: left,
         \\            right: right,
@@ -518,7 +518,7 @@ test "native result string payload survives switch capture" {
         \\import {{ FsError }} from std.fs;
         \\
         \\fn load(): string!FsError {{
-        \\    return try fs.read_file("{s}");
+        \\    return fs.read<string>("{s}")!;
         \\}}
         \\
         \\fn main(): i32 {{
@@ -560,11 +560,11 @@ test "native try string payload survives local binding" {
         \\import {{ FsError }} from std.fs;
         \\
         \\fn load(): string!FsError {{
-        \\    return try fs.read_file("{s}");
+        \\    return fs.read<string>("{s}")!;
         \\}}
         \\
         \\fn run(): i32!FsError {{
-        \\    const text = try load();
+        \\    const text = load()!;
         \\    if text == "ABC" {{
         \\        return 42;
         \\    }}
@@ -610,8 +610,8 @@ test "native for loop observes successive runtime string list items" {
         \\
         \\fn run(): i32!FsError {{
         \\    var values: List<string> = list<string>();
-        \\    values.push(try fs.read_file("{s}"));
-        \\    values.push(try fs.read_file("{s}"));
+        \\    values.push(fs.read<string>("{s}")!);
+        \\    values.push(fs.read<string>("{s}")!);
         \\    var seen = 0;
         \\    for text in values {{
         \\        if text != "ABC" {{
@@ -647,7 +647,7 @@ test "native string_from copies byte slice into owned string" {
     const source =
         \\fn build(): string!Utf8Error {
         \\    var bytes: [:]u8 = [65, 66, 67];
-        \\    const text = try string.from(bytes[..]);
+        \\    const text = string.from(bytes[..])!;
         \\    bytes[0] = 90;
         \\    return text;
         \\}

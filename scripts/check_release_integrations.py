@@ -36,9 +36,11 @@ def main() -> None:
     extension = extension_path.read_text()
     keywords = grammar["repository"]["keywords"]["patterns"][0]["match"]
     completions = extension.split("const KEYWORD_SET = [", 1)[1].split("];", 1)[0]
-    for word in ("throw", "catch", "yield", "try"):
+    for word in ("throw", "catch", "yield"):
         require(re.search(rf"\b{word}\b", keywords) and f'"{word}"' in completions,
                 f"VS Code grammar/completions missing {word}")
+    require(not re.search(r"\btry\b", keywords) and '"try"' not in completions,
+            "VS Code still treats try as a keyword")
     for word in ("case", "ok", "err"):
         require(f'"{word}"' not in completions, f"VS Code still suggests removed {word} syntax")
     require("Result|" not in grammar_path.read_text() and "|result" not in grammar_path.read_text(),

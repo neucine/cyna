@@ -1204,7 +1204,7 @@ pub const MakeResult = struct {
 };
 
 // Compiler-only record provenance. A transfer keeps the source record's sole
-// alias; append_site is set only for a propagating `try`.
+// alias; append_site is set only for a propagating `!`.
 pub const TraceAction = union(enum) {
     none,
     create: struct { origin: u32, message: ?ValueId = null },

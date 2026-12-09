@@ -117,7 +117,7 @@ pub const negatives = [_]struct {
         .name = "check_requires_result",
         .source =
         \\fn main(): i32 {
-        \\    const value = try 1;
+        \\    const value = 1!;
         \\    return value;
         \\}
         ,

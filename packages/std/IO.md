@@ -27,8 +27,10 @@ Implementations can map their own read or write failures to
 ## Buffering
 
 `buffered_reader(reader)` and `buffered_writer(writer)` take ownership of a
-stream and create an 8192-byte buffer. The `_with_capacity` constructors accept
-a different size. Zero capacity reports `IoError.invalid_buffer_size`.
+stream and create an 8192-byte buffer. These default constructors do not
+return an error because the fixed size is always valid. The `_with_capacity`
+constructors accept a different size; they report `IoError.invalid_buffer_size`
+when asked for zero bytes.
 
 `BufferedReader` serves buffered bytes first. When its buffer is empty and the
 destination is at least as large as the buffer, it reads directly into the
@@ -70,12 +72,12 @@ import std.io;
 import { FsError } from std.fs;
 
 fn save(path: string, data: []const u8): void ! FsError {
-    var file = try fs.open_write(path);
+    var file = fs.open_write(path)!;
     io.write_all(&file, data) catch (code) {
         file.close() catch (close_code) { throw FsError.io_error; };
         throw FsError.io_error;
     };
-    try file.close();
+    file.close()!;
     return;
 }
 ```

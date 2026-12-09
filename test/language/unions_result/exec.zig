@@ -94,10 +94,10 @@ test "try widens enum errors into named and inline result unions" {
         \\fn named(): i32!Errors {
         \\    var owned: List<i32> = list<i32>();
         \\    owned.push(1);
-        \\    const value = try fail();
+        \\    const value = fail()!;
         \\    return value;
         \\}
-        \\fn inline(): i32!First | Second { try fail_void(); return 0; }
+        \\fn inline(): i32!First | Second { fail_void()!; return 0; }
         \\fn classify_named(): i32 {
         \\    return named() catch (code) { yield switch code { First(value) => 1; Second(value) => 2; }; };
         \\}
@@ -115,7 +115,7 @@ test "generic try widening propagates through nested calls" {
         \\enum Second { bad; }
         \\union Errors = First | Second;
         \\fn inner<T>(value: T): T!First { throw First.bad; }
-        \\fn pass<T>(value: T): T!Errors { return try inner<T>(value); }
+        \\fn pass<T>(value: T): T!Errors { return inner<T>(value)!; }
         \\fn outer(): i32!Errors { return pass<i32>(1); }
         \\fn main(): i32 {
         \\    return outer() catch (code) { yield switch code { First(value) => 5; Second(value) => 6; }; };
@@ -187,7 +187,7 @@ test "catch and try narrow owned dense success values without losing ownership" 
     const source =
         \\enum Failure { bad; }
         \\fn make(): [:]u8!Failure { return [4, 7]; }
-        \\fn forward(): [:]u8!Failure { return try make(); }
+        \\fn forward(): [:]u8!Failure { return make()!; }
         \\fn main(): i32 {
         \\    const first = make() catch (code) { return 1; };
         \\    const second = forward() catch (code) { return 2; };
@@ -213,7 +213,7 @@ test "bare bang infers direct throw and try enum errors" {
         \\fn fail(): i32! { throw First.bad; }
         \\fn first(): i32!First { return 3; }
         \\fn second(): i32!Second { throw Second.bad; }
-        \\fn combined(): i32! { const a = try first(); const b = try second(); return a + b; }
+        \\fn combined(): i32! { const a = first()!; const b = second()!; return a + b; }
         \\fn main(): i32 {
         \\    const left: i32 = fail() catch (code) { yield 3; };
         \\    return combined() catch (code) { yield switch code { First(value) => 10 + left; Second(value) => 20 + left; }; };
@@ -405,7 +405,7 @@ test "bare bang infers error after concrete generic specialization" {
 test "bare bang resolves a later inferred callee" {
     const source =
         \\enum Failure { bad; }
-        \\fn outer(): i32! { return try inner(); }
+        \\fn outer(): i32! { return inner()!; }
         \\fn inner(): i32! { throw Failure.bad; }
         \\fn main(): i32 {
         \\    const value = outer() catch (caught_code_233) {
@@ -421,7 +421,7 @@ test "bare bang infers error from result parameter in generic specialization" {
     const source =
         \\enum Failure { bad; }
         \\fn fail<T>(value: T): T!Failure { throw Failure.bad; }
-        \\fn pass<T>(value: T): T! { return try fail<T>(value); }
+        \\fn pass<T>(value: T): T! { return fail<T>(value)!; }
         \\fn main(): i32 {
         \\    const value = pass<i32>(3) catch (caught_code_248) {
         \\        return 6;
@@ -439,7 +439,7 @@ test "bare bang infers error from local in branch" {
         \\fn pass(enabled: bool): i32! {
         \\    if enabled {
         \\        const value = fail();
-        \\        return try value;
+        \\        return value!;
         \\    }
         \\    return 1;
         \\}
@@ -456,7 +456,7 @@ test "bare bang infers error from local in branch" {
 test "bare bang infers error from unannotated direct call local" {
     const source =
         \\enum Failure { bad; }
-        \\fn pass(): i32! { const value = fail(); return try value; }
+        \\fn pass(): i32! { const value = fail(); return value!; }
         \\fn fail(): i32!Failure { throw Failure.bad; }
         \\fn main(): i32 {
         \\    const value = pass() catch (caught_code_284) {
@@ -473,8 +473,8 @@ test "bare bang infers nested try in return expressions" {
         \\enum Failure { bad; }
         \\fn fail(): i32!Failure { throw Failure.bad; }
         \\fn add(value: i32, extra: i32): i32 { return value + extra; }
-        \\fn binary(): i32! { return (try fail()) + 1; }
-        \\fn argument(): i32! { return add(try fail(), 2); }
+        \\fn binary(): i32! { return (fail()!) + 1; }
+        \\fn argument(): i32! { return add(fail()!, 2); }
         \\fn main(): i32 {
         \\    const a: i32 = binary() catch (code) { yield 1; };
         \\    const b: i32 = argument() catch (code) { yield 2; };
@@ -488,9 +488,9 @@ test "bare bang infers explicitly specialized generic try callee" {
     const source =
         \\enum Failure { bad; }
         \\fn fail<T>(value: T): T! { throw Failure.bad; }
-        \\fn direct(): i32! { return try fail<i32>(1); }
-        \\fn through_local(): i32! { const value = fail<i32>(2); return try value; }
-        \\fn forward<T>(value: T): T! { return try fail<T>(value); }
+        \\fn direct(): i32! { return fail<i32>(1)!; }
+        \\fn through_local(): i32! { const value = fail<i32>(2); return value!; }
+        \\fn forward<T>(value: T): T! { return fail<T>(value)!; }
         \\fn main(): i32 {
         \\    const a: i32 = direct() catch (code) { yield 1; };
         \\    const b: i32 = through_local() catch (code) { yield 2; };
@@ -508,9 +508,9 @@ test "bare bang preserves propagated enum union carriers" {
         \\union Errors = First | Second;
         \\fn inline_source(): i32!First | Second { throw Second.bad; }
         \\fn named_source(): i32!Errors { throw Second.bad; }
-        \\fn from_inline(): i32! { return try inline_source(); }
-        \\fn from_named(): i32! { if false { throw First.bad; } const value = named_source(); return try value; }
-        \\fn from_value(): i32! { return try named_source(); }
+        \\fn from_inline(): i32! { return inline_source()!; }
+        \\fn from_named(): i32! { if false { throw First.bad; } const value = named_source(); return value!; }
+        \\fn from_value(): i32! { return named_source()!; }
         \\fn classify_inline(): i32 {
         \\    return from_inline() catch (code) { yield switch code { First(value) => 1; Second(value) => 2; }; };
         \\}
@@ -529,9 +529,9 @@ test "bare bang infers generic try callee from value arguments" {
     const source =
         \\enum Failure { bad; }
         \\fn fail<T>(value: T): T! { throw Failure.bad; }
-        \\fn direct(): i32! { return try fail(1 as i32); }
-        \\fn through_local(): i32! { const input: i32 = 2; const value = fail(input); return try value; }
-        \\fn forward<T>(value: T): T! { return try fail(value); }
+        \\fn direct(): i32! { return fail(1 as i32)!; }
+        \\fn through_local(): i32! { const input: i32 = 2; const value = fail(input); return value!; }
+        \\fn forward<T>(value: T): T! { return fail(value)!; }
         \\fn main(): i32 {
         \\    const a: i32 = direct() catch (code) { yield 1; };
         \\    const b: i32 = through_local() catch (code) { yield 2; };
@@ -551,12 +551,12 @@ test "bare bang remaps propagated union members into a larger union" {
         \\fn inline_source(): i32!Second | Third { throw Second.bad; }
         \\fn named_source(): i32!Pair { throw Second.bad; }
         \\fn void_source(): void!Second | Third { throw Second.bad; }
-        \\fn inline_outer(): i32! { if false { throw First.bad; } return try inline_source(); }
-        \\fn named_outer(): i32! { if false { throw First.bad; } return try named_source(); }
-        \\fn statement_outer(): i32! { if false { throw First.bad; } try void_source(); return 0; }
+        \\fn inline_outer(): i32! { if false { throw First.bad; } return inline_source()!; }
+        \\fn named_outer(): i32! { if false { throw First.bad; } return named_source()!; }
+        \\fn statement_outer(): i32! { if false { throw First.bad; } void_source()!; return 0; }
         \\fn generic_source<T>(value: T): T!Second | Third { throw Second.bad; }
-        \\fn forward<T>(value: T): T! { if false { throw First.bad; } return try generic_source<T>(value); }
-        \\fn explicit_outer(): i32!First | Second | Third { return try named_source(); }
+        \\fn forward<T>(value: T): T! { if false { throw First.bad; } return generic_source<T>(value)!; }
+        \\fn explicit_outer(): i32!First | Second | Third { return named_source()!; }
         \\fn classify_inline(): i32 { return inline_outer() catch (code) { yield switch code { First(item) => 1; Second(item) => 2; Third(item) => 3; }; }; }
         \\fn classify_named(): i32 { return named_outer() catch (code) { yield switch code { First(item) => 1; Second(item) => 2; Third(item) => 3; }; }; }
         \\fn classify_statement(): i32 { return statement_outer() catch (code) { yield switch code { First(item) => 1; Second(item) => 2; Third(item) => 3; }; }; }
@@ -578,7 +578,7 @@ test "bare bang merges two propagated union carriers" {
         \\union Right = Second | Third;
         \\fn left(): i32!Left { throw First.bad; }
         \\fn right(): i32!Right { throw Third.bad; }
-        \\fn choose(use_left: bool): i32! { if use_left { return try left(); } return try right(); }
+        \\fn choose(use_left: bool): i32! { if use_left { return left()!; } return right()!; }
         \\fn classify_left(): i32 { return choose(true) catch (code) { yield switch code { First(item) => 1; Second(item) => 2; Third(item) => 3; }; }; }
         \\fn classify_right(): i32 { return choose(false) catch (code) { yield switch code { First(item) => 1; Second(item) => 2; Third(item) => 3; }; }; }
         \\fn main(): i32 { return classify_left() * 10 + classify_right(); }
@@ -591,9 +591,9 @@ test "bare bang finds try in conditions and switch expressions" {
         \\enum Failure { bad; }
         \\fn flag(): bool!Failure { throw Failure.bad; }
         \\fn number(): i32!Failure { throw Failure.bad; }
-        \\fn condition(): i32! { if try flag() { return 1; } return 2; }
-        \\fn switch_subject(): i32! { return switch try number() { 1 => 1; _ => 2; }; }
-        \\fn switch_arm(): i32! { return switch 1 { 1 => { yield try number(); } _ => 2; }; }
+        \\fn condition(): i32! { if flag()! { return 1; } return 2; }
+        \\fn switch_subject(): i32! { return switch number()! { 1 => 1; _ => 2; }; }
+        \\fn switch_arm(): i32! { return switch 1 { 1 => { yield number()!; } _ => 2; }; }
         \\fn main(): i32 {
         \\    const a: i32 = condition() catch (code) { yield 1; };
         \\    const b: i32 = switch_subject() catch (code) { yield 2; };
@@ -868,7 +868,7 @@ test "catch failure scalar details survive try propagation" {
     const source =
         \\enum Fault { bad; }
         \\fn fail(): i32!Fault { throw Fault.bad; }
-        \\fn pass(): i32!Fault { return try fail(); }
+        \\fn pass(): i32!Fault { return fail()!; }
         \\fn main(): i32 {
         \\    return pass() catch (code, failure) {
         \\        if not failure.available { return 1; }
@@ -890,8 +890,8 @@ test "catch failure sites use safe indexed reads" {
     const source =
         \\enum Fault { bad; }
         \\fn fail(): i32!Fault { throw Fault.bad; }
-        \\fn pass_one(): i32!Fault { return try fail(); }
-        \\fn pass_two(): i32!Fault { return try pass_one(); }
+        \\fn pass_one(): i32!Fault { return fail()!; }
+        \\fn pass_two(): i32!Fault { return pass_one()!; }
         \\fn main(): i32 {
         \\    return pass_two() catch (code, failure) {
         \\        if failure.site_count != 2 { return 1; }
@@ -916,7 +916,7 @@ test "catch failure file locations cross modules and survive catch" {
     });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
         \\import { Fault, fail } from lib.source;
-        \\fn pass(): i32!Fault { return try fail(); }
+        \\fn pass(): i32!Fault { return fail()!; }
         \\fn main(): i32 {
         \\    var origin = "";
         \\    const value = pass() catch (code, failure) {
@@ -940,7 +940,7 @@ test "statement try records its source line" {
         \\enum Fault { bad; }
         \\fn fail(): void!Fault { throw Fault.bad; }
         \\fn pass(): void!Fault {
-        \\    try fail();
+        \\    fail()!;
         \\    return;
         \\}
         \\fn main(): i32 {
@@ -1053,7 +1053,7 @@ test "nested catches exhaust trace slots without losing the typed error" {
         \\    return fail() catch (code, failure) {
         \\        if depth < 16 {
         \\            if not failure.available { return 1; }
-        \\            const inner = try nested(depth + 1);
+        \\            const inner = nested(depth + 1)!;
         \\            if inner != 0 { return inner; }
         \\        } else {
         \\            if failure.available { return 2; }
@@ -1077,16 +1077,16 @@ test "propagation site capacity reports omitted sites" {
     const source =
         \\enum Fault { bad; }
         \\fn fail(): i32!Fault { throw Fault.bad; }
-        \\fn p1(): i32!Fault { return try fail(); }
-        \\fn p2(): i32!Fault { return try p1(); }
-        \\fn p3(): i32!Fault { return try p2(); }
-        \\fn p4(): i32!Fault { return try p3(); }
-        \\fn p5(): i32!Fault { return try p4(); }
-        \\fn p6(): i32!Fault { return try p5(); }
-        \\fn p7(): i32!Fault { return try p6(); }
-        \\fn p8(): i32!Fault { return try p7(); }
-        \\fn p9(): i32!Fault { return try p8(); }
-        \\fn p10(): i32!Fault { return try p9(); }
+        \\fn p1(): i32!Fault { return fail()!; }
+        \\fn p2(): i32!Fault { return p1()!; }
+        \\fn p3(): i32!Fault { return p2()!; }
+        \\fn p4(): i32!Fault { return p3()!; }
+        \\fn p5(): i32!Fault { return p4()!; }
+        \\fn p6(): i32!Fault { return p5()!; }
+        \\fn p7(): i32!Fault { return p6()!; }
+        \\fn p8(): i32!Fault { return p7()!; }
+        \\fn p9(): i32!Fault { return p8()!; }
+        \\fn p10(): i32!Fault { return p9()!; }
         \\fn main(): i32 {
         \\    return p10() catch (code, failure) {
         \\        if failure.site_count != 8 { return 1; }
@@ -1566,14 +1566,14 @@ test "integer switch patterns include signed arithmetic and wide unsigned consta
     try expectNamedNative("integer_switch_constants", source, 0);
 }
 
-test "`try` rejects optional values because optional propagation is explicit" {
+test "`!` rejects optional values because optional propagation is explicit" {
     const source =
         \\fn maybe(): ?i32 {
         \\    return 42;
         \\}
         \\
         \\fn forward(): ?i32 {
-        \\    const value = try maybe();
+        \\    const value = maybe()!;
         \\    return value;
         \\}
         \\
@@ -1586,11 +1586,11 @@ test "`try` rejects optional values because optional propagation is explicit" {
         std.testing.allocator,
         "try_optional_rejected",
         source,
-        "`try` propagates only result errors, not optional absence; test the optional and `return none` explicitly",
+        "`!` propagates only result errors, not optional absence; test the optional and `return none` explicitly",
     );
 }
 
-test "`try` expressions require a result return type" {
+test "`!` expressions require a result return type" {
     const source =
         \\enum Failure {
         \\    failed;
@@ -1601,7 +1601,7 @@ test "`try` expressions require a result return type" {
         \\}
         \\
         \\fn main() {
-        \\    const value = try produce();
+        \\    const value = produce()!;
         \\    const ignored = value;
         \\}
     ;
@@ -1610,11 +1610,11 @@ test "`try` expressions require a result return type" {
         std.testing.allocator,
         "try_expression_non_result_return",
         source,
-        "`try` expression requires a result return type",
+        "`!` expression requires a result return type",
     );
 }
 
-test "`try` expressions require the enclosing result error type" {
+test "`!` expressions require the enclosing result error type" {
     const source =
         \\enum FirstError {
         \\    failed;
@@ -1629,7 +1629,7 @@ test "`try` expressions require the enclosing result error type" {
         \\}
         \\
         \\fn main(): void!SecondError {
-        \\    const value = try produce();
+        \\    const value = produce()!;
         \\    const ignored = value;
         \\    return;
         \\}
@@ -1639,7 +1639,7 @@ test "`try` expressions require the enclosing result error type" {
         std.testing.allocator,
         "try_expression_error_mismatch",
         source,
-        "`try` error type mismatch: expected SecondError, got FirstError",
+        "`!` error type mismatch: expected SecondError, got FirstError",
     );
 }
 
@@ -2044,7 +2044,7 @@ test "native optional is capture supports runtime string payloads" {
         \\import {{ FsError }} from std.fs;
         \\
         \\fn load(): ?string!FsError {{
-        \\    const value: ?string = try fs.read_file("{s}");
+        \\    const value: ?string = fs.read<string>("{s}")!;
         \\    return value;
         \\}}
         \\
@@ -2172,7 +2172,7 @@ test "native union is capture supports runtime string payloads" {
         \\}}
         \\
         \\fn load(): Token!FsError {{
-        \\    const token: Token = .ident(try fs.read_file("{s}"));
+        \\    const token: Token = .ident(fs.read<string>("{s}")!);
         \\    return token;
         \\}}
         \\
@@ -2573,7 +2573,7 @@ test "native try supports resource ok payloads" {
         \\}
         \\
         \\fn run(): i32!Status {
-        \\    const user = try produce();
+        \\    const user = produce()!;
         \\    return user.age;
         \\}
         \\
@@ -2604,7 +2604,7 @@ test "native try supports list ok payloads without leaks" {
         \\}
         \\
         \\fn run(): i32!Status {
-        \\    const values = try produce();
+        \\    const values = produce()!;
         \\    const answer = values[0];
         \\    drop values;
         \\    return answer;
@@ -2672,7 +2672,7 @@ test "native try propagates err path" {
         \\}
         \\
         \\fn run(): i32!Status {
-        \\    const user = try fail();
+        \\    const user = fail()!;
         \\    return user.age;
         \\}
         \\

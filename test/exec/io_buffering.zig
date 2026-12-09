@@ -49,7 +49,7 @@ test "std.io buffered reader refills and reads directly" {
         \\}
         \\
         \\fn first_refill_matches(reader: &BufferedReader<TestReader>): bool ! IoError {
-        \\    const first = try reader.fill_buffer();
+        \\    const first = reader.fill_buffer()!;
         \\    return first.len() == 2 and first[0] == 105 and first[1] == 106;
         \\}
         \\
@@ -64,6 +64,14 @@ test "std.io buffered reader refills and reads directly" {
         \\        return 2;
         \\    }
         \\    return 3;
+        \\}
+        \\
+        \\fn default_capacity_check(): i32 {
+        \\    var reader = io.buffered_reader(TestReader {});
+        \\    if reader.capacity() != 8192 {
+        \\        return 50;
+        \\    }
+        \\    return 0;
         \\}
         \\
         \\fn buffered_checks(): i32 {
@@ -150,6 +158,10 @@ test "std.io buffered reader refills and reads directly" {
         \\    const capacity = capacity_check();
         \\    if capacity != 0 {
         \\        return capacity;
+        \\    }
+        \\    const default_capacity = default_capacity_check();
+        \\    if default_capacity != 0 {
+        \\        return default_capacity;
         \\    }
         \\    const buffered = buffered_checks();
         \\    if buffered != 0 {
@@ -245,6 +257,14 @@ test "std.io buffered writer tracks pending bytes and partial writes" {
         \\        return 2;
         \\    }
         \\    return 3;
+        \\}
+        \\
+        \\fn default_capacity_check(): i32 {
+        \\    var writer = io.buffered_writer(TestWriter {});
+        \\    if writer.capacity() != 8192 {
+        \\        return 50;
+        \\    }
+        \\    return 0;
         \\}
         \\
         \\fn buffered_checks(): i32 {
@@ -369,6 +389,10 @@ test "std.io buffered writer tracks pending bytes and partial writes" {
         \\    const capacity = capacity_check();
         \\    if capacity != 0 {
         \\        return capacity;
+        \\    }
+        \\    const default_capacity = default_capacity_check();
+        \\    if default_capacity != 0 {
+        \\        return default_capacity;
         \\    }
         \\    const buffered = buffered_checks();
         \\    if buffered != 0 {

@@ -12,14 +12,14 @@ fn main(): i32 {
     }
     const group = TaskGroup.init(1) catch (code) {
         const ignored = code;
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 4;
     };
     const task = group.spawn(worker, gate) catch (code) {
         const ignored = code;
         group.cancel_and_wait();
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 3;
     };
@@ -28,13 +28,13 @@ fn main(): i32 {
     const release_status = gate.store(1, MemoryOrder.seq_cst);
     group.finish();
     if first != TaskStatus.pending or release_status != SyncStatus.ok {
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 2;
     }
     const second = try_join_void(&mutable_task);
     const third = try_join_void(&mutable_task);
-    const cleanup = gate.deinit();
+    const cleanup = gate.destroy();
     if second != TaskStatus.ok or third != TaskStatus.invalid or cleanup != SyncStatus.ok {
         return 1;
     }

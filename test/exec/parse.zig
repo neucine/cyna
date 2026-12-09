@@ -74,6 +74,123 @@ test "std.parse and FromString cover builtin and user types" {
     );
 }
 
+test "FromString covers bool, string, char, and float types" {
+    const body =
+        \\import std.parse;
+        \\
+        \\fn main(): i32 {
+        \\    const yes = parse.parse<bool>("true") catch (problem) { return 1; };
+        \\    if not yes { return 2; }
+        \\    const affirm = parse.parse<bool>("yes") catch (problem) { return 3; };
+        \\    if not affirm { return 4; }
+        \\    const enabled = parse.parse<bool>("on") catch (problem) { return 5; };
+        \\    if not enabled { return 6; }
+        \\    const one = parse.parse<bool>("1") catch (problem) { return 7; };
+        \\    if not one { return 8; }
+        \\    const no = parse.parse<bool>("no") catch (problem) { return 9; };
+        \\    if no { return 10; }
+        \\    const off = parse.parse<bool>("off") catch (problem) { return 11; };
+        \\    if off { return 12; }
+        \\    const zero = parse.parse<bool>("0") catch (problem) { return 13; };
+        \\    if zero { return 14; }
+        \\    const false_text = parse.parse<bool>("false") catch (problem) { return 15; };
+        \\    if false_text { return 16; }
+        \\    const bad_bool = parse.parse<bool>("ON") catch (problem) {
+        \\        if problem != ParseError.invalid { return 17; }
+        \\        yield false;
+        \\    };
+        \\    const rejected_bool = parse.parse<bool>("maybe") catch (problem) {
+        \\        if problem != ParseError.invalid { return 18; }
+        \\        yield false;
+        \\    };
+        \\    const empty_bool = parse.parse<bool>("") catch (problem) {
+        \\        if problem != ParseError.invalid { return 19; }
+        \\        yield false;
+        \\    };
+        \\
+        \\    const text = parse.parse<string>("hello") catch (problem) { return 20; };
+        \\    if text != "hello" { return 21; }
+        \\    const empty_text = parse.parse<string>("") catch (problem) { return 22; };
+        \\    if empty_text.len() != 0 { return 23; }
+        \\
+        \\    const letter = parse.parse<char>("a") catch (problem) { return 24; };
+        \\    if letter != 'a' { return 25; }
+        \\    const accent = parse.parse<char>("é") catch (problem) { return 26; };
+        \\    if accent != '\u{00e9}' { return 27; }
+        \\    const face = parse.parse<char>("🙂") catch (problem) { return 28; };
+        \\    if face != '\u{1f642}' { return 29; }
+        \\    const bad_char = parse.parse<char>("ab") catch (problem) {
+        \\        if problem != ParseError.invalid { return 30; }
+        \\        yield 'a';
+        \\    };
+        \\    const empty_char = parse.parse<char>("") catch (problem) {
+        \\        if problem != ParseError.invalid { return 31; }
+        \\        yield 'a';
+        \\    };
+        \\
+        \\    const half = parse.parse<f64>("1.5") catch (problem) { return 35; };
+        \\    if half != 1.5 { return 36; }
+        \\    const scaled = parse.parse<f64>("1e3") catch (problem) { return 37; };
+        \\    if scaled != 1000.0 { return 38; }
+        \\    const leading = parse.parse<f64>(".5") catch (problem) { return 39; };
+        \\    if leading != 0.5 { return 40; }
+        \\    const signed = parse.parse<f64>("+.5") catch (problem) { return 41; };
+        \\    if signed != 0.5 { return 42; }
+        \\    const negative = parse.parse<f64>("-0.00123") catch (problem) { return 43; };
+        \\    if negative != -0.00123 { return 44; }
+        \\    const tenth = parse.parse<f64>("0.1") catch (problem) { return 45; };
+        \\    const tenth_ref: f64 = 0.1;
+        \\    if tenth != tenth_ref { return 46; }
+        \\    const overflow = parse.parse<f64>("1e400") catch (problem) {
+        \\        if problem != ParseError.overflow { return 47; }
+        \\        yield 0.0;
+        \\    };
+        \\    const malformed = parse.parse<f64>("abc") catch (problem) {
+        \\        if problem != ParseError.invalid { return 48; }
+        \\        yield 0.0;
+        \\    };
+        \\    const double_point = parse.parse<f64>("1.2.3") catch (problem) {
+        \\        if problem != ParseError.invalid { return 49; }
+        \\        yield 0.0;
+        \\    };
+        \\    const hex_float = parse.parse<f64>("0x10") catch (problem) {
+        \\        if problem != ParseError.invalid { return 50; }
+        \\        yield 0.0;
+        \\    };
+        \\    const trailing_space = parse.parse<f64>("1.5 ") catch (problem) {
+        \\        if problem != ParseError.invalid { return 51; }
+        \\        yield 0.0;
+        \\    };
+        \\    const empty_float = parse.parse<f64>("") catch (problem) {
+        \\        if problem != ParseError.invalid { return 52; }
+        \\        yield 0.0;
+        \\    };
+        \\    const single_f32 = parse.parse<f32>("2.5") catch (problem) { return 53; };
+        \\    if single_f32 != 2.5 { return 54; }
+        \\    const f32_overflow = parse.parse<f32>("3.5e38") catch (problem) {
+        \\        if problem != ParseError.overflow { return 55; }
+        \\        yield 0.0;
+        \\    };
+        \\
+        \\    const value: f64 = 0.1;
+        \\    const round_trip = parse.parse<f64>(value.to_string()) catch (problem) { return 56; };
+        \\    if round_trip != value { return 57; }
+        \\    const flag_value: bool = true;
+        \\    const flag_text = flag_value.to_string();
+        \\    const flag_round = parse.parse<bool>(flag_text) catch (problem) { return 58; };
+        \\    if not flag_round { return 59; }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(
+        std.testing.allocator,
+        "std_parse_extended_from_string.cy",
+        body,
+        0,
+    );
+}
+
 test "ToString converts builtin and user values" {
     const source =
         \\struct User {
@@ -102,6 +219,12 @@ test "ToString converts builtin and user values" {
         \\
         \\    const rendered = $"user={user}";
         \\    if rendered != "user=Chao" { return 5; }
+        \\
+        \\    const letter: char = 'A';
+        \\    if letter.to_string() != "A" { return 6; }
+        \\    const euro: char = '\u{20ac}';
+        \\    if euro.to_string().bytes().len() != 3 { return 7; }
+        \\    if $"letter={letter}" != "letter=A" { return 8; }
         \\    return 0;
         \\}
     ;

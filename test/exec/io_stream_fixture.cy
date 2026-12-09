@@ -43,7 +43,7 @@ fn read_limited(): void ! IoError {
         position: 0,
         invalid: false
     };
-    const ignored = try io.read_to_end(&reader, 4);
+    const ignored = io.read_to_end(&reader, 4)!;
     return;
 }
 fn read_invalid(): void ! IoError {
@@ -52,7 +52,7 @@ fn read_invalid(): void ! IoError {
         position: 0,
         invalid: true
     };
-    const ignored = try io.read_to_end(&reader, 5);
+    const ignored = io.read_to_end(&reader, 5)!;
     return;
 }
 fn write_stalled(): void ! IoError {
@@ -60,7 +60,7 @@ fn write_stalled(): void ! IoError {
         bytes: list<u8>(),
         stall: true
     };
-    try io.write_all(&writer, "x".bytes());
+    io.write_all(&writer, "x".bytes())!;
     return;
 }
 fn run(): i32 ! IoError {
@@ -69,7 +69,7 @@ fn run(): i32 ! IoError {
         position: 0,
         invalid: false
     };
-    const data = try io.read_to_end(&reader, 5);
+    const data = io.read_to_end(&reader, 5)!;
     if data.len() != 5 {
         return 1;
     }
@@ -77,7 +77,7 @@ fn run(): i32 ! IoError {
         bytes: list<u8>(),
         stall: false
     };
-    try io.write_all(&writer, data[..]);
+    io.write_all(&writer, data[..])!;
     if writer.bytes.len() != 5 {
         return 2;
     }

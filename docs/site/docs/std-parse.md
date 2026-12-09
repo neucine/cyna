@@ -35,6 +35,25 @@ trailing characters are rejected.
 Invalid syntax reports `ParseError.invalid`. A value outside the target type's
 range reports `ParseError.overflow`.
 
+## Other builtin types
+
+The prelude also implements `FromString` for:
+
+| Type | Accepted text |
+| --- | --- |
+| `bool` | `true`, `false`, `yes`, `no`, `1`, `0`, `on`, `off` |
+| `string` | The input unchanged |
+| `char` | Exactly one Unicode scalar value |
+| `f32`, `f64` | Ordinary decimal floating-point text |
+
+Floating-point parsing requires the whole input to be valid. Empty input,
+trailing characters, and malformed text report `ParseError.invalid`. This
+matches the strict whole-input rule for integers. `ToString` covers the same
+builtin types, so conversion stays symmetric.
+
+Float parsing is available on hosted targets. On freestanding targets without
+C floating-point ABI support, float text reports `ParseError.invalid`.
+
 ## User types
 
 A user type chooses its own error enum:

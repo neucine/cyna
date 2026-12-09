@@ -92,14 +92,6 @@ pub struct Env {
         return;
     }
 
-    @syntax.index_set
-    pub fn index_set(self: &Env, key: string, value: string): void {
-        self.set(key, value) catch (problem) {
-            const ignored = problem;
-            panic("std.process Env index assignment failed");
-        };
-    }
-
     @syntax.slice_view
     pub fn view(self: &const Env): []const EnvPair {
         return self.pairs.view();

@@ -416,11 +416,17 @@ fn appendGenericParams(
     try out.append(allocator, '<');
     for (params, 0..) |param, index| {
         if (index != 0) try out.appendSlice(allocator, ", ");
+        if (param.is_const_value) try out.appendSlice(allocator, "const ");
         try out.print(allocator, "{s}", .{param.name});
         if (param.constraint) |constraint| {
             const rendered = try renderTypeName(allocator, constraint);
             defer allocator.free(rendered);
             try out.print(allocator, ": {s}", .{rendered});
+        }
+        for (param.extra_constraints) |constraint| {
+            const rendered = try renderTypeName(allocator, constraint);
+            defer allocator.free(rendered);
+            try out.print(allocator, " & {s}", .{rendered});
         }
     }
     try out.append(allocator, '>');

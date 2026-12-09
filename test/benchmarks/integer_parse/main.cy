@@ -1,7 +1,7 @@
 import std.fs;
 
 fn main(): i32 {
-    const data = fs.read_bytes("build/integers.txt") catch (code) {
+    const data = fs.read<[:]u8>("build/integers.txt") catch (code) {
         return 1;
     };
     var total: u64 = 0;

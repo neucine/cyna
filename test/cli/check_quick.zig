@@ -184,14 +184,14 @@ test "check command defaults to source excerpts" {
     }
 }
 
-test "legacy try compiles and reports one deprecation warning" {
+test "try is an ordinary identifier" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
         \\enum Fault { bad; }
         \\fn fail(): i32!Fault { throw Fault.bad; }
-        \\fn run(): i32!Fault { return try fail(); }
+        \\fn run(): i32!Fault { const try = fail()!; return try; }
         \\fn main(): i32 { return 0; }
         \\
     });
@@ -205,11 +205,7 @@ test "legacy try compiles and reports one deprecation warning" {
     switch (outcome) {
         .success => |success| {
             try std.testing.expect(success.function_count != 0);
-            try std.testing.expectEqual(
-                @as(usize, 1),
-                std.mem.count(u8, success.warnings, "prefix `try` is deprecated"),
-            );
-            try std.testing.expect(std.mem.indexOf(u8, success.warnings, "warning[W-") != null);
+            try std.testing.expectEqual(@as(usize, 0), success.warnings.len);
         },
         .reported_failure => |text| {
             std.debug.print("{s}", .{text});
@@ -248,7 +244,7 @@ test "postfix bang does not warn" {
     }
 }
 
-test "bundled std sources do not warn about their own prefix try" {
+test "bundled std sources check without warnings" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -278,7 +274,7 @@ test "bundled std sources do not warn about their own prefix try" {
     }
 }
 
-test "successful check command prints the deprecation warning and still passes" {
+test "prefix try fails compilation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -300,7 +296,6 @@ test "successful check command prints the deprecation warning and still passes" 
         std.testing.allocator.free(result.stdout);
         std.testing.allocator.free(result.stderr);
     }
-    try std.testing.expectEqual(@as(u8, 0), result.term.exited);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "prefix `try` is deprecated") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, ": ok (") != null);
+    try std.testing.expect(result.term.exited != 0);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "error[") != null);
 }

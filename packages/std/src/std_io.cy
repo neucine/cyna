@@ -315,10 +315,7 @@ impl<W: Writer & Flushable> BufferedWriter<W>: Flushable {
     }
 }
 
-fn allocate_buffer(capacity: usize): [:]u8 ! IoError {
-    if capacity == 0 {
-        throw IoError.invalid_buffer_size;
-    }
+fn allocate_buffer(capacity: usize): [:]u8 {
     var storage: [:]u8 = [];
     storage.reserve(capacity);
     while storage.len() < capacity {
@@ -327,8 +324,20 @@ fn allocate_buffer(capacity: usize): [:]u8 ! IoError {
     return storage;
 }
 
-pub fn buffered_reader<R: Reader>(reader: R): BufferedReader<R> !IoError {
-    return buffered_reader_with_capacity(reader, 8192)!;
+fn allocate_buffer_checked(capacity: usize): [:]u8 ! IoError {
+    if capacity == 0 {
+        throw IoError.invalid_buffer_size;
+    }
+    return allocate_buffer(capacity);
+}
+
+pub fn buffered_reader<R: Reader>(reader: R): BufferedReader<R> {
+    return BufferedReader<R> {
+        inner: reader,
+        storage: allocate_buffer(8192),
+        start: 0,
+        end: 0,
+    };
 }
 
 pub fn buffered_reader_with_capacity<R: Reader>(
@@ -337,14 +346,19 @@ pub fn buffered_reader_with_capacity<R: Reader>(
 ): BufferedReader<R> !IoError {
     return BufferedReader<R> {
         inner: reader,
-        storage: allocate_buffer(capacity)!,
+        storage: allocate_buffer_checked(capacity)!,
         start: 0,
         end: 0,
     };
 }
 
-pub fn buffered_writer<W: Writer & Flushable>(writer: W): BufferedWriter<W> !IoError {
-    return buffered_writer_with_capacity(writer, 8192)!;
+pub fn buffered_writer<W: Writer & Flushable>(writer: W): BufferedWriter<W> {
+    return BufferedWriter<W> {
+        inner: writer,
+        storage: allocate_buffer(8192),
+        start: 0,
+        end: 0,
+    };
 }
 
 pub fn buffered_writer_with_capacity<W: Writer & Flushable>(
@@ -353,7 +367,7 @@ pub fn buffered_writer_with_capacity<W: Writer & Flushable>(
 ): BufferedWriter<W> !IoError {
     return BufferedWriter<W> {
         inner: writer,
-        storage: allocate_buffer(capacity)!,
+        storage: allocate_buffer_checked(capacity)!,
         start: 0,
         end: 0,
     };

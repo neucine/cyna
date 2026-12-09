@@ -438,7 +438,7 @@ test "native std.sync supports atomic and mutex basics" {
             \\    if cell.load(order) != 42 {
             \\        return 8;
             \\    }
-            \\    if cell.deinit() != SyncStatus.ok {
+            \\    if cell.destroy() != SyncStatus.ok {
             \\        return 9;
             \\    }
             \\
@@ -467,7 +467,7 @@ test "native std.sync supports atomic and mutex basics" {
             \\    if index.load(order) != 42 {
             \\        return 27;
             \\    }
-            \\    if index.deinit() != SyncStatus.ok {
+            \\    if index.destroy() != SyncStatus.ok {
             \\        return 28;
             \\    }
             \\
@@ -487,7 +487,7 @@ test "native std.sync supports atomic and mutex basics" {
             \\    if not flag.compare_exchange(false, true, order, MemoryOrder.relaxed) {
             \\        return 14;
             \\    }
-            \\    if flag.deinit() != SyncStatus.ok {
+            \\    if flag.destroy() != SyncStatus.ok {
             \\        return 15;
             \\    }
             \\
@@ -612,10 +612,10 @@ test "native std.sync condvar wakes hosted worker" {
             \\    if mutex.destroy() != SyncStatus.ok {
             \\        return 13;
             \\    }
-            \\    if ready.deinit() != SyncStatus.ok {
+            \\    if ready.destroy() != SyncStatus.ok {
             \\        return 14;
             \\    }
-            \\    if done.deinit() != SyncStatus.ok {
+            \\    if done.destroy() != SyncStatus.ok {
             \\        return 15;
             \\    }
             \\    return 42;
@@ -684,7 +684,7 @@ test "native std.thread workers share std.sync atomic handle" {
             \\    }
             \\
             \\    const total = counter.load(MemoryOrder.seq_cst);
-            \\    if counter.deinit() != SyncStatus.ok {
+            \\    if counter.destroy() != SyncStatus.ok {
             \\        return 6;
             \\    }
             \\    if total != 42 {
@@ -756,7 +756,7 @@ test "native std.thread workers share std.sync atomic usize handle" {
             \\    }
             \\
             \\    const total = counter.load(MemoryOrder.seq_cst);
-            \\    if counter.deinit() != SyncStatus.ok {
+            \\    if counter.destroy() != SyncStatus.ok {
             \\        return 6;
             \\    }
             \\    if total != 42 {

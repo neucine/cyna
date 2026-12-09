@@ -150,20 +150,20 @@ test "try rejects an error enum missing from the destination union" {
         \\enum Third { bad; }
         \\union Errors = First | Second;
         \\fn fail(): void!Third { throw Third.bad; }
-        \\fn run(): void!Errors { try fail(); return; }
+        \\fn run(): void!Errors { fail()!; return; }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "try_missing_named_member", statement, "`try` error type mismatch: expected Errors, got Third");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "try_missing_named_member", statement, "`!` error type mismatch: expected Errors, got Third");
 
     const expression =
         \\enum First { bad; }
         \\enum Second { bad; }
         \\enum Third { bad; }
         \\fn fail(): i32!Third { throw Third.bad; }
-        \\fn run(): i32!First | Second { const value = try fail(); return value; }
+        \\fn run(): i32!First | Second { const value = fail()!; return value; }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "try_missing_inline_member", expression, "`try` error type mismatch: expected First | Second, got Third");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "try_missing_inline_member", expression, "`!` error type mismatch: expected First | Second, got Third");
 }
 
 test "bang result spelling is confined to return types" {
@@ -194,20 +194,20 @@ test "exported bang return requires an explicit error type" {
 
 test "recursive bang inference requires an explicit error type" {
     const source =
-        \\fn recursive(): i32! { const value = try recursive(); return value; }
+        \\fn recursive(): i32! { const value = recursive()!; return value; }
         \\fn main(): i32 { return 0; }
     ;
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "recursive_bang_inference", source, "recursive `T!` error inference requires an explicit error type");
 
     const generic =
-        \\fn recursive<T>(value: T): T! { return try recursive<T>(value); }
+        \\fn recursive<T>(value: T): T! { return recursive<T>(value)!; }
         \\fn main(): i32 { const value = recursive<i32>(1) catch (code) { const ignored = code; return 1; }; const ignored = value; return 0; }
     ;
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "recursive_generic_bang_inference", generic, "recursive `T!` error inference requires an explicit error type");
 
     const mutual =
-        \\fn first<T>(value: T): T! { return try second<T>(value); }
-        \\fn second<T>(value: T): T! { return try first<T>(value); }
+        \\fn first<T>(value: T): T! { return second<T>(value)!; }
+        \\fn second<T>(value: T): T! { return first<T>(value)!; }
         \\fn main(): i32 { const value = first<i32>(1) catch (code) { const ignored = code; return 1; }; const ignored = value; return 0; }
     ;
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "mutual_generic_bang_inference", mutual, "recursive `T!` error inference requires an explicit error type");
@@ -224,10 +224,10 @@ test "bang inference rejects unresolved error sources" {
     const operand =
         \\enum Failure { bad; }
         \\fn fail<T>(value: T): T!Failure { throw Failure.bad; }
-        \\fn pass(): i32! { const value = fail(1 + 2); return try value; }
+        \\fn pass(): i32! { const value = fail(1 + 2); return value!; }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "inferred_local_try", operand, "cannot infer `T!` error type from this `try` operand");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "inferred_local_try", operand, "cannot infer `T!` error type from this `!` operand");
 
     const indirect =
         \\enum Failure { bad; }
@@ -453,7 +453,7 @@ test "bang inference merges propagated union carriers" {
         \\union Two = First | Third;
         \\fn first(): i32!One { throw First.bad; }
         \\fn second(): i32!Two { throw Third.bad; }
-        \\fn combined(): i32! { const a = try first(); const b = try second(); return a + b; }
+        \\fn combined(): i32! { const a = first()!; const b = second()!; return a + b; }
         \\fn main(): i32 { return 0; }
     ;
     try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "inferred_distinct_union_carriers", distinct);
@@ -464,7 +464,7 @@ test "bang inference merges propagated union carriers" {
         \\enum Third { bad; }
         \\union Errors = First | Second;
         \\fn source(): i32!Errors { throw Second.bad; }
-        \\fn combined(): i32! { if false { throw Third.bad; } return try source(); }
+        \\fn combined(): i32! { if false { throw Third.bad; } return source()!; }
         \\fn main(): i32 { return 0; }
     ;
     try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "inferred_outside_union_member", outside);
@@ -476,10 +476,10 @@ test "try rejects a union with a member missing from the destination" {
         \\enum Second { bad; }
         \\enum Third { bad; }
         \\fn source(): i32!First | Third { throw Third.bad; }
-        \\fn outer(): i32!First | Second { return try source(); }
+        \\fn outer(): i32!First | Second { return source()!; }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectSemanticFailedMessage(std.testing.allocator, "try_union_missing_member", source, "`try` error type mismatch");
+    try helpers.expectSemanticFailedMessage(std.testing.allocator, "try_union_missing_member", source, "`!` error type mismatch");
 }
 
 test "terminal panic branch does not carry a moved local into the continuing branch" {

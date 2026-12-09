@@ -1,4 +1,4 @@
-import { Env } from std.process;
+import { Env, ProcessError } from std.process;
 
 fn main(): i32 {
     var env = Env.load() catch (problem) {
@@ -10,7 +10,16 @@ fn main(): i32 {
         return 1;
     }
 
-    env["CYNA_ENV_FIXTURE"] = "first";
+    env.set("CYNA=INVALID", "value") catch (problem) {
+        if problem != ProcessError.invalid_argument {
+            return 12;
+        }
+        const ignored = problem;
+    };
+
+    env.set("CYNA_ENV_FIXTURE", "first") catch (problem) {
+        return (problem as i32) + 30;
+    };
     if env["CYNA_ENV_FIXTURE"] is value {
         if value != "first" {
             return 2;

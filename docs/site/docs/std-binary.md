@@ -1,40 +1,23 @@
 # std.binary
 
-`std.binary` converts fixed-width integers to and from byte sequences with a
-specified byte order. Use it when a file or protocol defines the order of its
-bytes. The module is available on all bundled targets.
+`std.binary` reads and writes `u16` and `u32` values in a chosen byte order. It is available on all bundled targets.
 
-The current functions cover `u16` and `u32`:
-
-| Function | Input | Result |
+| Function | Signature | Meaning |
 | --- | --- | --- |
-| `u16_from_be`, `u16_from_le` | `[]const u8` | `u16 ! BinaryError` |
-| `u16_to_be`, `u16_to_le` | `u16` | `[2]u8` |
-| `u32_from_be`, `u32_from_le` | `[]const u8` | `u32 ! BinaryError` |
-| `u32_to_be`, `u32_to_le` | `u32` | `[4]u8` |
+| `from_be` | `fn from_be<T: BinaryInteger>(bytes: []const u8): T ! BinaryError` | Read the first two or four bytes, most significant first. |
+| `from_le` | `fn from_le<T: BinaryInteger>(bytes: []const u8): T ! BinaryError` | Read the first two or four bytes, least significant first. |
+| `to_be` | `fn to_be<T: BinaryInteger, const N: usize>(value: T): [N]u8 ! BinaryError` | Return bytes in most significant first order. |
+| `to_le` | `fn to_le<T: BinaryInteger, const N: usize>(value: T): [N]u8 ! BinaryError` | Return bytes in least significant first order. |
 
-`be` means the most significant byte comes first. `le` means the least
-significant byte comes first. There is no native-order default.
-
-The `from` functions read the first two or four bytes of a slice. Extra bytes
-are ignored, so you can read one field from a longer buffer by passing an
-offset slice. A shorter input returns `BinaryError.truncated`. The `to`
-functions still return fixed-size arrays.
+`BinaryInteger` contains `u16` and `u32`. A short source returns `BinaryError.truncated`; extra source bytes are ignored. For writing, set `N` to 2 for `u16` or 4 for `u32`; a different size returns `BinaryError.truncated`. The result is a fixed array.
 
 ```cyna
 import std.binary;
-import { BinaryError } from std.binary;
 
 fn main(): i32 {
-    const header: [6]u8 = [0, 0xca, 0xfe, 0xba, 0xbe, 0];
-    const magic = binary.u32_from_be(header[1..5]) catch (problem) {
-        if problem == BinaryError.truncated {
-            return 1;
-        }
-        return 2;
-    };
-    const bytes = binary.u32_to_le(magic);
-    const ignored = bytes;
+    const input: [4]u8 = [0xca, 0xfe, 0xba, 0xbe];
+    const value = binary.from_be<u32>(input[..]) catch (problem) { return 1; };
+    const output = binary.to_le<u32, 4>(value) catch (problem) { return 2; };
     return 0;
 }
 ```

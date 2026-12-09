@@ -6,17 +6,20 @@ They provide the primitives needed by a Cyna port of Affon's compute adapter.
 ## Configuration
 
 Create a `Setting<T>` for each field in an application-owned config struct.
-`startup`, `runtime`, and `readonly` take an environment name, a typed default,
-and a parser function. Call `load_env()` for each field during initialization;
-it returns whether the variable was present and keeps the previous value if
-parsing fails. Call `freeze()` on startup fields after initialization. Runtime
-fields remain writable through `set()`. `readonly` fields reject `set()` and
-`load_env()`; use them for values supplied directly by the application.
+`startup`, `runtime`, and `readonly` take an environment name and a typed
+default. `T` must implement `FromString`, which supplies the conversion without
+a separate parser argument. Call `load_env()` for each field during
+initialization; it returns whether the variable was present and keeps the
+previous value if parsing fails. Call `freeze()` on startup fields after
+initialization. Runtime fields remain writable through `set()`. `readonly`
+fields load once from the environment and then reject further loads and
+`set()`.
 
-The library has parsers for Boolean values (`true/false`, `yes/no`, `1/0`,
-`on/off`), positive `usize`, and nonempty strings. Applications supply parsers
-for enums and domain values. The parser receives an owned `string`; returned
-strings may keep it. `Setting<T>.get()` returns the current value.
+The prelude's `FromString` covers the integer widths, `bool` (`true/false`,
+`yes/no`, `1/0`, `on/off`), `string`, `char`, `f32`, and `f64`. For extra
+validation, pass a custom parser to `load_env_with()`. The library keeps
+`parse_positive_usize` and `parse_non_empty_string` for that path.
+`Setting<T>.get()` returns the current value.
 
 See [`examples/config_settings.cy`](../../examples/config_settings.cy) for an
 executable example. The application must call `load_env()` explicitly for each

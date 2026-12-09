@@ -553,7 +553,6 @@ fn intrinsicClassification(tag: lexer.TokenTag) ?Classification {
         .keyword_test,
         .keyword_type,
         .keyword_comptime,
-        .keyword_try,
         .keyword_catch,
         .keyword_defer,
         .keyword_drop,

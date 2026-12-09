@@ -646,7 +646,7 @@ test "native mixed int and float arithmetic runs" {
 test "native list string push keeps stored string alive after local drop and grow" {
     const source =
         \\fn add(names: &List<string>, value: []const u8): void!Utf8Error {
-        \\    const symbol = try string.from(value);
+        \\    const symbol = string.from(value)!;
         \\    names.push(symbol);
         \\    drop symbol;
         \\}
@@ -949,7 +949,7 @@ test "LLVM emits checked error control flow" {
         \\}
         \\
         \\fn run(): i32!Status {
-        \\    const value = try produce();
+        \\    const value = produce()!;
         \\    return value;
         \\}
         \\
@@ -976,7 +976,7 @@ test "LLVM transfers one trace record through try and releases a handled catch" 
     const source =
         \\enum Fault { bad; }
         \\fn inner(): i32!Fault { throw Fault.bad; }
-        \\fn middle(): i32!Fault { return try inner(); }
+        \\fn middle(): i32!Fault { return inner()!; }
         \\fn main(): i32 { return middle() catch (code) { yield 7; }; }
     ;
     const text = try lowerLlvmText(std.testing.allocator, "llvm_trace_transfer.cy", source);
@@ -2470,7 +2470,7 @@ test "LLVM emits defer calls before return" {
         \\fn scope(): i32!Status {
         \\    defer mark(2);
         \\    defer mark(4);
-        \\    try ok_step();
+        \\    ok_step()!;
         \\    return 42;
         \\}
         \\

@@ -51,7 +51,7 @@ pub fn write_bytes(bytes: []const u8): void {
 
 pub fn print_u64(value: u64): void ! fmt.FormatError {
     var scratch: [20]u8 = [];
-    const count = try fmt.format(scratch[..], value);
+    const count = fmt.format(scratch[..], value)!;
     write_bytes(scratch[..count]);
     return;
 }

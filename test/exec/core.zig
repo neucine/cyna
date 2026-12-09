@@ -4,21 +4,21 @@ test "std.math covers scalar engine math and rounded narrowing" {
     try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "std_math.cy",
         \\import std.math;
         \\fn main(): i32 {
-        \\    if math.log2_f64(8.0) != 3.0 or math.sqrt_f64(9.0) != 3.0 { return 1; }
-        \\    if math.exp_f64(0.0) != 1.0 or math.log_f64(1.0) != 0.0 { return 10; }
-        \\    if math.log_f64(math.exp_f64(2.0)) < 1.999999 or math.log_f64(math.exp_f64(2.0)) > 2.000001 { return 11; }
-        \\    if math.pow_f64(2.0, 3.0) != 8.0 or math.round_f64(-2.5) != -3.0 { return 2; }
-        \\    if math.log2_f32(8.0 as f32) != (3.0 as f32) { return 3; }
-        \\    if math.exp2_f32(3.0 as f32) != (8.0 as f32) { return 4; }
-        \\    if math.pow_f32(2.0 as f32, 3.0 as f32) != (8.0 as f32) { return 5; }
-        \\    if math.floor_f32(-2.25 as f32) != (-3.0 as f32) { return 6; }
+        \\    if math.log2<f64>(8.0) != 3.0 or math.sqrt<f64>(9.0) != 3.0 { return 1; }
+        \\    if math.exp<f64>(0.0) != 1.0 or math.log<f64>(1.0) != 0.0 { return 10; }
+        \\    if math.log<f64>(math.exp<f64>(2.0)) < 1.999999 or math.log<f64>(math.exp<f64>(2.0)) > 2.000001 { return 11; }
+        \\    if math.pow<f64>(2.0, 3.0) != 8.0 or math.round<f64>(-2.5) != -3.0 { return 2; }
+        \\    if math.log2<f32>(8.0 as f32) != (3.0 as f32) { return 3; }
+        \\    if math.exp2<f32>(3.0 as f32) != (8.0 as f32) { return 4; }
+        \\    if math.pow<f32>(2.0 as f32, 3.0 as f32) != (8.0 as f32) { return 5; }
+        \\    if math.floor<f32>(-2.25 as f32) != (-3.0 as f32) { return 6; }
         \\    if math.to_f32_rounded(0.1) is value {
         \\        if value == (0.0 as f32) { return 7; }
         \\    } else { return 7; }
         \\    if math.to_f32_rounded(1.000000059604644775390625) is value {
         \\        if value != (1.0 as f32) { return 8; }
         \\    } else { return 8; }
-        \\    if math.to_f32_rounded(math.pow_f64(2.0, 200.0)) is value { return 9; }
+        \\    if math.to_f32_rounded(math.pow<f64>(2.0, 200.0)) is value { return 9; }
         \\    return 42;
         \\}
     , 42);
@@ -70,7 +70,7 @@ test "Thread scope exit and explicit drop leave workers running" {
         \\        tries = tries + 1;
         \\    }
         \\    const total = counter.load(MemoryOrder.seq_cst);
-        \\    if counter.deinit() != SyncStatus.ok { return 3; }
+        \\    if counter.destroy() != SyncStatus.ok { return 3; }
         \\    return total + 40;
         \\}
     , 42);
@@ -184,18 +184,19 @@ const compat = @import("cyna").compat;
 const compiler = @import("cyna").compiler;
 const test_exec = @import("../support.zig");
 
-test "std.testing helpers cover common primitive and byte assertions" {
+test "std.testing helpers cover value assertions" {
     const source =
-        \\import { TestError, expect, expect_eq_bool, expect_eq_bytes, expect_eq_i32, expect_eq_i64, expect_eq_u8, expect_eq_usize } from std.testing;
+        \\import { TestError, expect, expect_eq } from std.testing;
         \\
         \\fn run(): void!TestError {
-        \\    try expect(true);
-        \\    try expect_eq_bool(false, false);
-        \\    try expect_eq_i32(-7, -7);
-        \\    try expect_eq_i64(123456789, 123456789);
-        \\    try expect_eq_u8('A', 65);
-        \\    try expect_eq_usize("abc".bytes().len(), 3);
-        \\    try expect_eq_bytes("abc".bytes(), "abc".bytes());
+        \\    expect(true)!;
+        \\    expect_eq<bool>(false, false)!;
+        \\    expect_eq(-7, -7)!;
+        \\    expect_eq<i64>(123456789, 123456789)!;
+        \\    expect_eq<u8>('A', 65)!;
+        \\    expect_eq<usize>("abc".bytes().len(), 3)!;
+        \\    expect_eq<string>("abc", "abc")!;
+        \\    expect_eq("abc".bytes(), "abc".bytes())!;
         \\    return;
         \\}
         \\
@@ -206,6 +207,40 @@ test "std.testing helpers cover common primitive and byte assertions" {
     ;
 
     try std.testing.expectEqual(@as(i64, 0), try test_exec.runNativeSourceExitCode(std.testing.allocator, "std_testing_helpers.cy", source));
+}
+
+test "std.testing expect_eq follows value equality and Equal stays explicit" {
+    const source =
+        \\import { TestError, expect, expect_eq } from std.testing;
+        \\
+        \\struct Point {
+        \\    x: i32;
+        \\    y: i32;
+        \\}
+        \\
+        \\impl Point: Equal {
+        \\    fn equal(self: &const Point, other: &const Point): bool {
+        \\        return self.x == other.x and self.y == other.y;
+        \\    }
+        \\}
+        \\
+        \\fn run(): void!TestError {
+        \\    expect_eq(1, 1)!;
+        \\    expect_eq("abc", "abc")!;
+        \\    expect_eq(true, true)!;
+        \\    const actual = Point { x: 1, y: 2 };
+        \\    const expected = Point { x: 1, y: 2 };
+        \\    expect(actual.equal(&expected))!;
+        \\    return;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    run() catch (code) { return 1; };
+        \\    return 0;
+        \\}
+    ;
+
+    try std.testing.expectEqual(@as(i64, 0), try test_exec.runNativeSourceExitCode(std.testing.allocator, "std_testing_value_and_equal_assertions.cy", source));
 }
 
 test "std.thread import does not collide with local Thread type" {

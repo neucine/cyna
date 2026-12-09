@@ -2147,13 +2147,6 @@ const Parser = struct {
         if (self.match(.keyword_unchecked)) return self.parseUnchecked();
         if (self.match(.keyword_asm)) return self.parseAsmStmt();
 
-        if (self.match(.keyword_try)) {
-            const token = self.previous();
-            const expr = try self.parseExpr();
-            _ = try self.expect(.semicolon, "expected `;` after try");
-            return .{ .@"try" = .{ .expr = expr, .token = token } };
-        }
-
         if (self.match(.keyword_defer)) {
             const expr = try self.parseExpr();
             _ = try self.expect(.semicolon, "expected `;` after defer");
@@ -3754,17 +3747,6 @@ const Parser = struct {
             const expr = try self.allocator.create(ast.Expr);
             expr.* = .{ .address_of = .{ .expr = inner, .token = token } };
             return expr;
-        }
-
-        if (self.match(.keyword_try)) {
-            const token = self.previous();
-            const expr = try self.parseUnary();
-            const parent = try self.allocator.create(ast.Expr);
-            parent.* = .{ .@"try" = .{
-                .expr = expr,
-                .token = token,
-            } };
-            return parent;
         }
 
         if (self.match(.keyword_comptime)) {
@@ -5766,7 +5748,7 @@ const Parser = struct {
 
 fn isKeywordToken(tag: lexer.TokenTag) bool {
     return switch (tag) {
-        .keyword_import, .keyword_module, .keyword_const, .keyword_var, .keyword_fn, .keyword_return, .keyword_unreachable, .keyword_if, .keyword_else, .keyword_while, .keyword_for, .keyword_continue, .keyword_break, .keyword_in, .keyword_switch, .keyword_case, .keyword_struct, .keyword_packed, .keyword_enum, .keyword_flags, .keyword_union, .keyword_protocol, .keyword_impl, .keyword_pub, .keyword_extern, .keyword_export, .keyword_test, .keyword_type, .keyword_comptime, .keyword_try, .keyword_catch, .keyword_defer, .keyword_drop, .keyword_new, .keyword_unchecked, .keyword_using, .keyword_alloc, .keyword_scoped, .keyword_asm, .keyword_none, .keyword_is, .keyword_as, .keyword_and, .keyword_or, .keyword_not, .keyword_true, .keyword_false => true,
+        .keyword_import, .keyword_module, .keyword_const, .keyword_var, .keyword_fn, .keyword_return, .keyword_unreachable, .keyword_if, .keyword_else, .keyword_while, .keyword_for, .keyword_continue, .keyword_break, .keyword_in, .keyword_switch, .keyword_case, .keyword_struct, .keyword_packed, .keyword_enum, .keyword_flags, .keyword_union, .keyword_protocol, .keyword_impl, .keyword_pub, .keyword_extern, .keyword_export, .keyword_test, .keyword_type, .keyword_comptime, .keyword_catch, .keyword_defer, .keyword_drop, .keyword_new, .keyword_unchecked, .keyword_using, .keyword_alloc, .keyword_scoped, .keyword_asm, .keyword_none, .keyword_is, .keyword_as, .keyword_and, .keyword_or, .keyword_not, .keyword_true, .keyword_false => true,
         else => false,
     };
 }

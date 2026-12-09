@@ -23,15 +23,15 @@ fn main(): i32 {
     }
     const started = AtomicI32.init(0);
     if not started.is_valid() {
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 6;
     }
     const group = TaskGroup.init(1) catch (code) {
         const ignored = code;
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
-        const started_cleanup = started.deinit();
+        const started_cleanup = started.destroy();
         const ignored_started_cleanup = started_cleanup;
         return 5;
     };
@@ -41,9 +41,9 @@ fn main(): i32 {
     }) catch (code) {
         const ignored = code;
         group.cancel_and_wait();
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
-        const started_cleanup = started.deinit();
+        const started_cleanup = started.destroy();
         const ignored_started_cleanup = started_cleanup;
         return 4;
     };
@@ -56,9 +56,9 @@ fn main(): i32 {
             const ignored_join = join_code;
         };
         group.cancel_and_wait();
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
-        const started_cleanup = started.deinit();
+        const started_cleanup = started.destroy();
         const ignored_started_cleanup = started_cleanup;
         return 3;
     };
@@ -68,16 +68,16 @@ fn main(): i32 {
     first.join() catch (code) {
         const ignored = code;
         group.cancel_and_wait();
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
-        const started_cleanup = started.deinit();
+        const started_cleanup = started.destroy();
         const ignored_started_cleanup = started_cleanup;
         return 2;
     };
     group.finish();
     const polled = try_join_void(&queued);
-    const cleanup = gate.deinit();
-    const started_cleanup = started.deinit();
+    const cleanup = gate.destroy();
+    const started_cleanup = started.destroy();
     if requested != TaskStatus.ok or release != SyncStatus.ok or
     polled != TaskStatus.cancelled or cleanup != SyncStatus.ok or
     started_cleanup != SyncStatus.ok {

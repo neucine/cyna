@@ -74,7 +74,7 @@ fn duplicate_stdout_rejected(handle: &Process): bool ! ProcessError {
     var unexpected = handle.stdout() catch (problem) {
         return problem == ProcessError.pipe_already_taken;
     };
-    try unexpected.close();
+    unexpected.close()!;
     return false;
 }
 
@@ -82,7 +82,7 @@ fn unconfigured_stdin_rejected(handle: &Process): bool ! ProcessError {
     var unexpected = handle.stdin() catch (problem) {
         return problem == ProcessError.pipe_not_configured;
     };
-    try unexpected.close();
+    unexpected.close()!;
     return false;
 }
 

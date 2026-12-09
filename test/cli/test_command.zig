@@ -91,7 +91,7 @@ test "test command links imported std.math C companion" {
         \\    if rounded is none { assert(false); }
         \\}
         \\test "power overflow to infinity" {
-        \\    assert(math.pow_f64(2.0, 1024.0) > 1.0);
+        \\    assert(math.pow<f64>(2.0, 1024.0) > 1.0);
         \\}
     );
 

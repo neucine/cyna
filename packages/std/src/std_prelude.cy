@@ -10,6 +10,9 @@ pub extern c fn eprint_bool(value: bool): void;
 pub extern c fn eprint_newline(): void;
 pub extern c fn int_to_string(value: i64, signed: bool): string;
 pub extern c fn bool_to_string(value: bool): string;
+extern c fn char_to_string(value: char): string;
+extern c fn parse_f64(text: []const u8, out: *c_double): c_int;
+extern c fn parse_f32(text: []const u8, out: *c_float): c_int;
 @concurrency.trusted_extern
 pub extern c fn panic(message: string): void;
 
@@ -82,6 +85,12 @@ impl string: Clone {
 impl string: ToString {
     fn to_string(self: &const string): string {
         return self.clone();
+    }
+}
+
+impl char: ToString {
+    fn to_string(self: &const char): string {
+        return char_to_string(self);
     }
 }
 
@@ -593,6 +602,10 @@ pub struct List<T> {
         return self.storage.len();
     }
 
+    pub fn is_empty(self: &const List<T>): bool {
+        return self.storage.len() == 0;
+    }
+
     pub fn clear(self: &List<T>): void {
         self.storage.clear();
     }
@@ -735,6 +748,10 @@ pub struct Set<T: Equal> {
 
     pub fn len(self: &const Set<T>): usize {
         return self.count;
+    }
+
+    pub fn is_empty(self: &const Set<T>): bool {
+        return self.count == 0;
     }
 
     pub fn clear(self: &Set<T>): void {
@@ -891,6 +908,10 @@ pub struct SlotMap<T> {
 
     pub fn len(self: &const SlotMap<T>): usize {
         return self.count;
+    }
+
+    pub fn is_empty(self: &const SlotMap<T>): bool {
+        return self.count == 0;
     }
 
     pub fn reserve(self: &SlotMap<T>, capacity: usize): void {
@@ -1112,6 +1133,10 @@ pub struct Map<K: Equal, V> {
         return self.count;
     }
 
+    pub fn is_empty(self: &const Map<K, V>): bool {
+        return self.count == 0;
+    }
+
     pub fn clear(self: &Map<K, V>): void {
         self.slots.clear();
         self.count = 0;
@@ -1135,6 +1160,18 @@ pub struct Map<K: Equal, V> {
             return true;
         }
         return false;
+    }
+
+    pub fn remove(self: &Map<K, V>, key: K): ?V {
+        var query = key;
+        if self.find_index(&query) is idx {
+            if take self.slots[idx] is entry {
+                self.count = self.count - 1;
+                const removed_value = entry.value;
+                return removed_value;
+            }
+        }
+        return none;
     }
 
     fn put(self: &Map<K, V>, key: K, value: V): void {
@@ -1385,6 +1422,134 @@ impl usize: FromString {
 
     fn from_string(text: string): usize ! ParseError {
         return (parse_unsigned_decimal(text, 18446744073709551615)!) as usize;
+    }
+}
+
+fn parse_boolean_text(text: string): bool ! ParseError {
+    if text == "true" or text == "yes" or text == "1" or text == "on" {
+        return true;
+    }
+    if text == "false" or text == "no" or text == "0" or text == "off" {
+        return false;
+    }
+    throw ParseError.invalid;
+}
+
+// Decode exactly one UTF-8 sequence and require the text to end with it.
+// The byte ranges reject overlong forms and surrogates, so no panic path is
+// reachable from malformed input.
+fn parse_single_char(text: string): char ! ParseError {
+    const bytes = text.bytes();
+    if bytes.len() == 0 {
+        throw ParseError.invalid;
+    }
+    const first = bytes[0];
+    if first < 0x80 {
+        return first as u32 as char;
+    }
+    var width: usize = 0;
+    var scalar: u32 = 0;
+    if first >= 0xc2 and first <= 0xdf {
+        width = 2;
+        scalar = (first & 0x1f) as u32;
+    } else if first >= 0xe0 and first <= 0xef {
+        width = 3;
+        scalar = (first & 0x0f) as u32;
+    } else if first >= 0xf0 and first <= 0xf4 {
+        width = 4;
+        scalar = (first & 0x07) as u32;
+    } else {
+        throw ParseError.invalid;
+    }
+    if bytes.len() != width {
+        throw ParseError.invalid;
+    }
+    var offset: usize = 1;
+    while offset < width {
+        const next = bytes[offset];
+        if not continuation_byte(next) {
+            throw ParseError.invalid;
+        }
+        scalar = (scalar << 6) | ((next & 0x3f) as u32);
+        offset = offset + 1;
+    }
+    if (width == 2 and scalar < 0x80) or
+    (width == 3 and scalar < 0x800) or
+    (width == 4 and scalar < 0x10000) {
+        throw ParseError.invalid;
+    }
+    if scalar > 0x10ffff {
+        throw ParseError.invalid;
+    }
+    if scalar >= 0xd800 and scalar <= 0xdfff {
+        throw ParseError.invalid;
+    }
+    return scalar as char;
+}
+
+fn parse_float_f64(text: string): f64 ! ParseError {
+    const zero: c_double = 0.0;
+    var storage: [1]c_double = [zero];
+    const status = parse_f64(text.bytes(), storage[0..].ptr as~ *c_double);
+    if status == 1 {
+        throw ParseError.invalid;
+    }
+    if status == 2 {
+        throw ParseError.overflow;
+    }
+    return storage[0] as f64;
+}
+
+fn parse_float_f32(text: string): f32 ! ParseError {
+    const zero: c_float = 0.0;
+    var storage: [1]c_float = [zero];
+    const status = parse_f32(text.bytes(), storage[0..].ptr as~ *c_float);
+    if status == 1 {
+        throw ParseError.invalid;
+    }
+    if status == 2 {
+        throw ParseError.overflow;
+    }
+    return storage[0] as f32;
+}
+
+impl bool: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): bool ! ParseError {
+        return parse_boolean_text(text);
+    }
+}
+
+impl string: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): string ! ParseError {
+        return text;
+    }
+}
+
+impl char: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): char ! ParseError {
+        return parse_single_char(text);
+    }
+}
+
+impl f32: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): f32 ! ParseError {
+        return parse_float_f32(text);
+    }
+}
+
+impl f64: FromString {
+    type Error = ParseError;
+
+    fn from_string(text: string): f64 ! ParseError {
+        return parse_float_f64(text);
     }
 }
 

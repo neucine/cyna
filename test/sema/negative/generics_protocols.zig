@@ -225,11 +225,11 @@ test "generic method admission preserves alternative container element origins" 
 }
 
 test "generic method admission preserves alternative try and slice payload origins" {
-    const attempted = "enum Failure { invalid, } fn source<T>(value: T): T!Failure { return value; } fn inspect<T, U>(left: T, right: U): i32!Failure { const action = fn(a: T, b: U) { if true { return source(a); } else { return source(b); } }; return (try action(left, right)).secret(); } fn main(): i32 { return 0; }";
+    const attempted = "enum Failure { invalid, } fn source<T>(value: T): T!Failure { return value; } fn inspect<T, U>(left: T, right: U): i32!Failure { const action = fn(a: T, b: U) { if true { return source(a); } else { return source(b); } }; return (action(left, right)!).secret(); } fn main(): i32 { return 0; }";
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "generic_alternative_try.cy", attempted, "generic parameter `T` requires a declared protocol for method `secret`");
     const sliced = "fn inspect<T, U>(left: [1]T, right: [1]U): i32 { const action = fn(a: [1]T, b: [1]U) { if true { return a; } else { return b; } }; return action(left, right)[0..1][0].secret(); } fn main(): i32 { return 0; }";
     try helpers.expectSemanticFailedMessage(std.testing.allocator, "generic_alternative_slice.cy", sliced, "generic parameter `T` requires a declared protocol for method `secret`");
-    const bound_try = "enum Failure { invalid, } protocol Secret { fn secret(self: &const Self): i32; } fn source<T>(value: T): T!Failure { return value; } fn inspect<T: Secret, U: Secret>(left: T, right: U): i32!Failure { const action = fn(a: T, b: U) { if true { return source(a); } else { return source(b); } }; return (try action(left, right)).secret(); } fn main(): i32 { return 0; }";
+    const bound_try = "enum Failure { invalid, } protocol Secret { fn secret(self: &const Self): i32; } fn source<T>(value: T): T!Failure { return value; } fn inspect<T: Secret, U: Secret>(left: T, right: U): i32!Failure { const action = fn(a: T, b: U) { if true { return source(a); } else { return source(b); } }; return (action(left, right)!).secret(); } fn main(): i32 { return 0; }";
     try helpers.expectSemanticSuccess(std.testing.allocator, "generic_alternative_bound_try.cy", bound_try);
     const bound_slice = "protocol Secret { fn secret(self: &const Self): i32; } fn inspect<T: Secret, U: Secret>(left: [1]T, right: [1]U): i32 { const action = fn(a: [1]T, b: [1]U) { if true { return a; } else { return b; } }; return action(left, right)[0..1][0].secret(); } fn main(): i32 { return 0; }";
     try helpers.expectSemanticSuccess(std.testing.allocator, "generic_alternative_bound_slice.cy", bound_slice);

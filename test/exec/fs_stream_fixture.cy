@@ -4,42 +4,42 @@ import { File, FsError } from std.fs;
 import { IoError } from std.io;
 
 fn read_limited(file: &File): void ! IoError {
-    const ignored = try io.read_to_end(file, 4);
+    const ignored = io.read_to_end(file, 4)!;
     return;
 }
 
 fn open_missing(path: string): void ! FsError {
-    var file = try fs.open_read($"{path}.missing");
-    try file.close();
+    var file = fs.open_read($"{path}.missing")!;
+    file.close()!;
     return;
 }
 
 fn write_file(path: string): i32 ! FsError {
-    var file = try fs.open_write(path);
+    var file = fs.open_write(path)!;
     io.write_all(&file, "hello".bytes()) catch (code) {
         file.close() catch (close_code) {
             return 3;
         };
         return 1;
     };
-    try file.close();
+    file.close()!;
     return 0;
 }
 
 fn read_file(path: string): i32 ! FsError {
-    var file = try fs.open_read(path);
+    var file = fs.open_read(path)!;
     const data = io.read_to_end(&file, 5) catch (code) {
         file.close() catch (close_code) {
             return 4;
         };
         return 2;
     };
-    try file.close();
+    file.close()!;
     if data.len() != 5 or data[4] != 111 {
         return 5;
     }
 
-    var limited = try fs.open_read(path);
+    var limited = fs.open_read(path)!;
     var saw_limit = false;
     read_limited(&limited) catch (code) {
         if code != IoError.limit_exceeded {
@@ -47,7 +47,7 @@ fn read_file(path: string): i32 ! FsError {
         }
         saw_limit = true;
     };
-    try limited.close();
+    limited.close()!;
     if not saw_limit {
         return 7;
     }
@@ -56,17 +56,17 @@ fn read_file(path: string): i32 ! FsError {
 
 fn run(): i32 ! FsError {
     const path = "__FILE_PATH__";
-    const written = try write_file(path);
+    const written = write_file(path)!;
     if written != 0 {
         return written;
     }
-    if not try fs.exists(path) {
+    if not fs.exists(path)! {
         return 10;
     }
-    if try fs.exists($"{path}.missing") {
+    if fs.exists($"{path}.missing")! {
         return 11;
     }
-    const read = try read_file(path);
+    const read = read_file(path)!;
     if read != 0 {
         return read;
     }
