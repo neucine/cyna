@@ -326,7 +326,7 @@ test "LIR lowers try into explicit result control flow" {
         \\}
         \\
         \\fn run(): i32!Status {
-        \\    const value = try produce();
+        \\    const value = produce()!;
         \\    return value;
         \\}
     ;

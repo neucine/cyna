@@ -53,11 +53,11 @@ test "native run supports hosted std.fs string and byte io" {
             \\import {{ FsError }} from std.fs;
             \\
             \\fn run(): i32!FsError {{
-            \\    const text = try fs.read_file("{s}");
+            \\    const text = fs.read<string>("{s}")!;
             \\    if text != "ABC" {{
             \\        return 1;
             \\    }}
-            \\    const bytes = try fs.read_bytes("{s}");
+            \\    const bytes = fs.read<[:]u8>("{s}")!;
             \\    if bytes[0] != 65 or bytes[1] != 66 or bytes[2] != 67 {{
             \\        return 2;
             \\    }}
@@ -65,8 +65,8 @@ test "native run supports hosted std.fs string and byte io" {
             \\    if view.len() != 3 {{
             \\        return 3;
             \\    }}
-            \\    try fs.write_bytes("{s}", view);
-            \\    const written = try fs.read_file("{s}");
+            \\    fs.write("{s}", view)!;
+            \\    const written = fs.read<string>("{s}")!;
             \\    if written != "ABC" {{
             \\        return 4;
             \\    }}
@@ -92,7 +92,7 @@ test "native run supports hosted std.fs string and byte io" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
-test "native std.fs read_bytes handles an empty file and a missing file" {
+test "native std.fs read handles an empty file and a missing file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     {
@@ -104,9 +104,9 @@ test "native std.fs read_bytes handles an empty file and a missing file" {
     const source = try std.fmt.allocPrint(std.testing.allocator,
         \\import std.fs;
         \\fn main(): i32 {{
-        \\    const data = fs.read_bytes("{s}") catch (code) {{ return 1; }};
+        \\    const data = fs.read<[:]u8>("{s}") catch (code) {{ return 1; }};
         \\    if data.len() != 0 {{ return 2; }}
-        \\    const missing = fs.read_bytes("{s}.missing") catch (code) {{ return 0; }};
+        \\    const missing = fs.read<[:]u8>("{s}.missing") catch (code) {{ return 0; }};
         \\    return missing.len() as i32 + 3;
         \\}}
     , .{ empty_path, empty_path });
@@ -145,7 +145,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const found = try fs.exists(exists_path);
+        \\    const found = fs.exists(exists_path)!;
         \\    if found == false {{
         \\        return 3;
         \\    }}
@@ -154,7 +154,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const text = try fs.read<string>(input_path);
+        \\    const text = fs.read<string>(input_path)!;
         \\    if text != "ABC" {{
         \\        return 1;
         \\    }}
@@ -163,7 +163,7 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const bytes = try fs.read<[:]u8>(bytes_path);
+        \\    const bytes = fs.read<[:]u8>(bytes_path)!;
         \\    if bytes.len() != 3 {{
         \\        return 2;
         \\    }}
@@ -172,19 +172,19 @@ test "native std.fs releases owned path arguments" {
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    try fs.write(output_path, bytes[..]);
+        \\    fs.write(output_path, bytes[..])!;
         \\
         \\    const dir_path = owned("{s}".bytes()) catch (problem) {{
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    try fs.make_dir(dir_path);
+        \\    fs.make_dir(dir_path)!;
         \\
         \\    const list_path = owned("{s}".bytes()) catch (problem) {{
         \\        const ignored = problem;
         \\        return 9;
         \\    }};
-        \\    const entries = try fs.list_dir(list_path);
+        \\    const entries = fs.list_dir(list_path)!;
         \\    if entries.len() == 0 {{
         \\        return 4;
         \\    }}
@@ -228,7 +228,7 @@ test "hosted std.fs whole-file reads return runtime-owned data" {
     try std.testing.expect(std.mem.indexOf(u8, bytes_body, "malloc(") == null);
 }
 
-test "native std.fs read_file strings survive list copies" {
+test "native std.fs read strings survive list copies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -249,7 +249,7 @@ test "native std.fs read_file strings survive list copies" {
         \\
         \\fn run(): i32!FsError {{
         \\    var values: List<string> = list<string>();
-        \\    const text = try fs.read_file("{s}");
+        \\    const text = fs.read<string>("{s}")!;
         \\    values.push(text);
         \\    const copied = values[0];
         \\    if text == "ABC" and copied == "ABC" {{
@@ -276,7 +276,7 @@ test "native std.fs read_file strings survive list copies" {
     try std.testing.expectEqual(@as(i64, 42), try runNativeFileExitCodeFast(source_path));
 }
 
-test "native std.fs read_file strings survive set membership" {
+test "native std.fs read strings survive set membership" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -297,7 +297,7 @@ test "native std.fs read_file strings survive set membership" {
         \\
         \\fn run(): i32!FsError {{
         \\    var names: Set<string> = set<string>();
-        \\    const text = try fs.read_file("{s}");
+        \\    const text = fs.read<string>("{s}")!;
         \\    names.add(text);
         \\    if names.contains(text) and names.contains("ABC") {{
         \\        return 42;

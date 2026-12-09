@@ -5,7 +5,7 @@ test "failure traces emit bounded runtime calls on freestanding targets" {
     const source =
         \\enum Failure { bad; }
         \\fn fail(): i32!Failure { throw Failure.bad, "detail"; }
-        \\fn pass(): i32!Failure { return try fail(); }
+        \\fn pass(): i32!Failure { return fail()!; }
         \\fn main(): i32 {
         \\    return pass() catch (code, failure) {
         \\        if failure.available { yield failure.origin as i32; }

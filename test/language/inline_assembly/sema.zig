@@ -87,7 +87,7 @@ test "bare bang infers try in assembly inputs" {
         \\enum Failure { bad; }
         \\fn number(): i32!Failure { throw Failure.bad; }
         \\fn statement_input(): i32! {
-        \\    unchecked { asm { "mov {input}, {input}"; in reg input = try number(); } }
+        \\    unchecked { asm { "mov {input}, {input}"; in reg input = number()!; } }
         \\    return 0;
         \\}
         \\fn expression_input(): i32! {
@@ -95,7 +95,7 @@ test "bare bang infers try in assembly inputs" {
         \\        return asm(i32) {
         \\            "mov {result}, {input}";
         \\            out reg result;
-        \\            in reg input = try number();
+        \\            in reg input = number()!;
         \\        };
         \\    }
         \\}

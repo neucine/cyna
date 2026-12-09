@@ -1,4 +1,5 @@
 const c_abi = @import("c_abi.zig");
+const config = @import("config.zig");
 const core = @import("core.zig");
 const crypto = @import("crypto.zig");
 const encoding = @import("encoding.zig");
@@ -33,6 +34,7 @@ const strings = @import("strings.zig");
 
 test {
     _ = c_abi;
+    _ = config;
     _ = core;
     _ = crypto;
     _ = encoding;

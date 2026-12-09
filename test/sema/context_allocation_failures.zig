@@ -531,8 +531,8 @@ test "try error union widening allocation failures release propagation facts" {
         \\enum Second { bad; }
         \\union Errors = First | Second;
         \\fn fail(): i32!First { throw First.bad; }
-        \\fn named(): i32!Errors { const value = try fail(); return value; }
-        \\fn inline(): void!First | Second { const value = try fail(); return; }
+        \\fn named(): i32!Errors { const value = fail()!; return value; }
+        \\fn inline(): void!First | Second { const value = fail()!; return; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -576,8 +576,8 @@ test "inferred bang error cache releases failures" {
         \\enum Second { bad; }
         \\fn first(): i32!First { throw First.bad; }
         \\fn second(): i32!Second { throw Second.bad; }
-        \\fn combined(): i32! { const a = try first(); const b = try second(); return a + b; }
-        \\fn from_local(): i32! { const value = first(); return try value; }
+        \\fn combined(): i32! { const a = first()!; const b = second()!; return a + b; }
+        \\fn from_local(): i32! { const value = first(); return value!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -591,7 +591,7 @@ test "inferred bang unannotated local releases failures" {
     const source =
         \\enum Second { bad; }
         \\fn second(): i32!Second { throw Second.bad; }
-        \\fn from_inferred_local(): i32! { const value = second(); return try value; }
+        \\fn from_inferred_local(): i32! { const value = second(); return value!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -605,7 +605,7 @@ test "inferred bang specialized try releases bindings" {
     const source =
         \\enum Failure { bad; }
         \\fn fail<T>(value: T): T! { throw Failure.bad; }
-        \\fn outer(): i32! { return try fail<i32>(1); }
+        \\fn outer(): i32! { return fail<i32>(1)!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -620,7 +620,7 @@ test "inferred bang union carrier releases failures" {
         \\enum First { bad; }
         \\enum Second { bad; }
         \\fn source(): i32!First | Second { throw Second.bad; }
-        \\fn outer(): i32! { return try source(); }
+        \\fn outer(): i32! { return source()!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -636,7 +636,7 @@ test "named union result propagation releases failures" {
         \\enum Second { bad; }
         \\union Errors = First | Second;
         \\fn source(): i32!Errors { throw Second.bad; }
-        \\fn outer(): i32!Errors { return try source(); }
+        \\fn outer(): i32!Errors { return source()!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -650,7 +650,7 @@ test "inferred bang value generic call releases bindings" {
     const source =
         \\enum Failure { bad; }
         \\fn fail<T>(value: T): T! { throw Failure.bad; }
-        \\fn outer(): i32! { return try fail(1 as i32); }
+        \\fn outer(): i32! { return fail(1 as i32)!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -666,7 +666,7 @@ test "inferred bang union remap releases failures" {
         \\enum Second { bad; }
         \\enum Third { bad; }
         \\fn source(): i32!Second | Third { throw Second.bad; }
-        \\fn outer(): i32! { if false { throw First.bad; } return try source(); }
+        \\fn outer(): i32! { if false { throw First.bad; } return source()!; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);
@@ -680,7 +680,7 @@ test "inferred bang switch expression releases scoped locals" {
     const source =
         \\enum Failure { bad; }
         \\fn number(): i32!Failure { throw Failure.bad; }
-        \\fn outer(): i32! { return switch 1 { 1 => { const value = number(); yield try value; } _ => 0; }; }
+        \\fn outer(): i32! { return switch 1 { 1 => { const value = number(); yield value!; } _ => 0; }; }
         \\fn main(): i32 { return 0; }
     ;
     const tokens = try lexer.lexAll(std.testing.allocator, source);

@@ -15,7 +15,7 @@ import {
 
 ### `FileKind`
 
-`FileKind` has the cases `file`, `dir`, `symlink`, and `other`. `ls` reports
+`FileKind` has the cases `file`, `dir`, `symlink`, and `other`. `list_dir` reports
 the directory entry itself, so a symbolic link is `FileKind.symlink` even when
 it points to a file or directory.
 
@@ -46,7 +46,7 @@ read/write/execute bits plus setuid, setgid, and sticky. Construct it from a
 familiar mode value with:
 
 ```cyna
-const mode = try unix_mode_from_bits(0o640);
+const mode = unix_mode_from_bits(0o640)!;
 const bits = unix_mode_bits(mode);
 ```
 
@@ -118,7 +118,7 @@ and `create_new` require `write`. Invalid combinations return
 
 Call these through the module or an imported name.
 
-Use `read<T>`, `write`, `make_dir`, `list_dir`, and `remove_dir` for new code. The earlier names remain available for existing callers. For example:
+Use `read<T>`, `write`, `make_dir`, `list_dir`, and `remove_dir`:
 
 ```cyna
 const text = fs.read<string>("notes.txt")!;
@@ -130,12 +130,8 @@ fs.write("image-copy.bin", bytes[..])!;
 | Function | Signature | Description |
 | --- | --- | --- |
 | `read<T>` | `fn read<T: FileReadData>(path: string): T ! FsError` | Reads UTF-8 text with `T = string`, or owned bytes with `T = [:]u8`. Other types fail at compile time. |
-| `read_file` | `fn read_file(path: string): string ! FsError` | Reads a file as UTF-8 text. Returns `FsError.invalid_utf8` for malformed contents; use `read_bytes` for binary data. |
-| `read_bytes` | `fn read_bytes(path: string): [:]u8 ! FsError` | Reads a file as owned dense bytes. |
 | `canonicalize` | `fn canonicalize(path: string): string ! FsError` | Resolves an existing path to an absolute filesystem path and follows symbolic links. |
 | `write<T>` | `fn write<T: FileWriteData>(path: string, data: T): void ! FsError` | Replaces a file with a string or a byte slice. The data type is inferred. |
-| `write_file` | `fn write_file(path: string, data: string): void ! FsError` | Replaces a file with string contents. |
-| `write_bytes` | `fn write_bytes(path: string, data: []const u8): void ! FsError` | Replaces a file with byte-slice contents. |
 | `exists` | `fn exists(path: string): bool ! FsError` | Reports whether a path exists. |
 | `open` | `fn open(path: string, mode: OpenMode = OpenMode.read): File ! FsError` | Opens a file with the given mode. |
 | `open_read` | `fn open_read(path: string): File ! FsError` | Opens a file for reading. |
@@ -143,12 +139,9 @@ fs.write("image-copy.bin", bytes[..])!;
 | `metadata` | `fn metadata(path: string, follow_symlinks: bool = true): Metadata ! FsError` | Queries kind, regular-file size, modification time, and represented permissions. |
 | `set_permissions` | `fn set_permissions(path: string, permissions: Permissions): void ! FsError` | Applies represented Unix mode bits or the Windows read-only attribute. |
 | `make_dir` | `fn make_dir(path: string, recursive: bool = false): void ! FsError` | Creates a directory, including missing parents when `recursive = true`. |
-| `mkdir` | `fn mkdir(path: string, recursive: bool = false): void ! FsError` | Creates a directory. With `recursive = true`, creates missing parents and succeeds when the final directory exists. |
 | `list_dir` | `fn list_dir(path: string = "."): List<DirEntry> ! FsError` | Lists directory entries in unspecified order. |
-| `ls` | `fn ls(path: string = "."): List<DirEntry> ! FsError` | Lists directory entries. Entry order is unspecified. |
 | `walk` | `fn walk(root: string): Walker ! FsError` | Starts an owned depth-first traversal rooted at `root`. |
 | `remove_dir` | `fn remove_dir(path: string, recursive: bool = false): void ! FsError` | Removes an empty directory, or its contents too when `recursive = true`. |
-| `rmdir` | `fn rmdir(path: string, recursive: bool = false): void ! FsError` | Removes an empty directory. With `recursive = true`, removes its contents first. |
 | `remove` | `fn remove(path: string): void ! FsError` | Removes one file or symbolic-link entry. A missing path returns `FsError.not_found`. |
 | `copy` | `fn copy(from: string, to: string, if_exists: CopyIfExists = CopyIfExists.error): u64 ! FsError` | Copies one regular file and returns the byte count. |
 | `rename` | `fn rename(from: string, to: string): void ! FsError` | Moves a file, directory, or symbolic link to a new path on the same filesystem. Replaces a destination file, but rejects an existing destination directory. |
@@ -241,7 +234,7 @@ separately.
 | `FsError.invalid_path` | The path is not valid for the host. |
 | `FsError.io_error` | Another I/O failure occurred. |
 | `FsError.invalid_mode` | The `OpenMode` flags do not describe a valid open intent. |
-| `FsError.invalid_utf8` | `read_file` found bytes that are not valid UTF-8. Use `read_bytes` for binary data. |
+| `FsError.invalid_utf8` | `read<string>` found bytes that are not valid UTF-8. Use `read<[:]u8>` for binary data. |
 | `FsError.cross_device` | A rename would cross filesystem or volume boundaries. |
 | `FsError.unsupported` | The requested permission model is not available on this host. |
 | `FsError.is_directory` | A single-file operation named a directory. |
@@ -256,14 +249,14 @@ import std.io;
 import { FsError, OpenMode, open } from std.fs;
 
 fn save(path: string, data: []const u8): void ! FsError {
-    var file = try open(path, OpenMode.write | OpenMode.create | OpenMode.truncate);
+    var file = open(path, OpenMode.write | OpenMode.create | OpenMode.truncate)!;
     io.write_all(&file, data) catch (write_problem) {
         file.close() catch (close_problem) {
             return FsError.io_error;
         };
         return FsError.io_error;
     };
-    try file.close();
+    file.close()!;
     return;
 }
 ```
@@ -277,9 +270,9 @@ For a large directory tree, consume it incrementally:
 import { FsError, walk } from std.fs;
 
 fn print_paths(root: string): void ! FsError {
-    var walker = try walk(root);
+    var walker = walk(root)!;
     while true {
-        const maybe_entry = try walker.next();
+        const maybe_entry = walker.next()!;
         if maybe_entry is entry {
             println(entry.path);
         } else {

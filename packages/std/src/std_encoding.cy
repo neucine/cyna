@@ -32,7 +32,7 @@ fn hex_digit_value(byte: u8): u8 {
 }
 
 // The UTF-8 constructor cannot fail because this function emits ASCII only.
-pub fn hex_encode(bytes: []const u8): string {
+pub fn encode_hex(bytes: []const u8): string {
     var encoded = list<u8>();
     var index: usize = 0;
     while index < bytes.len() {
@@ -43,15 +43,11 @@ pub fn hex_encode(bytes: []const u8): string {
     }
     return string.from(encoded.view()) catch (problem) {
         const ignored = problem;
-        panic("hex_encode produced invalid UTF-8");
+        panic("encode_hex produced invalid UTF-8");
     };
 }
 
-pub fn encode_hex(bytes: []const u8): string {
-    return hex_encode(bytes);
-}
-
-pub fn hex_decode(text: string): List<u8> !HexError {
+pub fn decode_hex(text: string): List<u8> !HexError {
     const bytes = text.bytes();
     if bytes.len() % 2 != 0 {
         throw HexError.odd_length;
@@ -75,8 +71,4 @@ pub fn hex_decode(text: string): List<u8> !HexError {
         index = index + 2;
     }
     return decoded;
-}
-
-pub fn decode_hex(text: string): List<u8> !HexError {
-    return try hex_decode(text);
 }

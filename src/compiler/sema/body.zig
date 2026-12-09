@@ -4996,8 +4996,7 @@ pub fn Owner(comptime host: anytype) type {
                 .@"try" => |attempt| {
                     const expr = attempt.expr;
                     const operator_token = if (attempt.token.tag == .bang) attempt.token else firstExprToken(expr);
-                    const spelling: []const u8 = if (attempt.token.tag == .bang) "`!`" else "`try`";
-                    try warnLegacyTry(context, path, program, current_module, attempt.token);
+                    const spelling: []const u8 = "`!`";
                     if (canonicalTypeKind(context, return_type) != .result) {
                         try context.diagnostic_context.emitToken(path, operator_token, "{s} statement requires a result return type; optional absence must be tested and returned as `none` explicitly", .{spelling});
                         return SemaError.SemanticFailed;
@@ -7918,37 +7917,6 @@ pub fn Owner(comptime host: anytype) type {
             };
         }
 
-        fn moduleIsCompilerOwned(program: ast.Program, module_name: []const u8) bool {
-            const info = findModuleInfo(program, module_name) orelse return false;
-            return info.compiler_owned;
-        }
-
-        /// Warn once per legacy prefix `try` use. Postfix `!` is the preferred
-        /// spelling; the prefix form keeps its old semantics for compatibility.
-        /// Compiler-shipped modules (the bundled standard library) are exempt so
-        /// their own legacy spellings do not produce false user-facing warnings.
-        fn warnLegacyTry(
-            context: *SemaContext,
-            path: []const u8,
-            program: ast.Program,
-            current_module: []const u8,
-            token: lexer.Token,
-        ) SemaError!void {
-            if (token.tag != .keyword_try) return;
-            if (moduleIsCompilerOwned(program, current_module)) return;
-            try context.diagnostic_context.emitTokenWith(
-                moduleSourcePath(program, current_module, path),
-                token,
-                .{
-                    .code = .deprecated_syntax,
-                    .severity = .warning,
-                    .help = "write postfix `!` instead, for example `value!`",
-                },
-                "prefix `try` is deprecated; use postfix `!` error propagation",
-                .{},
-            );
-        }
-
         pub fn lowerTryExpr(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -7961,8 +7929,7 @@ pub fn Owner(comptime host: anytype) type {
             try_expr: ast.TryExpr,
             expected_type_id: ?semantic_types.TypeId,
         ) SemaError!TypedExpr {
-            const spelling: []const u8 = if (try_expr.token.tag == .bang) "`!`" else "`try`";
-            try warnLegacyTry(context, path, program, current_module, try_expr.token);
+            const spelling: []const u8 = "`!`";
             const operand_expected: ?semantic_types.TypeId = if (expected_type_id) |expected| blk: {
                 const return_type = context.function_state.current_return_type orelse break :blk null;
                 const return_node = canonicalTypeNode(context, return_type);
@@ -7979,7 +7946,7 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 }
                 // The payload of a binder-typed result is not a concrete result yet; the
-                // specialization re-checks `try` against the substituted type.
+                // specialization re-checks `!` against the substituted type.
                 if (type_resolution.containsDefinitionSiteBinder(canonicalTypeInterner(context), value.type_id)) {
                     const payload = try loweredProjectionShape(context, value.generic_shape, null, .payload);
                     return try deferredDefinitionSiteValue(context, allocator, path, program, current_module, &value, out, try definitionSiteDeferredType(context, "try"), payload);
@@ -8021,7 +7988,7 @@ pub fn Owner(comptime host: anytype) type {
                 return SemaError.SemanticFailed;
             }
 
-            // `try` consumes its result carrier before selecting the success payload.
+            // `!` consumes its result carrier before selecting the success payload.
             // Record a named carrier's checked move at this boundary, where the
             // lowered expression and its binding identity are both available.
             try lowerImplicitHandoff(context, path, program, locals, try_expr.expr, value.type_id, value.expr);
@@ -10335,7 +10302,7 @@ pub fn Owner(comptime host: anytype) type {
             if (canonicalTypeKind(context, self_type) == .ref and object.kind(context) != .ref and
                 type_resolution.containsDefinitionSiteBinder(canonicalTypeInterner(context), object.type_id))
             {
-                // A deferred definition-site receiver (the payload of a `try`, an index
+                // A deferred definition-site receiver (the payload of a `!`, an index
                 // into a binder container) is not a place the trial body can borrow. The
                 // use is still recorded with its checked authority, and each
                 // specialization re-lowers the call against the concrete receiver place.
@@ -10488,6 +10455,89 @@ pub fn Owner(comptime host: anytype) type {
             const object = prelowered_receiver orelse try lowerExpr(context, allocator, path, program, current_module, globals, locals, call.object, null);
             var owns_object_expr = true;
             errdefer if (owns_object_expr) object.expr.destroy(allocator);
+            // `name` is a compiler-known enum operation, like `==`, not a
+            // protocol method. Lower it to an exhaustive switch over the enum's
+            // own cases so the result is a string constant per label.
+            if (object.kind(context) == .@"enum" and std.mem.eql(u8, call.method, "name")) {
+                if (call.type_args.len != 0 or call.args.len != 0) {
+                    try context.diagnostic_context.emitToken(path, call.method_token, "enum `name` expects no arguments or type arguments", .{});
+                    return SemaError.SemanticFailed;
+                }
+                const enum_decl_id = canonicalNominalDeclId(context, object.type_id) orelse return error.SemanticFailed;
+                const enum_decl = lookupEnumDeclById(context, program, enum_decl_id) orelse return error.SemanticFailed;
+                if (enum_decl.layout != .normal) {
+                    try context.diagnostic_context.emitToken(path, call.method_token, "`name` is only available on closed enum values, not `{s}`", .{enum_decl.name});
+                    return SemaError.SemanticFailed;
+                }
+                // One represented value must name exactly one label.
+                var case_index: usize = 0;
+                while (case_index < enum_decl.cases.len) : (case_index += 1) {
+                    var value: i64 = 0;
+                    var cursor: usize = 0;
+                    while (cursor <= case_index) : (cursor += 1) {
+                        if (enum_decl.cases[cursor].value) |explicit| {
+                            value = explicit;
+                        } else if (cursor != 0) {
+                            value += 1;
+                        }
+                    }
+                    var earlier_index: usize = 0;
+                    while (earlier_index < case_index) : (earlier_index += 1) {
+                        var earlier_value: i64 = 0;
+                        cursor = 0;
+                        while (cursor <= earlier_index) : (cursor += 1) {
+                            if (enum_decl.cases[cursor].value) |explicit| {
+                                earlier_value = explicit;
+                            } else if (cursor != 0) {
+                                earlier_value += 1;
+                            }
+                        }
+                        if (earlier_value == value) {
+                            try context.diagnostic_context.emitToken(path, call.method_token, "enum `{s}` has duplicate case values; `name` requires distinct values", .{enum_decl.name});
+                            return SemaError.SemanticFailed;
+                        }
+                    }
+                }
+                const string_type_id = try canonicalPrimitiveTypeId(context, .string);
+                const cases = try allocator.alloc(sir.SwitchCase, enum_decl.cases.len);
+                var built: usize = 0;
+                errdefer {
+                    for (cases[0..built]) |case| {
+                        for (case.body) |stmt| stmt.deinit(allocator);
+                        allocator.free(case.body);
+                    }
+                    allocator.free(cases);
+                }
+                for (enum_decl.cases, 0..) |enum_case, index| {
+                    const label = try allocator.create(sir.Expr);
+                    label.* = .{ .string = enum_case.name };
+                    var typed_label = makeTypedExprFromId(label, string_type_id);
+                    finalizeAndRecordExprSemantics(context, path, program, current_module, &typed_label) catch |problem| {
+                        label.destroy(allocator);
+                        return problem;
+                    };
+                    const body = try allocator.alloc(sir.Stmt, 1);
+                    body[0] = .{ .yield = label };
+                    cases[index] = .{
+                        .case_name = enum_case.name,
+                        .payload_name = null,
+                        .body = body,
+                    };
+                    built = index + 1;
+                }
+                owns_object_expr = false;
+                out.* = .{ .@"switch" = .{
+                    .value = object.expr,
+                    .subject_type_id = object.type_id,
+                    .subject_decl_id = enum_decl_id,
+                    .subject_type_name = enum_decl.name,
+                    .cases = cases,
+                    .has_else = false,
+                    .else_body = &.{},
+                    .result_type_id = string_type_id,
+                } };
+                return makeTypedExprFromId(out, string_type_id);
+            }
             var receiver_origins: std.ArrayListUnmanaged(GenericReceiverOrigin) = .empty;
             defer receiver_origins.deinit(allocator);
             try receiverOrigins(allocator, object, &receiver_origins);
@@ -15221,7 +15271,7 @@ pub fn Owner(comptime host: anytype) type {
             return deferred;
         }
         /// A stand-in type for an operation whose result kind cannot be decided at the
-        /// definition site, e.g. the payload of `try` over a binder-typed result.
+        /// definition site, e.g. the payload of `!` over a binder-typed result.
         pub fn definitionSiteDeferredType(context: *SemaContext, name: []const u8) SemaError!semantic_types.TypeId {
             context.generic.definition_site_deferred_counter += 1;
             return try internCanonicalNode(&context.canonical.types.?, .{ .generic_parameter = .{
@@ -16771,12 +16821,29 @@ pub fn Owner(comptime host: anytype) type {
             for (generic_params, 0..) |param, i| {
                 if (std.mem.eql(u8, pattern.name, param.name) and pattern.args.len == 0 and !pattern.is_ref and !pattern.is_owned and !pattern.is_raw and !pattern.is_volatile_raw and !pattern.is_optional and !pattern.is_slice and pattern.array_len == null and pattern.array_len_name == null) {
                     if (param.is_const_value) return;
+                    // An untyped numeric literal has the inference type `int` or
+                    // `float`, which is a runtime carrier rather than a protocol
+                    // subject. A constrained parameter can never admit it, so bind
+                    // the literal's concrete carrier type instead.
+                    var bound = actual;
+                    if (param.constraint != null) {
+                        switch (canonicalTypeNode(context, actual).*) {
+                            .inferred_integer => bound = try internCanonicalNode(canonicalTypeInterner(context), .{ .integer = .{
+                                .bits = 64,
+                                .signed = true,
+                            } }),
+                            .inferred_float => bound = try internCanonicalNode(canonicalTypeInterner(context), .{ .float = .{
+                                .bits = 64,
+                            } }),
+                            else => {},
+                        }
+                    }
                     if (inferred[i]) |existing| {
-                        if (existing != .type or existing.type != actual) {
-                            try expectType(context, path, pattern.token, existing.type, actual);
+                        if (existing != .type or existing.type != bound) {
+                            try expectType(context, path, pattern.token, existing.type, bound);
                         }
                     } else {
-                        inferred[i] = .{ .type = actual };
+                        inferred[i] = .{ .type = bound };
                     }
                     return;
                 }
@@ -18532,7 +18599,7 @@ pub fn Owner(comptime host: anytype) type {
             token: lexer.Token,
             errors: *std.ArrayListUnmanaged(semantic_types.TypeId),
         ) SemaError!void {
-            const operator: []const u8 = if (token.tag == .bang) "`!`" else "`try`";
+            const operator: []const u8 = "`!`";
             const result_type = (try inferredExprType(context, path, program, function, params, args, locals, operand)) orelse {
                 try context.diagnostic_context.emitToken(path, token, "cannot infer `T!` error type from this {s} operand; declare an explicit error type", .{operator});
                 return SemaError.SemanticFailed;

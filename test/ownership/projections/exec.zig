@@ -309,7 +309,7 @@ test "projected field survives defer and error propagation" {
         \\    var owner = Outer { inner: Inner { items: [42] } };
         \\    const field = owner.inner;
         \\    defer println(field.items.len());
-        \\    try fail();
+        \\    fail()!;
         \\    return field.items[0];
         \\}
         \\fn main(): i32 {
@@ -416,7 +416,7 @@ test "failed replacement leaves the field value in place" {
         \\struct Box { value: i32; }
         \\fn replacement(): i32!Problem { throw Problem.failed; }
         \\fn replace(box: &Box): void!Problem {
-        \\    box.value = try replacement() @ const old;
+        \\    box.value = replacement()! @ const old;
         \\    const _ = old;
         \\    return;
         \\}

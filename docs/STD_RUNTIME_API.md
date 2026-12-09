@@ -49,7 +49,7 @@ Every module page uses the same sections:
 | Section | What it lists |
 | --- | --- |
 | `Types` | Key structs, enums, protocols, and public fields. |
-| `Static functions` | Functions called through a module or type, such as `std.fs.read_file` or `AtomicI32.init`. |
+| `Static functions` | Functions called through a module or type, such as `std.fs.read<string>` or `AtomicI32.init`. |
 | `Instance methods` | Functions called on a value, such as `file.close()` or `task.join()`. |
 | `Errors` | Public error types and status values. |
 | `Example` | A short working example of the module. |

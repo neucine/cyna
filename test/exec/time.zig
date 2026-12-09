@@ -90,18 +90,18 @@ test "std.time typed values, arithmetic, clocks, and sleeping" {
         \\}
         \\
         \\fn instant_checks(): i32!TimeError {
-        \\    const start = try Instant.now();
-        \\    const finish = try Instant.now();
-        \\    const elapsed = try finish.duration_since(start);
+        \\    const start = Instant.now()!;
+        \\    const finish = Instant.now()!;
+        \\    const elapsed = finish.duration_since(start)!;
         \\    if elapsed.total_nanoseconds() < 0 { return 50; }
-        \\    const delay = try Duration.milliseconds(2);
-        \\    const deadline = try start.plus(delay);
-        \\    try time.sleep_until(deadline);
-        \\    const after = try Instant.now();
+        \\    const delay = Duration.milliseconds(2)!;
+        \\    const deadline = start.plus(delay)!;
+        \\    time.sleep_until(deadline)!;
+        \\    const after = Instant.now()!;
         \\    if after.compare(&deadline) == Ordering.less { return 51; }
-        \\    try time.sleep(delay);
-        \\    const paused = try Instant.now();
-        \\    const slept = try paused.duration_since(deadline);
+        \\    time.sleep(delay)!;
+        \\    const paused = Instant.now()!;
+        \\    const slept = paused.duration_since(deadline)!;
         \\    if slept.total_nanoseconds() < delay.total_nanoseconds() { return 52; }
         \\    const negative = Duration.nanoseconds(-1);
         \\    time.sleep(negative) catch (code) {

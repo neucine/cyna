@@ -44,7 +44,7 @@ pub struct Object {
         return self.members.len();
     }
 
-    pub fn find(self: &const Object, key: string): ?usize {
+    pub fn find_index(self: &const Object, key: string): ?usize {
         var index: usize = 0;
         while index < self.members.len() {
             if self.members[index].key == key {
@@ -55,17 +55,85 @@ pub struct Object {
         return none;
     }
 
-    pub fn find_index(self: &const Object, key: string): ?usize {
-        return self.find(key);
+    pub fn contains(self: &const Object, key: string): bool {
+        return self.find_index(key) != none;
     }
 
-    pub fn contains(self: &const Object, key: string): bool {
-        return self.find(key) != none;
+    pub fn has(self: &const Object, key: string): bool {
+        return self.contains(key);
+    }
+
+    pub fn bool(self: &const Object, key: string): ?bool {
+        if self.has(key) {
+            switch self[key] {
+                .bool(flag) => {
+                    return flag;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
+    }
+
+    pub fn int(self: &const Object, key: string): ?i64 {
+        return self.i64(key);
+    }
+
+    pub fn i64(self: &const Object, key: string): ?i64 {
+        if self.has(key) {
+            switch self[key] {
+                .number(number) => {
+                    const parsed = i64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
+    }
+
+    pub fn float(self: &const Object, key: string): ?f64 {
+        if self.has(key) {
+            switch self[key] {
+                .number(number) => {
+                    const parsed = f64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
+    }
+
+    pub fn string(self: &const Object, key: string): ?string {
+        if self.has(key) {
+            switch self[key] {
+                .string(text) => {
+                    return text;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
     }
 
     @syntax.index
     pub fn index(self: &const Object, key: string): &const Value {
-        if self.find(key) is index {
+        if self.find_index(key) is index {
             return &self.members[index].value;
         }
         panic("std.json object key not found");
@@ -77,6 +145,74 @@ pub struct Array {
 
     pub fn len(self: &const Array): usize {
         return self.items.len();
+    }
+
+    pub fn bool(self: &const Array, index: usize): ?bool {
+        if index < self.items.len() {
+            switch self[index] {
+                .bool(flag) => {
+                    return flag;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
+    }
+
+    pub fn int(self: &const Array, index: usize): ?i64 {
+        return self.i64(index);
+    }
+
+    pub fn i64(self: &const Array, index: usize): ?i64 {
+        if index < self.items.len() {
+            switch self[index] {
+                .number(number) => {
+                    const parsed = i64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
+    }
+
+    pub fn float(self: &const Array, index: usize): ?f64 {
+        if index < self.items.len() {
+            switch self[index] {
+                .number(number) => {
+                    const parsed = f64.from_string(number.spelling) catch (problem) {
+                        const ignored = problem;
+                        return none;
+                    };
+                    return parsed;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
+    }
+
+    pub fn string(self: &const Array, index: usize): ?string {
+        if index < self.items.len() {
+            switch self[index] {
+                .string(text) => {
+                    return text;
+                }
+                _ => {
+                    return none;
+                }
+            }
+        }
+        return none;
     }
 
     @syntax.index

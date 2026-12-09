@@ -27,7 +27,7 @@ fn batch(data: &[:]u8): u64 {
 }
 
 fn main(): i32 {
-    var data = fs.read_bytes("build/integers.txt") catch (code) { return 1; };
+    var data = fs.read<[:]u8>("build/integers.txt") catch (code) { return 1; };
     var result: u64 = 0;
     var warmup: u32 = 0;
     while warmup < 3 {

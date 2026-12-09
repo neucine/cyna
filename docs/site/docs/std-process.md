@@ -24,9 +24,9 @@ import { CommandBuilder, Env, ProcessError, Stdio, command } from std.process;
 `Env.load()`. Read a variable with `env[key]`; the result is the value from the
 snapshot, or `none` when the key is absent.
 
-`set()`, `unset()`, `clear()`, and `env[key] = value` change both the snapshot
-and the process environment. Indexed reads, iteration, and the `env[..]` slice
-view use the snapshot, so they stay consistent with each other. Call
+`set()`, `unset()`, and `clear()` change both the snapshot and the process
+environment. Indexed reads, iteration, and the `env[..]` slice view use the
+snapshot, so they stay consistent with each other. Call
 `refresh()` when something else may have changed the process environment and
 you want to read the current state again.
 
@@ -40,7 +40,7 @@ Iteration keeps the environment's order:
 import { Env, ProcessError } from std.process;
 
 fn has_debug_setting(): bool ! ProcessError {
-    const env = try Env.load();
+    const env = Env.load()!;
     for pair in env {
         if pair.key == "DEBUG" {
             return true;
@@ -50,9 +50,9 @@ fn has_debug_setting(): bool ! ProcessError {
 }
 ```
 
-The index setter cannot return an error, so `env[key] = value` panics if the
-operating system rejects the change. Use `env.set(key, value)` when the caller
-should handle that failure.
+Indexed assignment is not supported because the operating system can reject a
+change. Use `env.set(key, value)`, which reports the failure as a
+`ProcessError`.
 
 ### `ExitStatus`
 
@@ -136,8 +136,8 @@ passed back to the OS. Lossless native-string support is planned separately.
 | `clear` | `fn clear(self: &Env): void ! ProcessError` | Removes every variable in the refreshed snapshot. |
 
 `env[key]` reads from the snapshot. `env[..]` returns a borrowed `[]const
-EnvPair` view. `env[key] = value` sets the variable through `set()` and panics
-on failure. A `for pair in env` loop visits each `EnvPair` in the snapshot.
+EnvPair` view. Use `set()` to change a variable; indexed assignment is not
+available. A `for pair in env` loop visits each `EnvPair` in the snapshot.
 
 ### `CommandBuilder`
 
@@ -213,7 +213,7 @@ Otherwise the method reports `ProcessError.invalid_argument`.
 import { ProcessError, command } from std.process;
 
 fn has_cyna(): bool ! ProcessError {
-    const result = try command("cyna").arg("version").run();
+    const result = command("cyna")!.arg("version").run();
     return result.success;
 }
 ```

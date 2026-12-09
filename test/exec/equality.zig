@@ -164,3 +164,47 @@ test "sequence equality works for arrays slices dense and sparse storage" {
         42,
     );
 }
+
+test "enum name returns the case label" {
+    const source =
+        \\enum Color: i32 {
+        \\    red = 1,
+        \\    green,
+        \\    blue,
+        \\}
+        \\
+        \\fn label_of(color: Color): string {
+        \\    return color.name();
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const color: Color = Color.green;
+        \\    const label: string = color.name();
+        \\    if label != "green" {
+        \\        return 1;
+        \\    }
+        \\    if Color.red.name() != "red" {
+        \\        return 2;
+        \\    }
+        \\    if label_of(Color.blue) != "blue" {
+        \\        return 3;
+        \\    }
+        \\    switch color.name() {
+        \\    "green" => {
+        \\    }
+        \\    _ => {
+        \\        return 4;
+        \\    }
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(
+        std.testing.allocator,
+        "enum_name_runtime",
+        "native_enum_name_runtime.cy",
+        source,
+        42,
+    );
+}

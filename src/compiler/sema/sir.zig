@@ -166,7 +166,7 @@ pub const ResultCase = language_contracts.ResultCase;
 pub const ExprMetadata = struct {
     type_id: TypeId,
     semantics: ValueSemantics,
-    /// Destination union case selected for a statement-rooted `try`.
+    /// Destination union case selected for a statement-rooted `!`.
     try_widen_ordinal: ?u32 = null,
     consumption: Consumption = .{},
     intrinsic_id: ?IntrinsicId = null,

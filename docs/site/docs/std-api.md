@@ -626,7 +626,797 @@ fn write_read(self: &Self, address: u8, write: []const u8, read: []u8): void ! H
 
 Autoloaded language prelude, protocols, strings, and collections.
 
-No public declarations.
+### Types
+
+#### `Utf8Issue`
+
+```cyna
+pub struct Utf8Issue
+```
+
+**Fields**
+
+- `pub offset: usize`
+- `pub reason: Utf8Error`
+
+#### `Chars`
+
+```cyna
+pub struct Chars
+```
+
+**Methods**
+
+##### `Chars.iter`
+
+```cyna
+fn iter(self: &const Chars): CharsIter
+```
+
+##### `Chars.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const Chars, state: &const CharsIter): bool
+```
+
+##### `Chars.iter_next`
+
+```cyna
+fn iter_next(self: &const Chars, state: &CharsIter): usize
+```
+
+##### `Chars.iter_item`
+
+```cyna
+fn iter_item(self: &const Chars, cursor: usize): char
+```
+
+#### `CharsIter`
+
+```cyna
+pub struct CharsIter
+```
+
+#### `List`
+
+```cyna
+pub struct List<T>
+```
+
+**Fields**
+
+- `pub storage: [:]T`
+- `pub capacity: usize`
+
+**Methods**
+
+##### `List.len`
+
+```cyna
+fn len(self: &const List<T>): usize
+```
+
+##### `List.is_empty`
+
+```cyna
+fn is_empty(self: &const List<T>): bool
+```
+
+##### `List.clear`
+
+```cyna
+fn clear(self: &List<T>): void
+```
+
+##### `List.reserve`
+
+```cyna
+fn reserve(self: &List<T>, capacity: usize): void
+```
+
+##### `List.push`
+
+```cyna
+fn push(self: &List<T>, value: T): void
+```
+
+##### `List.pop`
+
+```cyna
+fn pop(self: &List<T>): T
+```
+
+##### `List.get_mut`
+
+```cyna
+fn get_mut(self: &List<T>, index: usize): &T
+```
+
+##### `List.view`
+
+```cyna
+fn view(self: &const List<T>): []const T
+```
+
+##### `List.view_mut`
+
+```cyna
+fn view_mut(self: &List<T>): []T
+```
+
+##### `List.index`
+
+```cyna
+fn index(self: &const List<T>, index: usize): &const T
+```
+
+##### `List.index_set`
+
+```cyna
+fn index_set(self: &List<T>, index: usize, value: T): void
+```
+
+##### `List.iter`
+
+```cyna
+fn iter(self: &const List<T>): ListIter<T>
+```
+
+##### `List.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const List<T>, state: &const ListIter<T>): bool
+```
+
+##### `List.iter_next`
+
+```cyna
+fn iter_next(self: &const List<T>, state: &ListIter<T>): usize
+```
+
+##### `List.iter_item`
+
+```cyna
+fn iter_item(self: &const List<T>, cursor: usize): &const T
+```
+
+#### `ListIter`
+
+```cyna
+pub struct ListIter<T>
+```
+
+**Fields**
+
+- `pub length: usize`
+- `pub index: usize`
+
+#### `Set`
+
+```cyna
+pub struct Set<T: Equal>
+```
+
+**Fields**
+
+- `pub slots: [;]T`
+- `pub count: usize`
+- `pub capacity: usize`
+
+**Methods**
+
+##### `Set.len`
+
+```cyna
+fn len(self: &const Set<T>): usize
+```
+
+##### `Set.is_empty`
+
+```cyna
+fn is_empty(self: &const Set<T>): bool
+```
+
+##### `Set.clear`
+
+```cyna
+fn clear(self: &Set<T>): void
+```
+
+##### `Set.contains`
+
+```cyna
+fn contains(self: &const Set<T>, value: T): bool
+```
+
+##### `Set.add`
+
+```cyna
+fn add(self: &Set<T>, value: T): void
+```
+
+##### `Set.index`
+
+```cyna
+fn index(self: &const Set<T>, index: usize): T
+```
+
+##### `Set.iter`
+
+```cyna
+fn iter(self: &const Set<T>): SetIter<T>
+```
+
+##### `Set.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const Set<T>, state: &const SetIter<T>): bool
+```
+
+##### `Set.iter_next`
+
+```cyna
+fn iter_next(self: &const Set<T>, state: &SetIter<T>): usize
+```
+
+##### `Set.iter_item`
+
+```cyna
+fn iter_item(self: &const Set<T>, cursor: usize): T
+```
+
+#### `SetIter`
+
+```cyna
+pub struct SetIter<T>
+```
+
+**Fields**
+
+- `pub positions: [:]usize`
+- `pub index: usize`
+
+#### `SlotMapKey`
+
+```cyna
+pub struct SlotMapKey
+```
+
+**Fields**
+
+- `pub index: usize`
+- `pub generation: usize`
+
+#### `SlotMap`
+
+```cyna
+pub struct SlotMap<T>
+```
+
+**Fields**
+
+- `pub slots: [;]T`
+- `pub generations: [:]usize`
+- `pub count: usize`
+- `pub capacity: usize`
+
+**Methods**
+
+##### `SlotMap.len`
+
+```cyna
+fn len(self: &const SlotMap<T>): usize
+```
+
+##### `SlotMap.is_empty`
+
+```cyna
+fn is_empty(self: &const SlotMap<T>): bool
+```
+
+##### `SlotMap.reserve`
+
+```cyna
+fn reserve(self: &SlotMap<T>, capacity: usize): void
+```
+
+##### `SlotMap.clear`
+
+```cyna
+fn clear(self: &SlotMap<T>): void
+```
+
+##### `SlotMap.contains`
+
+```cyna
+fn contains(self: &const SlotMap<T>, key: SlotMapKey): bool
+```
+
+##### `SlotMap.insert`
+
+```cyna
+fn insert(self: &SlotMap<T>, value: T): SlotMapKey
+```
+
+##### `SlotMap.remove`
+
+```cyna
+fn remove(self: &SlotMap<T>, key: SlotMapKey): ?T
+```
+
+#### `MapEntry`
+
+```cyna
+pub struct MapEntry<K, V>
+```
+
+**Fields**
+
+- `pub key: K`
+- `pub value: V`
+
+#### `MapKeys`
+
+```cyna
+pub struct MapKeys<K, V>
+```
+
+**Fields**
+
+- `pub slots: [;]K`
+- `pub count: usize`
+- `pub capacity: usize`
+
+**Methods**
+
+##### `MapKeys.len`
+
+```cyna
+fn len(self: &const MapKeys<K, V>): usize
+```
+
+##### `MapKeys.index`
+
+```cyna
+fn index(self: &const MapKeys<K, V>, index: usize): K
+```
+
+##### `MapKeys.iter`
+
+```cyna
+fn iter(self: &const MapKeys<K, V>): MapKeysIter<K, V>
+```
+
+##### `MapKeys.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const MapKeys<K, V>, state: &const MapKeysIter<K, V>): bool
+```
+
+##### `MapKeys.iter_next`
+
+```cyna
+fn iter_next(self: &const MapKeys<K, V>, state: &MapKeysIter<K, V>): usize
+```
+
+##### `MapKeys.iter_item`
+
+```cyna
+fn iter_item(self: &const MapKeys<K, V>, cursor: usize): K
+```
+
+#### `MapKeysIter`
+
+```cyna
+pub struct MapKeysIter<K, V>
+```
+
+**Fields**
+
+- `pub positions: [:]usize`
+- `pub index: usize`
+
+#### `MapValues`
+
+```cyna
+pub struct MapValues<K, V>
+```
+
+**Fields**
+
+- `pub slots: [;]V`
+- `pub count: usize`
+- `pub capacity: usize`
+
+**Methods**
+
+##### `MapValues.len`
+
+```cyna
+fn len(self: &const MapValues<K, V>): usize
+```
+
+##### `MapValues.index`
+
+```cyna
+fn index(self: &const MapValues<K, V>, index: usize): V
+```
+
+##### `MapValues.iter`
+
+```cyna
+fn iter(self: &const MapValues<K, V>): MapValuesIter<K, V>
+```
+
+##### `MapValues.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const MapValues<K, V>, state: &const MapValuesIter<K, V>): bool
+```
+
+##### `MapValues.iter_next`
+
+```cyna
+fn iter_next(self: &const MapValues<K, V>, state: &MapValuesIter<K, V>): usize
+```
+
+##### `MapValues.iter_item`
+
+```cyna
+fn iter_item(self: &const MapValues<K, V>, cursor: usize): V
+```
+
+#### `MapValuesIter`
+
+```cyna
+pub struct MapValuesIter<K, V>
+```
+
+**Fields**
+
+- `pub positions: [:]usize`
+- `pub index: usize`
+
+#### `Map`
+
+```cyna
+pub struct Map<K: Equal, V>
+```
+
+**Fields**
+
+- `pub slots: [;]MapEntry<K, V>`
+- `pub count: usize`
+- `pub capacity: usize`
+
+**Methods**
+
+##### `Map.len`
+
+```cyna
+fn len(self: &const Map<K, V>): usize
+```
+
+##### `Map.is_empty`
+
+```cyna
+fn is_empty(self: &const Map<K, V>): bool
+```
+
+##### `Map.clear`
+
+```cyna
+fn clear(self: &Map<K, V>): void
+```
+
+##### `Map.contains`
+
+```cyna
+fn contains(self: &const Map<K, V>, key: K): bool
+```
+
+##### `Map.remove`
+
+```cyna
+fn remove(self: &Map<K, V>, key: K): ?V
+```
+
+##### `Map.keys`
+
+```cyna
+fn keys(self: &const Map<K, V>): MapKeys<K, V>
+```
+
+##### `Map.values`
+
+```cyna
+fn values(self: &const Map<K, V>): MapValues<K, V>
+```
+
+##### `Map.index`
+
+```cyna
+fn index(self: &const Map<K, V>, key: K): V
+```
+
+##### `Map.index_set`
+
+```cyna
+fn index_set(self: &Map<K, V>, key: K, value: V): void
+```
+
+#### `Utf8Error`
+
+```cyna
+pub enum Utf8Error: i32
+```
+
+- `invalid_leading_byte = 0`
+- `invalid_continuation_byte`
+- `truncated_sequence`
+- `overlong_encoding`
+- `surrogate_code_point`
+- `code_point_out_of_range`
+
+#### `SliceError`
+
+```cyna
+pub enum SliceError: i32
+```
+
+- `invalid_boundary = 0`
+
+#### `Ordering`
+
+```cyna
+pub enum Ordering
+```
+
+- `less`
+- `equal`
+- `greater`
+
+#### `ParseError`
+
+```cyna
+pub enum ParseError: i32
+```
+
+- `invalid = 0`
+- `overflow`
+
+#### `Equal`
+
+```cyna
+pub protocol Equal
+```
+
+##### `Equal.equal`
+
+```cyna
+fn equal(self: &const Self, other: &const Self): bool
+```
+
+
+#### `Order`
+
+```cyna
+pub protocol Order
+```
+
+##### `Order.compare`
+
+```cyna
+fn compare(self: &const Self, other: &const Self): Ordering
+```
+
+
+#### `Hash`
+
+```cyna
+pub protocol Hash
+```
+
+##### `Hash.hash`
+
+```cyna
+fn hash(self: &const Self): u64
+```
+
+
+#### `Clone`
+
+```cyna
+pub protocol Clone
+```
+
+##### `Clone.clone`
+
+```cyna
+fn clone(self: &const Self): Self
+```
+
+
+#### `SharedHandle`
+
+```cyna
+pub protocol SharedHandle
+```
+
+- `type Handle;`
+##### `SharedHandle.retain`
+
+```cyna
+fn retain(handle: Handle): Handle
+```
+
+##### `SharedHandle.release`
+
+```cyna
+fn release(handle: Handle): void
+```
+
+
+#### `ToString`
+
+```cyna
+pub protocol ToString
+```
+
+##### `ToString.to_string`
+
+```cyna
+fn to_string(self: &const Self): string
+```
+
+
+#### `FromString`
+
+```cyna
+pub protocol FromString
+```
+
+- `type Error;`
+##### `FromString.from_string`
+
+```cyna
+fn from_string(text: string): Self ! Error
+```
+
+
+### Functions
+
+##### `print_string`
+
+```cyna
+fn print_string(value: string): void
+```
+
+##### `print_int`
+
+```cyna
+fn print_int(value: i64, signed: bool): void
+```
+
+##### `print_bool`
+
+```cyna
+fn print_bool(value: bool): void
+```
+
+##### `print_newline`
+
+```cyna
+fn print_newline(): void
+```
+
+##### `eprint_string`
+
+```cyna
+fn eprint_string(value: string): void
+```
+
+##### `eprint_int`
+
+```cyna
+fn eprint_int(value: i64, signed: bool): void
+```
+
+##### `eprint_bool`
+
+```cyna
+fn eprint_bool(value: bool): void
+```
+
+##### `eprint_newline`
+
+```cyna
+fn eprint_newline(): void
+```
+
+##### `int_to_string`
+
+```cyna
+fn int_to_string(value: i64, signed: bool): string
+```
+
+##### `bool_to_string`
+
+```cyna
+fn bool_to_string(value: bool): string
+```
+
+##### `panic`
+
+```cyna
+fn panic(message: string): void
+```
+
+##### `print`
+
+```cyna
+fn print<T>(value: T): void
+```
+
+##### `println`
+
+```cyna
+fn println<T>(value: T): void
+```
+
+##### `eprint`
+
+```cyna
+fn eprint<T>(value: T): void
+```
+
+##### `eprintln`
+
+```cyna
+fn eprintln<T>(value: T): void
+```
+
+##### `assert`
+
+```cyna
+fn assert(condition: bool): void
+```
+
+##### `owned_from_raw`
+
+```cyna
+fn owned_from_raw<T>(raw: *T): T
+```
+
+##### `list`
+
+```cyna
+fn list<T>(): List<T>
+```
+
+##### `list_from`
+
+```cyna
+fn list_from<T>(items: [:]T): List<T>
+```
+
+##### `set`
+
+```cyna
+fn set<T: Equal>(): Set<T>
+```
+
+##### `slot_map`
+
+```cyna
+fn slot_map<T>(): SlotMap<T>
+```
+
+##### `map`
+
+```cyna
+fn map<K: Equal, V>(): Map<K, V>
+```
 
 ## `std.alloc`
 
@@ -701,46 +1491,10 @@ fn fail(): void ! TestError
 fn expect(value: bool): void ! TestError
 ```
 
-##### `expect_eq_i32`
+##### `expect_eq`
 
 ```cyna
-fn expect_eq_i32(actual: i32, expected: i32): void ! TestError
-```
-
-##### `expect_eq_i64`
-
-```cyna
-fn expect_eq_i64(actual: i64, expected: i64): void ! TestError
-```
-
-##### `expect_eq_u8`
-
-```cyna
-fn expect_eq_u8(actual: u8, expected: u8): void ! TestError
-```
-
-##### `expect_eq_usize`
-
-```cyna
-fn expect_eq_usize(actual: usize, expected: usize): void ! TestError
-```
-
-##### `expect_eq_bool`
-
-```cyna
-fn expect_eq_bool(actual: bool, expected: bool): void ! TestError
-```
-
-##### `expect_eq_string`
-
-```cyna
-fn expect_eq_string(actual: string, expected: string): void ! TestError
-```
-
-##### `expect_eq_bytes`
-
-```cyna
-fn expect_eq_bytes(actual: []const u8, expected: []const u8): void ! TestError
+fn expect_eq<T>(actual: T, expected: T): void ! TestError
 ```
 
 ## `std.slice`
@@ -865,54 +1619,36 @@ pub enum BinaryError: i32
 
 - `truncated = 0`
 
+#### `BinaryInteger`
+
+```cyna
+pub union BinaryInteger = u16 | u32;
+```
+
 ### Functions
 
-##### `u16_from_be`
+##### `from_be`
 
 ```cyna
-fn u16_from_be(bytes: []const u8): u16 ! BinaryError
+fn from_be<T: BinaryInteger>(bytes: []const u8): T ! BinaryError
 ```
 
-##### `u16_from_le`
+##### `from_le`
 
 ```cyna
-fn u16_from_le(bytes: []const u8): u16 ! BinaryError
+fn from_le<T: BinaryInteger>(bytes: []const u8): T ! BinaryError
 ```
 
-##### `u16_to_be`
+##### `to_be`
 
 ```cyna
-fn u16_to_be(value: u16): [2]u8
+fn to_be<T: BinaryInteger, const N: usize>(value: T): [N]u8 ! BinaryError
 ```
 
-##### `u16_to_le`
+##### `to_le`
 
 ```cyna
-fn u16_to_le(value: u16): [2]u8
-```
-
-##### `u32_from_be`
-
-```cyna
-fn u32_from_be(bytes: []const u8): u32 ! BinaryError
-```
-
-##### `u32_from_le`
-
-```cyna
-fn u32_from_le(bytes: []const u8): u32 ! BinaryError
-```
-
-##### `u32_to_be`
-
-```cyna
-fn u32_to_be(value: u32): [4]u8
-```
-
-##### `u32_to_le`
-
-```cyna
-fn u32_to_le(value: u32): [4]u8
+fn to_le<T: BinaryInteger, const N: usize>(value: T): [N]u8 ! BinaryError
 ```
 
 ## `std.io`
@@ -992,7 +1728,7 @@ fn into_inner(self: BufferedReader<R>): R ! IoError
 #### `BufferedWriter`
 
 ```cyna
-pub struct BufferedWriter<W: Writer>
+pub struct BufferedWriter<W: Writer & Flushable>
 ```
 
 **Methods**
@@ -1147,7 +1883,7 @@ fn stderr(): Stderr
 ##### `buffered_reader`
 
 ```cyna
-fn buffered_reader<R: Reader>(reader: R): BufferedReader<R> ! IoError
+fn buffered_reader<R: Reader>(reader: R): BufferedReader<R>
 ```
 
 ##### `buffered_reader_with_capacity`
@@ -1159,13 +1895,13 @@ fn buffered_reader_with_capacity<R: Reader>(reader: R, capacity: usize): Buffere
 ##### `buffered_writer`
 
 ```cyna
-fn buffered_writer<W: Writer>(writer: W): BufferedWriter<W> ! IoError
+fn buffered_writer<W: Writer & Flushable>(writer: W): BufferedWriter<W>
 ```
 
 ##### `buffered_writer_with_capacity`
 
 ```cyna
-fn buffered_writer_with_capacity<W: Writer>(writer: W, capacity: usize): BufferedWriter<W> ! IoError
+fn buffered_writer_with_capacity<W: Writer & Flushable>(writer: W, capacity: usize): BufferedWriter<W> ! IoError
 ```
 
 ##### `read_to_end`
@@ -1323,12 +2059,6 @@ pub struct Object
 fn len(self: &const Object): usize
 ```
 
-##### `Object.find`
-
-```cyna
-fn find(self: &const Object, key: string): ?usize
-```
-
 ##### `Object.find_index`
 
 ```cyna
@@ -1339,6 +2069,42 @@ fn find_index(self: &const Object, key: string): ?usize
 
 ```cyna
 fn contains(self: &const Object, key: string): bool
+```
+
+##### `Object.has`
+
+```cyna
+fn has(self: &const Object, key: string): bool
+```
+
+##### `Object.bool`
+
+```cyna
+fn bool(self: &const Object, key: string): ?bool
+```
+
+##### `Object.int`
+
+```cyna
+fn int(self: &const Object, key: string): ?i64
+```
+
+##### `Object.i64`
+
+```cyna
+fn i64(self: &const Object, key: string): ?i64
+```
+
+##### `Object.float`
+
+```cyna
+fn float(self: &const Object, key: string): ?f64
+```
+
+##### `Object.string`
+
+```cyna
+fn string(self: &const Object, key: string): ?string
 ```
 
 ##### `Object.index`
@@ -1363,6 +2129,36 @@ pub struct Array
 
 ```cyna
 fn len(self: &const Array): usize
+```
+
+##### `Array.bool`
+
+```cyna
+fn bool(self: &const Array, index: usize): ?bool
+```
+
+##### `Array.int`
+
+```cyna
+fn int(self: &const Array, index: usize): ?i64
+```
+
+##### `Array.i64`
+
+```cyna
+fn i64(self: &const Array, index: usize): ?i64
+```
+
+##### `Array.float`
+
+```cyna
+fn float(self: &const Array, index: usize): ?f64
+```
+
+##### `Array.string`
+
+```cyna
+fn string(self: &const Array, index: usize): ?string
 ```
 
 ##### `Array.index`
@@ -1448,22 +2244,10 @@ pub enum HexError
 fn utf8_first_error(bytes: []const u8): ?Utf8Issue
 ```
 
-##### `hex_encode`
-
-```cyna
-fn hex_encode(bytes: []const u8): string
-```
-
 ##### `encode_hex`
 
 ```cyna
 fn encode_hex(bytes: []const u8): string
-```
-
-##### `hex_decode`
-
-```cyna
-fn hex_decode(text: string): List<u8> ! HexError
 ```
 
 ##### `decode_hex`
@@ -1679,18 +2463,6 @@ fn unix_mode_from_bits(bits: u32): UnixMode ! FsError
 fn unix_mode_bits(mode: UnixMode): u32
 ```
 
-##### `read_file`
-
-```cyna
-fn read_file(path: string): string ! FsError
-```
-
-##### `read_bytes`
-
-```cyna
-fn read_bytes(path: string): [:]u8 ! FsError
-```
-
 ##### `canonicalize`
 
 ```cyna
@@ -1739,22 +2511,10 @@ fn open_read(path: string): File ! FsError
 fn open_write(path: string): File ! FsError
 ```
 
-##### `mkdir`
-
-```cyna
-fn mkdir(path: string, recursive: bool): void ! FsError
-```
-
 ##### `make_dir`
 
 ```cyna
 fn make_dir(path: string, recursive: bool): void ! FsError
-```
-
-##### `rmdir`
-
-```cyna
-fn rmdir(path: string, recursive: bool): void ! FsError
 ```
 
 ##### `remove_dir`
@@ -1787,28 +2547,10 @@ fn rename(from: string, to: string): void ! FsError
 fn walk(root: string): Walker ! FsError
 ```
 
-##### `write_file`
-
-```cyna
-fn write_file(path: string, data: string): void ! FsError
-```
-
-##### `write_bytes`
-
-```cyna
-fn write_bytes(path: string, data: []const u8): void ! FsError
-```
-
 ##### `write`
 
 ```cyna
 fn write<T: FileWriteData>(path: string, data: T): void ! FsError
-```
-
-##### `ls`
-
-```cyna
-fn ls(path: string): List<DirEntry> ! FsError
 ```
 
 ##### `list_dir`
@@ -2123,66 +2865,62 @@ pub const UNIX_EPOCH: WallTime
 
 Hosted scalar math functions for f32 and f64 values.
 
+### Types
+
+#### `FloatValue`
+
+```cyna
+pub union FloatValue = f32 | f64;
+```
+
 ### Functions
 
-##### `log2_f64`
+##### `log2`
 
 ```cyna
-fn log2_f64(value: f64): f64
+fn log2<T: FloatValue>(value: T): T
 ```
 
-##### `log_f64`
+##### `log`
 
 ```cyna
-fn log_f64(value: f64): f64
+fn log<T: FloatValue>(value: T): T
 ```
 
-##### `exp_f64`
+##### `exp`
 
 ```cyna
-fn exp_f64(value: f64): f64
+fn exp<T: FloatValue>(value: T): T
 ```
 
-##### `sqrt_f64`
+##### `sqrt`
 
 ```cyna
-fn sqrt_f64(value: f64): f64
+fn sqrt<T: FloatValue>(value: T): T
 ```
 
-##### `pow_f64`
+##### `pow`
 
 ```cyna
-fn pow_f64(base: f64, exponent: f64): f64
+fn pow<T: FloatValue>(base: T, exponent: T): T
 ```
 
-##### `round_f64`
+##### `round`
 
 ```cyna
-fn round_f64(value: f64): f64
+fn round<T: FloatValue>(value: T): T
 ```
 
-##### `log2_f32`
+##### `exp2`
 
 ```cyna
-fn log2_f32(value: f32): f32
+fn exp2<T: FloatValue>(value: T): T
 ```
 
-##### `exp2_f32`
+##### `floor`
 
 ```cyna
-fn exp2_f32(value: f32): f32
-```
-
-##### `pow_f32`
-
-```cyna
-fn pow_f32(base: f32, exponent: f32): f32
-```
-
-##### `floor_f32`
-
-```cyna
-fn floor_f32(value: f32): f32
+fn floor<T: FloatValue>(value: T): T
 ```
 
 ##### `to_f32_rounded`
@@ -2250,12 +2988,6 @@ fn index(self: &const Env, key: string): ?string
 
 ```cyna
 fn set(self: &Env, key: string, value: string): void ! ProcessError
-```
-
-##### `Env.index_set`
-
-```cyna
-fn index_set(self: &Env, key: string, value: string): void
 ```
 
 ##### `Env.view`
@@ -2608,7 +3340,7 @@ Typed runtime configuration and environment-backed values.
 #### `Setting`
 
 ```cyna
-pub struct Setting<T>
+pub struct Setting<T: FromString>
 ```
 
 **Methods**
@@ -2631,6 +3363,12 @@ fn set(self: &Setting<T>, value: T): void ! ConfigError
 fn load_env(self: &Setting<T>): bool ! ConfigError
 ```
 
+##### `Setting.load_env_with`
+
+```cyna
+fn load_env_with(self: &Setting<T>, parser: fn(string): T ! ConfigError): bool ! ConfigError
+```
+
 ##### `Setting.freeze`
 
 ```cyna
@@ -2646,6 +3384,7 @@ pub enum ConfigError: i32
 - `invalid_value = 0`
 - `startup_locked`
 - `readonly`
+- `environment`
 
 #### `Mutability`
 
@@ -2662,25 +3401,19 @@ pub enum Mutability: i32
 ##### `startup`
 
 ```cyna
-fn startup<T>(env_name: string, default_value: T, parser: fn(string): T ! ConfigError): Setting<T>
+fn startup<T: FromString>(env_name: string, default_value: T): Setting<T>
 ```
 
 ##### `runtime`
 
 ```cyna
-fn runtime<T>(env_name: string, default_value: T, parser: fn(string): T ! ConfigError): Setting<T>
+fn runtime<T: FromString>(env_name: string, default_value: T): Setting<T>
 ```
 
 ##### `readonly`
 
 ```cyna
-fn readonly<T>(env_name: string, default_value: T, parser: fn(string): T ! ConfigError): Setting<T>
-```
-
-##### `parse_bool`
-
-```cyna
-fn parse_bool(raw: string): bool ! ConfigError
+fn readonly<T: FromString>(env_name: string, default_value: T): Setting<T>
 ```
 
 ##### `parse_positive_usize`
@@ -3493,12 +4226,6 @@ fn init(value: i32): AtomicI32
 fn is_valid(self: AtomicI32): bool
 ```
 
-##### `AtomicI32.deinit`
-
-```cyna
-fn deinit(self: AtomicI32): SyncStatus
-```
-
 ##### `AtomicI32.destroy`
 
 ```cyna
@@ -3555,12 +4282,6 @@ fn init(value: usize): AtomicUsize
 fn is_valid(self: AtomicUsize): bool
 ```
 
-##### `AtomicUsize.deinit`
-
-```cyna
-fn deinit(self: AtomicUsize): SyncStatus
-```
-
 ##### `AtomicUsize.destroy`
 
 ```cyna
@@ -3615,12 +4336,6 @@ fn init(value: bool): AtomicBool
 
 ```cyna
 fn is_valid(self: AtomicBool): bool
-```
-
-##### `AtomicBool.deinit`
-
-```cyna
-fn deinit(self: AtomicBool): SyncStatus
 ```
 
 ##### `AtomicBool.destroy`

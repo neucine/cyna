@@ -3,52 +3,52 @@ import std.io;
 import { FsError, OpenMode } from std.fs;
 
 fn open_for_invalid_mode(path: string): void ! FsError {
-    var file = try fs.open(path, OpenMode.truncate);
-    try file.close();
+    var file = fs.open(path, OpenMode.truncate)!;
+    file.close()!;
     return;
 }
 
 fn open_new(path: string): void ! FsError {
-    var file = try fs.open(path, OpenMode.write | OpenMode.create_new);
-    try file.close();
+    var file = fs.open(path, OpenMode.write | OpenMode.create_new)!;
+    file.close()!;
     return;
 }
 
 fn write_once(path: string, data: []const u8): void ! FsError {
-    var file = try fs.open(path, OpenMode.write | OpenMode.create | OpenMode.truncate);
+    var file = fs.open(path, OpenMode.write | OpenMode.create | OpenMode.truncate)!;
     io.write_all(&file, data) catch (code) {
         file.close() catch (close_code) {
             throw FsError.io_error;
         };
         throw FsError.io_error;
     };
-    try file.close();
+    file.close()!;
     return;
 }
 
 fn append(path: string, data: []const u8): void ! FsError {
-    var file = try fs.open(path, OpenMode.write | OpenMode.append);
+    var file = fs.open(path, OpenMode.write | OpenMode.append)!;
     io.write_all(&file, data) catch (code) {
         file.close() catch (close_code) {
             throw FsError.io_error;
         };
         throw FsError.io_error;
     };
-    try file.close();
+    file.close()!;
     return;
 }
 
 fn run(): i32 ! FsError {
     const path = "__FILE_PATH__";
     const append_path = $"{path}.append";
-    try write_once(append_path, "hello".bytes());
-    try append(append_path, "!".bytes());
-    if try fs.read_file(append_path) != "hello!" {
+    write_once(append_path, "hello".bytes())!;
+    append(append_path, "!".bytes())!;
+    if fs.read<string>(append_path)! != "hello!" {
         return 1;
     }
 
     const new_path = $"{path}.new";
-    try open_new(new_path);
+    open_new(new_path)!;
     var saw_exists = false;
     open_new(new_path) catch (code) {
         if code != FsError.already_exists {
@@ -72,13 +72,13 @@ fn run(): i32 ! FsError {
     }
 
     const dir = $"{path}.dir";
-    try fs.mkdir($"{dir}/nested", true);
-    const entries = try fs.list_dir(dir);
+    fs.make_dir($"{dir}/nested", true)!;
+    const entries = fs.list_dir(dir)!;
     if entries.len() != 1 {
         return 6;
     }
-    try fs.remove_dir(dir, true);
-    if try fs.exists(dir) {
+    fs.remove_dir(dir, true)!;
+    if fs.exists(dir)! {
         return 7;
     }
     return 42;

@@ -585,11 +585,11 @@ test "checked origin try statement joins propagated error with successful return
         \\enum Failure { bad }
         \\fn source(value: Failure): void!Failure { throw value; }
         \\fn forward(value: Failure): i32!Failure {
-        \\    try source(value);
+        \\    source(value)!;
         \\    return 1;
         \\}
         \\fn branch(flag: bool, value: Failure): i32!Failure {
-        \\    if flag { try source(value); }
+        \\    if flag { source(value)!; }
         \\    return 1;
         \\}
     ;
@@ -647,7 +647,7 @@ test "checked origin direct try initializer preserves both result exits" {
         \\enum Failure { bad }
         \\fn source(value: i32, problem: Failure): i32!Failure { if value == 0 { throw problem; } return value; }
         \\fn forward(value: i32, problem: Failure): i32!Failure {
-        \\    const item = try source(value, problem);
+        \\    const item = source(value, problem)!;
         \\    return item;
         \\}
     ;
@@ -689,26 +689,26 @@ const nested_try_source =
     \\enum Failure { bad }
     \\fn source(value: i32, problem: Failure): i32!Failure { if value == 0 { throw problem; } return value; }
     \\fn nested(value: i32, problem: Failure): i32!Failure {
-    \\    const payload = try source(value, problem);
+    \\    const payload = source(value, problem)!;
     \\    const total = payload + 1;
     \\    return total;
     \\}
     \\fn argument(value: i32, problem: Failure): i32!Failure {
-    \\    return (try source(value, problem)) * 2;
+    \\    return (source(value, problem)!) * 2;
     \\}
     \\fn loader(): i32!Failure { throw Failure.bad; }
     \\fn voidLoader(): void!Failure { throw Failure.bad; }
     \\fn settled(): i32!Failure {
-    \\    const total = (try loader()) + 1;
+    \\    const total = (loader()!) + 1;
     \\    return total;
     \\}
     \\fn skipped(): i32!Failure {
-    \\    try voidLoader();
+    \\    voidLoader()!;
     \\    return 1;
     \\}
     \\fn branch(value: i32, problem: Failure): i32!Failure {
     \\    if (true) {
-    \\        const payload = try source(value, problem);
+    \\        const payload = source(value, problem)!;
     \\        return payload;
     \\    }
     \\    throw Failure.bad;
@@ -2731,8 +2731,8 @@ test "generic alternative try and slice retain both declared payload origins" {
         \\protocol Secret { fn secret(self: &const Self): i32; }
         \\fn source<T>(value: T): T!Failure { return value; }
         \\fn inspect<T: Secret, U: Secret>(left: T, right: U): i32!Failure {
-        \\    const payload = try source(left);
-        \\    const other = try source(right);
+        \\    const payload = source(left)!;
+        \\    const other = source(right)!;
         \\    return payload.secret() + other.secret();
         \\}
         \\fn main(): i32 { return 0; }
@@ -4495,7 +4495,7 @@ const loop_edge_source =
     \\fn loopErrorExit(failure: Failure, flag: bool): i32!Failure {
     \\    var once: bool = flag;
     \\    while once {
-    \\        const value = try source(failure);
+    \\        const value = source(failure)!;
     \\        once = false;
     \\    }
     \\    return 2;
@@ -4505,7 +4505,7 @@ const loop_edge_source =
     \\    var once: bool = true;
     \\    while once {
     \\        const carrier = fail();
-    \\        const value = try carrier;
+    \\        const value = carrier!;
     \\        current = second;
     \\    }
     \\    return current;
@@ -5315,7 +5315,7 @@ const call_summary_source =
     \\}
     \\fn selfCall(): i32 { return selfCall(); }
     \\fn recursiveTry(value: i32): i32!Failure {
-    \\    const payload = try recursiveTry(value);
+    \\    const payload = recursiveTry(value)!;
     \\    return payload;
     \\}
     \\fn identity(value: i32): i32 { return value; }
@@ -5329,11 +5329,11 @@ const call_summary_source =
     \\    return total;
     \\}
     \\fn liveCall(value: i32): i32!Failure {
-    \\    const inner = try succeedsWith(value, 1);
+    \\    const inner = succeedsWith(value, 1)!;
     \\    return inner;
     \\}
     \\fn prunedCall(value: i32): i32!Failure {
-    \\    const total = try succeedsWith((try alwaysFails()), value);
+    \\    const total = succeedsWith((alwaysFails()!), value);
     \\    return total;
     \\}
 ;
@@ -6255,17 +6255,17 @@ const exit_edge_source =
     \\}
     \\fn prunedAfterDefiniteError(first: i32): i32!Failure {
     \\    const carrier = fail();
-    \\    const value = try carrier;
+    \\    const value = carrier!;
     \\    return value + first;
     \\}
     \\fn joinAfterUncertainError(value: i32, problem: Failure, first: i32): i32!Failure {
-    \\    const payload = try uncertain(value, problem);
+    \\    const payload = uncertain(value, problem)!;
     \\    return payload + first;
     \\}
     \\fn branchErrorExit(flag: bool, first: i32): i32!Failure {
     \\    if flag {
     \\        const carrier = fail();
-    \\        const value = try carrier;
+    \\        const value = carrier!;
     \\        return value + first;
     \\    }
     \\    return first;
@@ -6273,7 +6273,7 @@ const exit_edge_source =
     \\fn deferSettlesOnErrorExit(items: [:]i32): i32!Failure {
     \\    defer release(items);
     \\    const carrier = fail();
-    \\    const value = try carrier;
+    \\    const value = carrier!;
     \\    return value;
     \\}
     \\fn scopeDeferKeepsOuterPlace(items: [:]i32, spare: [:]i32): usize {
@@ -6318,7 +6318,7 @@ const exit_edge_source =
     \\    switch value {
     \\        .active(item) => {
     \\            const carrier = fail();
-    \\            const inner = try carrier;
+    \\            const inner = carrier!;
     \\            return inner + item;
     \\        }
     \\        .empty => {
@@ -6328,7 +6328,7 @@ const exit_edge_source =
     \\}
     \\fn loopConditionErrorPrunesAfterDefiniteError(first: i32): i32!Failure {
     \\    var current: i32 = first;
-    \\    while try failBool() {
+    \\    while failBool()! {
     \\        current = first;
     \\    }
     \\    return current;
@@ -6362,7 +6362,7 @@ const exit_edge_source =
     \\}
     \\fn indirectCallPrunesArgumentsAfterDefiniteError(handler: (i32, [:]i32) => i32, items: [:]i32): i32!Failure {
     \\    const carrier = fail();
-    \\    const value = handler(try carrier, items);
+    \\    const value = handler(carrier!, items);
     \\    throw Failure.bad;
     \\}
     \\fn indirectCallSettlesItsOwnedArgument(handler: (i32, [:]i32) => i32, items: [:]i32): i32 {
@@ -7604,7 +7604,7 @@ test "try propagation transfers the source carrier with one site" {
     const fixture = try catchFixture(allocator, "try_trace_transfer.cy",
         \\enum Fault { bad; }
         \\fn inner(): i32!Fault { throw Fault.bad; }
-        \\fn probe(): i32!Fault { return try inner(); }
+        \\fn probe(): i32!Fault { return inner()!; }
     );
     defer fixture.sir_module.deinit(allocator);
     defer fixture.lir_module.deinit(allocator);

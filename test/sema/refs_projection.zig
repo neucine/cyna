@@ -1300,9 +1300,9 @@ test "alias success return accepts parameter and local carriers" {
         \\fn borrowed_generic<T>(value: &const T): &const T ! Failure { return value; }
         \\fn first(values: &const [:]i32): i32 ! Failure {
         \\    const result = borrow(values);
-        \\    const view = try copied(&result);
-        \\    const result_alias = try borrowed_generic(&result);
-        \\    const recovered = try result_alias;
+        \\    const view = copied(&result)!;
+        \\    const result_alias = borrowed_generic(&result)!;
+        \\    const recovered = result_alias!;
         \\    assert(recovered[0] == view[0]);
         \\    return view[0];
         \\}

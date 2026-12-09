@@ -808,4 +808,51 @@ pub const negatives = [_]struct {
         \\}
         ,
     },
+    .{
+        .name = "enum_name_rejects_c_enum",
+        .source =
+        \\c enum Status: c_int {
+        \\    ok = 0,
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const status = Status.ok;
+        \\    const label = status.name();
+        \\    const ignored = label;
+        \\    return 0;
+        \\}
+        ,
+    },
+    .{
+        .name = "enum_name_rejects_flags",
+        .source =
+        \\flags Mode: u32 {
+        \\    read = 2,
+        \\    write = 4,
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const mode = Mode.read;
+        \\    const label = mode.name();
+        \\    const ignored = label;
+        \\    return 0;
+        \\}
+        ,
+    },
+    .{
+        .name = "enum_name_rejects_duplicate_values",
+        .source =
+        \\enum Alias: i32 {
+        \\    first = 1,
+        \\    second = 1,
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const value = Alias.second;
+        \\    const label = value.name();
+        \\    const ignored = label;
+        \\    return 0;
+        \\}
+        ,
+    },
 };

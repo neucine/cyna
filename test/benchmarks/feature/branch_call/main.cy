@@ -18,7 +18,7 @@ fn advance(seed: u32): u32 {
 }
 
 fn main(): i32 {
-    const bytes = fs.read_bytes("build/feature-seed.bin") catch (code) { return 1; };
+    const bytes = fs.read<[:]u8>("build/feature-seed.bin") catch (code) { return 1; };
     if bytes.len() != 4 { return 2; }
     var value: u32 = bytes[0] as u32 + (bytes[1] as u32 * 256) +
         (bytes[2] as u32 * 65536) + (bytes[3] as u32 * 16777216);

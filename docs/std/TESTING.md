@@ -6,7 +6,7 @@ returns `TestError.failed`, which `cyna test` reports.
 Available on every bundled target except Windows x86-64.
 
 ```cyna
-import { expect, expect_eq_i32, fail } from std.testing;
+import { expect, expect_eq, fail } from std.testing;
 ```
 
 ## Static functions
@@ -17,13 +17,17 @@ Call these through the module or an imported name.
 | --- | --- | --- |
 | `fail` | `fn fail(): void ! TestError` | Fails immediately. |
 | `expect` | `fn expect(value: bool): void ! TestError` | Requires a true condition. |
-| `expect_eq_i32` | `fn expect_eq_i32(actual: i32, expected: i32): void ! TestError` | Compares two `i32` values. |
-| `expect_eq_i64` | `fn expect_eq_i64(actual: i64, expected: i64): void ! TestError` | Compares two `i64` values. |
-| `expect_eq_u8` | `fn expect_eq_u8(actual: u8, expected: u8): void ! TestError` | Compares two `u8` values. |
-| `expect_eq_usize` | `fn expect_eq_usize(actual: usize, expected: usize): void ! TestError` | Compares two `usize` values. |
-| `expect_eq_bool` | `fn expect_eq_bool(actual: bool, expected: bool): void ! TestError` | Compares two booleans. |
-| `expect_eq_string` | `fn expect_eq_string(actual: string, expected: string): void ! TestError` | Compares string contents. |
-| `expect_eq_bytes` | `fn expect_eq_bytes(actual: []const u8, expected: []const u8): void ! TestError` | Compares byte-slice contents. |
+| `expect_eq` | `fn expect_eq<T>(actual: T, expected: T): void ! TestError` | Compares two values with `==`. |
+
+`expect_eq` uses the same value equality as `==`, so it works for numbers,
+`bool`, `char`, `string`, arrays, and slices, including byte slices. Structs and
+other types without built-in `==` support need an explicit protocol check with
+`expect`:
+
+```cyna
+expect_eq(count, 3)!;
+expect(actual.equal(&expected))!;
+```
 
 ## Errors
 
@@ -34,13 +38,13 @@ Call these through the module or an imported name.
 ## Example
 
 ```cyna
-import { expect_eq_i32 } from std.testing;
+import { expect_eq } from std.testing;
 
 fn add(a: i32, b: i32): i32 {
     return a + b;
 }
 
 test "addition" {
-    try expect_eq_i32(add(40, 2), 42);
+    expect_eq(add(40, 2), 42)!;
 }
 ```

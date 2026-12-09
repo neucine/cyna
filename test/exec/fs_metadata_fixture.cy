@@ -24,9 +24,9 @@ fn invalid_mode_status(): i32 ! FsError {
 fn run(): i32 ! FsError {
     const base = "__ROOT_PATH__";
     const file = $"{base}/metadata-file.txt";
-    try fs.write_file(file, "payload");
+    fs.write(file, "payload")!;
 
-    const info = try fs.metadata(file);
+    const info = fs.metadata(file)!;
     if info.kind != FileKind.file {
         return 1;
     }
@@ -54,8 +54,8 @@ fn run(): i32 ! FsError {
                 }
                 return 0;
             };
-            try fs.set_permissions(file, .unix(updated_mode));
-            const updated = try fs.metadata(file);
+            fs.set_permissions(file, .unix(updated_mode))!;
+            const updated = fs.metadata(file)!;
             switch updated.permissions {
                 .unix(mode_after) => {
                     if (fs.unix_mode_bits(mode_after) & 0o777) != 0o640 {
@@ -73,8 +73,8 @@ fn run(): i32 ! FsError {
         }
     }
 
-    var opened = try fs.open_read(file);
-    const handle_info = try opened.metadata();
+    var opened = fs.open_read(file)!;
+    const handle_info = opened.metadata()!;
     if handle_info.kind != FileKind.file {
         return 9;
     }
@@ -85,11 +85,11 @@ fn run(): i32 ! FsError {
     } else {
         return 11;
     }
-    try opened.close();
+    opened.close()!;
 
     const directory = $"{base}/metadata-directory";
-    try fs.mkdir(directory);
-    const directory_info = try fs.metadata(directory);
+    fs.make_dir(directory)!;
+    const directory_info = fs.metadata(directory)!;
     if directory_info.kind != FileKind.dir {
         return 12;
     }
@@ -100,7 +100,7 @@ fn run(): i32 ! FsError {
 
     if __HAS_SYMLINKS__ {
         const link = $"{base}/metadata-link";
-        const link_info = try fs.metadata(link);
+        const link_info = fs.metadata(link)!;
         if link_info.kind != FileKind.file {
             return 14;
         }
@@ -112,7 +112,7 @@ fn run(): i32 ! FsError {
             return 16;
         }
 
-        const entry_info = try fs.metadata(link, follow_symlinks = false);
+        const entry_info = fs.metadata(link, follow_symlinks = false)!;
         if entry_info.kind != FileKind.symlink {
             return 17;
         }
@@ -122,16 +122,16 @@ fn run(): i32 ! FsError {
         }
 
         const dangling = $"{base}/metadata-dangling";
-        if try missing_metadata_status(dangling) != 0 {
+        if missing_metadata_status(dangling)! != 0 {
             return 19;
         }
-        const dangling_info = try fs.metadata(dangling, follow_symlinks = false);
+        const dangling_info = fs.metadata(dangling, follow_symlinks = false)!;
         if dangling_info.kind != FileKind.symlink {
             return 20;
         }
     }
 
-    if try invalid_mode_status() != 0 {
+    if invalid_mode_status()! != 0 {
         return 21;
     }
     return 42;

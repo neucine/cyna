@@ -243,7 +243,7 @@ import std.io;
 import std.io as console_io;
 import tensor as t; // a dependency's declared entry module
 
-import { FsError, read_file } from std.fs;
+import { FsError, read } from std.fs;
 import { dirname as parent_dir, join as join_paths } from std.path;
 ```
 
@@ -275,7 +275,7 @@ Import behavior:
 7. source files do not use a `module ...;` declaration; the normalized file
    path already defines the module path
 8. redundant self-aliases such as `import std.io as io;` when the default name
-   is already `io`, or `import { read_file as read_file } ...`, are rejected
+   is already `io`, or `import { read as read } ...`, are rejected
 9. each function call resolves to a concrete declaration in a concrete module;
    later same-named declarations in other modules do not change that binding
 
@@ -1231,6 +1231,33 @@ flags = set of named bits
 c enum = C ABI enum-like integer
 ```
 
+### 8.3 Case Labels
+
+`value.name()` returns the label of a closed enum value as a `string`:
+
+```cyna
+enum Color: u8 {
+    red,
+    green,
+    blue,
+}
+
+const color = Color.green;
+if color.name() == "green" {
+    ...
+}
+```
+
+The compiler resolves `name` the same way it resolves `==` on enums. It is a
+compiler-known operation, not a protocol conformance, and it adds no runtime
+metadata or general reflection surface. `from_name` and similar reverse
+lookups are not part of this operation.
+
+`name` is available only on `enum` values. It is rejected for `c enum` and
+`flags`, because those types can hold values that do not identify one case
+label. An enum used with `name` must also have a distinct represented value
+for every case; otherwise two labels would match the same value.
+
 ## 9. Unions
 
 Cyna has three related union forms:
@@ -1591,13 +1618,9 @@ so `parse_i32(text)! * 2` propagates first and then multiplies the success
 value. At statement level, `flush()!;` propagates an error but allows a `void`
 success payload. In expression position, the success payload must be non-void.
 
-Prefix `try` remains accepted as a compatibility spelling with the same
-behavior, such as `return try parse_i32(text);`. New code should use postfix
-`!`. The compiler emits one deprecation warning for each prefix `try` in user
-code and points at the postfix form; `cyna check` still succeeds and prints that
-warning. Bundled standard-library sources are exempt so they do not warn about
-their own legacy spellings. Optional absence is never propagated by either
-spelling.
+`try` is an ordinary identifier, not an error propagation operator. Prefix
+`try` followed by an expression does not compile. Optional absence is never
+propagated by `!`.
 
 Use an ordinary `catch` block to recover. The error code is bound by name; a
 second binding may name a scoped failure view. `yield` supplies the replacement
@@ -1626,7 +1649,7 @@ after the block. Its scalar and copied string reads can outlive the catch:
   `failure.origin_file` is its source path, or an empty string.
 - `failure.site_count` counts retained propagation sites and `failure.omitted`
   counts sites beyond the bounded store. `failure.site(index)` returns `?u32`
-  with a one-based source line for the `!` or legacy `try` operator;
+  with a one-based source line for the `!` operator;
   `failure.site_file(index)` returns
   `?string` for the same site. Negative and out-of-range indices return `none`.
   A present path may be empty when source path data is unavailable.
@@ -1635,8 +1658,7 @@ after the block. Its scalar and copied string reads can outlive the catch:
   module constants and remain valid after the catch.
 
 A record is released when the catch handles it or the enclosing result is
-retired. `!` appends a site while propagating the same failure. Legacy `try`
-appends the same kind of site. When a hosted task entry returns `T!E`, its failure trace survives `join`,
+retired. `!` appends a site while propagating the same failure. When a hosted task entry returns `T!E`, its failure trace survives `join`,
 `try_join`, and nested `TaskContext` work; discarded task results retire the trace. The store is bounded, so code
 handling must not depend on `failure.available` being true.
 
@@ -1658,15 +1680,7 @@ fn main(): i32 {
 
 For a `void!E` function, `return;` succeeds and `throw code;` fails. Use `?T`
 when absence is the only information; optional absence does not propagate
-through `!` or legacy `try`.
-
-Legacy prefix form:
-
-```cyna
-fn doubled_legacy(text: string): i32!ParseStatus {
-    return try parse_i32(text) * 2;
-}
-```
+through `!`.
 
 # Part III. Values, Ownership, and Storage
 
@@ -2087,7 +2101,7 @@ fn extension_length(path: string): ?usize {
 This is intentionally distinct from postfix `!`, which propagates the typed
 error case of `T!E`. In particular:
 
-- `optional_value!` and legacy `try optional_value` are rejected
+- `optional_value!` is rejected
 - optional absence is not converted implicitly to an error return
 - a present resource payload is narrowed or captured under the normal
   ownership and cleanup rules
@@ -2468,7 +2482,7 @@ const c = a.clone(); // equal contents, distinct backing
 and:
 
 ```cyna
-const a = fs.read_file(path)!;
+const a = fs.read<string>(path)!;
 const b = a;        // shares backing
 const c = a.clone(); // equal contents, distinct backing
 ```
@@ -2581,7 +2595,7 @@ dropping the last owner ends the backing lifetime
 Example:
 
 ```cyna
-const a = fs.read_file(path)!;
+const a = fs.read<string>(path)!;
 const b = a;
 
 drop a;         // releases one owner
@@ -2739,7 +2753,7 @@ fn head(text: string): u8 {
 
 ```cyna
 fn invalid_local_string_bytes_return(): []const u8 {
-    const s = fs.read_file("data.txt")!;
+    const s = fs.read<string>("data.txt")!;
     return s.bytes(); // error: returns a view tied to local string storage
 }
 ```
@@ -3029,9 +3043,9 @@ file or process value when passed back to the host. Code that must preserve
 those values byte for byte must keep them as byte data until a later
 `OsString`/native-path API exists.
 
-Whole-file reads follow the same rule. `fs.read_file` returns
+Whole-file reads follow the same rule. `fs.read<string>` returns
 `FsError.invalid_utf8` for malformed contents and does not return partial or
-replacement text. `fs.read_bytes` reads the same file without a UTF-8
+replacement text. `fs.read<[:]u8>` reads the same file without a UTF-8
 constraint.
 
 ## 15. Sequence, View, and Container Types
@@ -4277,11 +4291,13 @@ the container's policy. The current standard-library surface provides:
 ```cyna
 ls.pop()          // detach the last List element
 slots.remove(key) // detach a SlotMap entry and invalidate its key
+map.remove(key)   // detach a Map entry, release its key, and return ?V
 ```
 
-Arbitrary-position `List.remove` / `List.swap_remove` and keyed `Map.remove`
-are not present in the v1 standard library. They remain API proposals; examples
-must not present them as implemented operations.
+`take map[key]` is not defined. Indexing a Map produces a value place, not an
+optional place, so `take` cannot express keyed removal under the current rules.
+Arbitrary-position `List.remove` and `List.swap_remove` are still API proposals;
+examples must not present them as implemented operations.
 
 The user-facing ownership action vocabulary is:
 
@@ -4302,7 +4318,7 @@ The ownership operation matrix is:
 | sparse `[;]T` slot | optional-slot read | copy the present payload explicitly | alias the supported present place | `take sparse[i]` or `sparse.take(i)`; slot becomes empty |
 | `List<T>` element | language-hook indexed read; ownership handoff rejected | `list[i].clone()` when supported | `&list[i]` | `list.pop()` for the last element; arbitrary-position removal is not implemented |
 | `SlotMap<T>` entry | optional lookup | copy the present payload explicitly | use the supported lookup/capture surface | `slots.remove(key)`; the generation changes |
-| `Map<K, V>` entry | language-hook indexed read; ownership handoff rejected | copy through the supported lookup surface | alias through the supported lookup surface | keyed removal is not implemented |
+| `Map<K, V>` entry | language-hook indexed read; ownership handoff rejected | copy through the supported lookup surface | alias through the supported lookup surface | `map.remove(key)` releases the key and returns the value as `?V` |
 
 `take` therefore means optional-place detachment. Named container removal
 means policy-bearing detachment: the container decides whether elements shift,
@@ -5528,6 +5544,16 @@ prefixes, digit separators, and trailing characters are rejected.
 `ParseError.invalid` reports invalid syntax and `ParseError.overflow` reports a
 value outside the target type's range.
 
+The prelude also implements `FromString` for `bool`, `string`, `char`, `f32`,
+and `f64`. `bool` accepts `true`, `false`, `yes`, `no`, `1`, `0`, `on`, and
+`off`. `string` accepts the input unchanged. `char` accepts exactly one Unicode
+scalar value. Floating-point implementations accept ordinary decimal text and
+reject empty input, trailing characters, and malformed text; the whole input
+must parse. These implementations use `ParseError` for both syntax errors and
+values outside the target type. Float `FromString` is available on hosted
+targets; freestanding targets without C floating-point ABI support report
+`ParseError.invalid` for float text.
+
 Generic constraints have two domain kinds. A protocol names an open domain:
 every type with an accessible conformance belongs. Multiple protocol
 constraints use `&`:
@@ -6696,7 +6722,7 @@ Standard-library availability in the current repository:
 | `std.prelude` | Implemented | core targets |
 | `std.alloc` | Implemented, constrained | core targets |
 | `std.fmt` | Implemented, constrained | core targets; generic bounded formatting of supported primitive values into caller-provided buffers |
-| `std.parse` | Implemented, constrained | core targets; generic `FromString` entry point with strict builtin integer parsing |
+| `std.parse` | Implemented, constrained | core targets; generic `FromString` entry point with strict builtin parsing for integers, `bool`, `string`, `char`, `f32`, and `f64` |
 | `std.testing` | Implemented, constrained | core targets; used by `cyna test` |
 | `std.io` | Implemented, constrained | core targets; runtime writer callback plus byte reader/writer protocols and bounded helpers |
 | `std.slice` | Implemented, constrained | core targets; generic search, sorting, and swapping plus byte-slice mutation |
@@ -6880,7 +6906,7 @@ both preserve their order. Nesting is bounded to protect the parser from
 hostile input; exceeding the limit returns `Error.depth_exceeded`. Encoding
 applies the same bound before recursive descent.
 
-`Object.find` and `Object.contains` provide non-trapping lookup. Object and
+`Object.find_index` and `Object.contains` provide non-trapping lookup. Object and
 array index syntax return borrowed `&const Value` and trap when the key or
 position is absent. `stringify` emits deterministic member order and normalizes
 string escapes. It uses a two-space indent by default; pass `pretty = false`
@@ -7002,7 +7028,7 @@ import std.fs;
 import { FsError } from std.fs;
 
 fn load_config(path: string): string!FsError {
-    return fs.read_file(path)!;
+    return fs.read<string>(path)!;
 }
 
 fn main(): i32 {

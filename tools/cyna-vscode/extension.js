@@ -79,7 +79,6 @@ const KEYWORD_SET = [
   "from",
   "extern",
   "export",
-  "try",
   "check",
   "copy",
   "defer",

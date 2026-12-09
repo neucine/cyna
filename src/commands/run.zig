@@ -87,7 +87,7 @@ pub fn runCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, options
         options.argv,
         diagnostic_context,
     );
-    std.debug.print("program exited with {d}\n", .{code});
+    std.debug.print("\nprogram exited with {d}\n", .{code});
     if (code < 0 or code > std.math.maxInt(u8)) {
         try diagnostic_context.emitPath(target.source_path, "program exit code must be between 0 and 255");
         return error.InvalidExitCode;

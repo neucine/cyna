@@ -131,6 +131,69 @@ test "markdown docs include the public API by default" {
     try std.testing.expect(std.mem.indexOf(u8, markdown, "hidden") == null);
 }
 
+test "markdown docs keep const on value generic parameters" {
+    const source =
+        \\/// Encode a value.
+        \\pub fn encode<T, const N: usize>(value: T): [N]u8 {
+        \\    var out: [N]u8 = [0] ** N;
+        \\    return out;
+        \\}
+    ;
+
+    var context = cyna.compiler.diagnostics.Context.discarded();
+    const tokens = try cyna.compiler.lexer.lexAll(std.testing.allocator, source);
+    defer std.testing.allocator.free(tokens);
+    var program = try cyna.compiler.parser.parseWithDiagnostics(std.testing.allocator, "doc_generics.cy", source, tokens, &context);
+    defer program.deinit(std.testing.allocator);
+
+    const markdown = try cyna.docgen.renderModule(
+        std.testing.allocator,
+        program,
+        "doc_generics.cy",
+        "",
+        source,
+        program.module_doc,
+        .{},
+    );
+    defer std.testing.allocator.free(markdown);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "fn encode<T, const N: usize>(value: T): [N]u8") != null);
+}
+
+test "markdown docs keep extra generic constraints" {
+    const source =
+        \\protocol Writer {
+        \\    fn write(self: &Self, data: []const u8): usize;
+        \\}
+        \\
+        \\protocol Flushable {
+        \\    fn flush(self: &Self): void;
+        \\}
+        \\
+        \\/// Flush all pending output.
+        \\pub fn drain<W: Writer & Flushable>(writer: W): void {
+        \\    const ignored = writer;
+        \\}
+    ;
+
+    var context = cyna.compiler.diagnostics.Context.discarded();
+    const tokens = try cyna.compiler.lexer.lexAll(std.testing.allocator, source);
+    defer std.testing.allocator.free(tokens);
+    var program = try cyna.compiler.parser.parseWithDiagnostics(std.testing.allocator, "doc_extra_constraints.cy", source, tokens, &context);
+    defer program.deinit(std.testing.allocator);
+
+    const markdown = try cyna.docgen.renderModule(
+        std.testing.allocator,
+        program,
+        "doc_extra_constraints.cy",
+        "",
+        source,
+        program.module_doc,
+        .{},
+    );
+    defer std.testing.allocator.free(markdown);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "fn drain<W: Writer & Flushable>(writer: W): void") != null);
+}
+
 test "markdown docs can include private declarations" {
     const source =
         \\/// Public.
@@ -205,9 +268,22 @@ test "doc command renders a package and checks stale output" {
         \\path = "lib.cy"
         \\targets = ["aarch64-apple-darwin"]
         \\
+        \\[[module]]
+        \\name = "demo.prelude"
+        \\path = "prelude.cy"
+        \\targets = ["aarch64-apple-darwin"]
+        \\autoload = true
+        \\
         ,
     });
     try cyna.compat.dirMakePath(tmp.dir, "src");
+    try cyna.compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "src/prelude.cy",
+        .data =
+        \\//! Autoloaded helpers.
+        \\pub struct List<T> { value: T; }
+        ,
+    });
     try cyna.compat.dirWriteFile(tmp.dir, .{
         .sub_path = "src/lib.cy",
         .data =
@@ -238,6 +314,8 @@ test "doc command renders a package and checks stale output" {
     defer std.testing.allocator.free(markdown);
     try std.testing.expect(std.mem.indexOf(u8, markdown, "# Demo API") != null);
     try std.testing.expect(std.mem.indexOf(u8, markdown, "Demo module.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "## `demo.prelude`") != null);
+    try std.testing.expect(std.mem.indexOf(u8, markdown, "List<T>") != null);
     try std.testing.expect(std.mem.indexOf(u8, markdown, "fn run(): void") != null);
     try std.testing.expect(std.mem.indexOf(u8, markdown, "hidden") == null);
     try std.testing.expectEqual(@as(u8, 0), try cyna.commands.doc.docCommand(std.testing.allocator, root, .{

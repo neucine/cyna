@@ -627,3 +627,70 @@ test "sparse take moves resource payload into match capture" {
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_sparse_take_resource_capture.cy", source, 42);
 }
+
+test "containers report empty state and maps remove by key" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values: List<i32> = list<i32>();
+        \\    var names: Set<string> = set<string>();
+        \\    var scores: Map<string, i32> = map<string, i32>();
+        \\    var slots: SlotMap<i32> = slot_map<i32>();
+        \\    if not values.is_empty() or not names.is_empty() or not scores.is_empty() or not slots.is_empty() {
+        \\        return 1;
+        \\    }
+        \\    values.push(1);
+        \\    names.add("Ada");
+        \\    scores["Ada"] = 10;
+        \\    const slot = slots.insert(3);
+        \\    if values.is_empty() or names.is_empty() or scores.is_empty() or slots.is_empty() {
+        \\        return 2;
+        \\    }
+        \\    if scores.remove("Ada") is removed {
+        \\        if removed != 10 or scores.contains("Ada") or not scores.is_empty() {
+        \\            return 3;
+        \\        }
+        \\    } else {
+        \\        return 4;
+        \\    }
+        \\    if scores.remove("Ken") is missing {
+        \\        return 5;
+        \\    }
+        \\    if values.pop() != 1 {
+        \\        return 6;
+        \\    }
+        \\    if slots.remove(slot) is removed_value {
+        \\        if removed_value != 3 {
+        \\            return 7;
+        \\        }
+        \\    } else {
+        \\        return 8;
+        \\    }
+        \\    if not values.is_empty() or not slots.is_empty() {
+        \\        return 9;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "container_empty_and_map_remove", "native_container_empty_and_map_remove.cy", source, 42);
+}
+
+test "map remove releases an owned key and returns an owned value" {
+    const source =
+        \\fn main(): i32 {
+        \\    var scores: Map<i32, string> = map<i32, string>();
+        \\    scores[1] = "one";
+        \\    scores[2] = "two";
+        \\    if scores.remove(1) is removed {
+        \\        if removed != "one" or scores.contains(1) or scores.len() != 1 {
+        \\            return 1;
+        \\        }
+        \\    } else {
+        \\        return 2;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "map_remove_owned_value", "native_map_remove_owned_value.cy", source, 42);
+}

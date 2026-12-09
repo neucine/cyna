@@ -155,14 +155,14 @@ import std.time;
 import { Duration, Instant, TimeError, WallTime } from std.time;
 
 fn pause(): Duration ! TimeError {
-    const start = try Instant.now();
-    const delay = try Duration.milliseconds(10);
-    try time.sleep(delay);
-    return try start.elapsed();
+    const start = Instant.now()!;
+    const delay = Duration.milliseconds(10)!;
+    time.sleep(delay)!;
+    return start.elapsed()!;
 }
 
 fn read_wall_clock(): WallTime ! TimeError {
-    return try WallTime.now();
+    return WallTime.now()!;
 }
 ```
 

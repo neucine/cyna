@@ -8,7 +8,7 @@ fn missing_error(path: string): i32 ! FsError {
         }
         return 0;
     };
-    const maybe_entry = try walker.next();
+    const maybe_entry = walker.next()!;
     if maybe_entry is entry {
         return 21;
     }
@@ -16,8 +16,8 @@ fn missing_error(path: string): i32 ! FsError {
 }
 
 fn terminal_error(path: string): i32 ! FsError {
-    var walker = try fs.walk(path);
-    const root = try walker.next();
+    var walker = fs.walk(path)!;
+    const root = walker.next()!;
     if root is root_entry {
         if root_entry.path != path or root_entry.depth != 0 {
             return 23;
@@ -45,7 +45,7 @@ fn terminal_error(path: string): i32 ! FsError {
     }
 
     if failed {
-        const maybe_entry = try walker.next();
+        const maybe_entry = walker.next()!;
         if maybe_entry is entry {
             return 27;
         }
@@ -58,8 +58,8 @@ fn run(): i32 ! FsError {
     const tree = $"{base}/walk-tree";
     const file = $"{base}/walk-file.txt";
 
-    var walker = try fs.walk(tree);
-    const root = try walker.next();
+    var walker = fs.walk(tree)!;
+    const root = walker.next()!;
     if root is root_entry {
         if root_entry.path != tree or root_entry.kind != FileKind.dir or root_entry.depth != 0 {
             return 1;
@@ -73,7 +73,7 @@ fn run(): i32 ! FsError {
     var saw_beta = false;
     var saw_link = false;
     while true {
-        const maybe_entry = try walker.next();
+        const maybe_entry = walker.next()!;
         if maybe_entry is entry {
             if entry.path.ends_with("alpha") {
                 if entry.kind != FileKind.dir or entry.depth != 1 {
@@ -110,13 +110,13 @@ fn run(): i32 ! FsError {
     if __HAS_SYMLINKS__ and not saw_link {
         return 10;
     }
-    const after_walk = try walker.next();
+    const after_walk = walker.next()!;
     if after_walk is extra {
         return 11;
     }
 
-    var file_walker = try fs.walk(file);
-    const file_entry = try file_walker.next();
+    var file_walker = fs.walk(file)!;
+    const file_entry = file_walker.next()!;
     if file_entry is entry {
         if entry.path != file or entry.kind != FileKind.file or entry.depth != 0 {
             return 12;
@@ -124,15 +124,15 @@ fn run(): i32 ! FsError {
     } else {
         return 13;
     }
-    const after_file = try file_walker.next();
+    const after_file = file_walker.next()!;
     if after_file is extra {
         return 14;
     }
 
     var iterations: usize = 0;
     while iterations < 2048 {
-        var short_walker = try fs.walk(tree);
-        const short_root = try short_walker.next();
+        var short_walker = fs.walk(tree)!;
+        const short_root = short_walker.next()!;
         if short_root is root_entry {
             if root_entry.path != tree or root_entry.depth != 0 {
                 return 15;
@@ -143,7 +143,7 @@ fn run(): i32 ! FsError {
         iterations = iterations + 1;
     }
 
-    const missing_result = try missing_error($"{base}/does-not-exist/");
+    const missing_result = missing_error($"{base}/does-not-exist/")!;
     if missing_result != 0 {
         return missing_result;
     }
@@ -151,11 +151,11 @@ fn run(): i32 ! FsError {
     if __UNIX__ {
         const error_tree = $"{base}/walk-error-tree";
         const locked = $"{base}/walk-error-tree/locked";
-        const no_access = try fs.unix_mode_from_bits(0);
-        const accessible = try fs.unix_mode_from_bits(448);
-        try fs.set_permissions(locked, .unix(no_access));
-        const error_result = try terminal_error(error_tree);
-        try fs.set_permissions(locked, .unix(accessible));
+        const no_access = fs.unix_mode_from_bits(0)!;
+        const accessible = fs.unix_mode_from_bits(448)!;
+        fs.set_permissions(locked, .unix(no_access))!;
+        const error_result = terminal_error(error_tree)!;
+        fs.set_permissions(locked, .unix(accessible))!;
         if error_result != 0 {
             return error_result;
         }

@@ -18,14 +18,14 @@ fn main(): i32 {
     }
     const group = TaskGroup.init(1) catch (code) {
         const ignored = code;
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 21;
     };
     const task = group.spawn(worker, gate) catch (code) {
         const ignored = code;
         group.cancel_and_wait();
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 22;
     };
@@ -35,13 +35,13 @@ fn main(): i32 {
         const released = gate.store(1, MemoryOrder.seq_cst);
         const ignored_released = released;
         group.finish();
-        const cleanup = gate.deinit();
+        const cleanup = gate.destroy();
         const ignored_cleanup = cleanup;
         return 23;
     };
     const released = gate.store(1, MemoryOrder.seq_cst);
     group.finish();
-    const cleanup = gate.deinit();
+    const cleanup = gate.destroy();
     if pending is value {
         const ignored = value;
         return 24;

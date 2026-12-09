@@ -17,35 +17,35 @@ fn run(): i32 ! FsError {
     const directory = "__DIRECTORY_PATH__";
     const noisy = $"{base}/./canonical-dir/../canonical.txt";
 
-    if try fs.canonicalize(noisy) != file {
+    if fs.canonicalize(noisy)! != file {
         return 1;
     }
-    if try fs.canonicalize(directory) != directory {
+    if fs.canonicalize(directory)! != directory {
         return 2;
     }
-    if try expect_error($"{base}/canonical-missing", FsError.not_found, 3) != 0 {
+    if expect_error($"{base}/canonical-missing", FsError.not_found, 3)! != 0 {
         return 3;
     }
 
     if __UNIX__ {
-        if try expect_error($"{file}/child", FsError.not_directory, 4) != 0 {
+        if expect_error($"{file}/child", FsError.not_directory, 4)! != 0 {
             return 4;
         }
     }
 
     if __HAS_SYMLINKS__ {
         const link = $"{base}/canonical-link.txt";
-        if try fs.canonicalize(link) != file {
+        if fs.canonicalize(link)! != file {
             return 5;
         }
         const directory_link = $"{base}/canonical-directory-link";
-        if try fs.canonicalize(directory_link) != directory {
+        if fs.canonicalize(directory_link)! != directory {
             return 6;
         }
-        if try expect_error($"{base}/canonical-dangling", FsError.not_found, 7) != 0 {
+        if expect_error($"{base}/canonical-dangling", FsError.not_found, 7)! != 0 {
             return 7;
         }
-        if try expect_error($"{base}/canonical-cycle-a", FsError.too_many_symlinks, 8) != 0 {
+        if expect_error($"{base}/canonical-cycle-a", FsError.too_many_symlinks, 8)! != 0 {
             return 8;
         }
     }

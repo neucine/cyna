@@ -73,7 +73,7 @@ test "sequence literal factories preserve evaluation order and clean up early er
         \\    return [value];
         \\}
         \\fn build(fail: bool): Batch<[:]i32>!Failure {
-        \\    const batch: Batch<[:]i32> = [try item(1, false), try item(2, fail), try item(3, false)];
+        \\    const batch: Batch<[:]i32> = [item(1, false)!, item(2, fail)!, item(3, false)!];
         \\    return batch;
         \\}
         \\fn must_fail(): i32 {

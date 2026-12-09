@@ -21,7 +21,7 @@ test "try passes payload context to generic call" {
         \\enum Failure { bad; }
         \\fn make<T>(): T!Failure { throw Failure.bad; }
         \\fn wrapped(): i32!Failure {
-        \\    const value: i32 = try make();
+        \\    const value: i32 = make()!;
         \\    return value;
         \\}
         \\fn main(): i32 { return 0; }
@@ -54,7 +54,7 @@ test "try keeps error compatibility when return context infers payload" {
         \\enum Second { bad; }
         \\fn make<T>(): T!Second { throw Second.bad; }
         \\fn wrapped(): i32!First {
-        \\    const value: i32 = try make();
+        \\    const value: i32 = make()!;
         \\    return value;
         \\}
         \\fn main(): i32 { return 0; }

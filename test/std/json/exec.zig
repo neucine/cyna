@@ -284,3 +284,126 @@ test "std.json pretty output preserves value order" {
 
     try helpers.expectNativeSourceExitCode(allocator, "std_json_pretty.cy", source, 42);
 }
+
+test "std.json typed accessors read scalars without trapping" {
+    const allocator = std.testing.allocator;
+    const json_text =
+        "{\"ok\":true,\"count\":42,\"ratio\":1.5,\"name\":\"Ada\",\"nothing\":null," ++
+        "\"nested\":{\"x\":1},\"items\":[true,7,2.5,\"x\",null]}";
+    const input = try bytesLiteral(allocator, json_text);
+    defer allocator.free(input);
+
+    const source = try std.fmt.allocPrint(allocator,
+        \\import std.json;
+        \\
+        \\fn owned(raw: []const u8): string!Utf8Error {{
+        \\    return string.from(raw);
+        \\}}
+        \\
+        \\fn main(): i32 {{
+        \\    var input: [:]u8 = {s};
+        \\    const text = owned(input[..]) catch (problem) {{
+        \\        const ignored = problem;
+        \\        return 30;
+        \\    }};
+        \\    const value = json.parse(text) catch (problem) {{
+        \\        return (problem as i32) + 10;
+        \\    }};
+        \\    switch value {{
+        \\    .object(object) => {{
+        \\        if not object.has("ok") {{ return 1; }}
+        \\        if object.has("missing") {{ return 2; }}
+        \\        if not object.has("nothing") {{ return 3; }}
+        \\        if object.bool("ok") is flag {{
+        \\            if not flag {{ return 4; }}
+        \\        }} else {{
+        \\            return 5;
+        \\        }}
+        \\        if object.bool("count") is ignored {{ return 6; }}
+        \\        if object.bool("nothing") is ignored {{ return 7; }}
+        \\        if object.bool("missing") is ignored {{ return 8; }}
+        \\        if object.int("count") is count {{
+        \\            if count != 42 {{ return 9; }}
+        \\        }} else {{
+        \\            return 10;
+        \\        }}
+        \\        if object.i64("count") is wide {{
+        \\            if wide != 42 {{ return 11; }}
+        \\        }} else {{
+        \\            return 12;
+        \\        }}
+        \\        if object.int("ratio") is ignored {{ return 13; }}
+        \\        if object.float("ratio") is ratio {{
+        \\            if ratio != 1.5 {{ return 14; }}
+        \\        }} else {{
+        \\            return 15;
+        \\        }}
+        \\        if object.float("count") is count_float {{
+        \\            if count_float != 42.0 {{ return 16; }}
+        \\        }} else {{
+        \\            return 17;
+        \\        }}
+        \\        if object.string("name") is name {{
+        \\            if name != "Ada" {{ return 18; }}
+        \\        }} else {{
+        \\            return 19;
+        \\        }}
+        \\        if object.string("ok") is ignored {{ return 20; }}
+        \\        if object.string("nothing") is ignored {{ return 21; }}
+        \\        switch object["nested"] {{
+        \\        .object(nested) => {{
+        \\            if nested.int("x") is x {{
+        \\                if x != 1 {{ return 22; }}
+        \\            }} else {{
+        \\                return 23;
+        \\            }}
+        \\        }}
+        \\        _ => {{
+        \\            return 24;
+        \\        }}
+        \\        }}
+        \\        switch object["items"] {{
+        \\        .array(items) => {{
+        \\            if items.bool(0) is flag {{
+        \\                if not flag {{ return 25; }}
+        \\            }} else {{
+        \\                return 26;
+        \\            }}
+        \\            if items.int(1) is count {{
+        \\                if count != 7 {{ return 27; }}
+        \\            }} else {{
+        \\                return 28;
+        \\            }}
+        \\            if items.float(2) is ratio {{
+        \\                if ratio != 2.5 {{ return 29; }}
+        \\            }} else {{
+        \\                return 31;
+        \\            }}
+        \\            if items.string(3) is text_item {{
+        \\                if text_item != "x" {{ return 32; }}
+        \\            }} else {{
+        \\                return 33;
+        \\            }}
+        \\            if items.bool(4) is ignored {{ return 34; }}
+        \\            if items.int(4) is ignored {{ return 35; }}
+        \\            if items.float(4) is ignored {{ return 36; }}
+        \\            if items.string(4) is ignored {{ return 37; }}
+        \\            if items.bool(5) is ignored {{ return 38; }}
+        \\        }}
+        \\        _ => {{
+        \\            return 39;
+        \\        }}
+        \\        }}
+        \\    }}
+        \\    _ => {{
+        \\        return 40;
+        \\    }}
+        \\    }}
+        \\    return 42;
+        \\}}
+        \\
+    , .{input});
+    defer allocator.free(source);
+
+    try helpers.expectNativeSourceExitCode(allocator, "std_json_accessors.cy", source, 42);
+}

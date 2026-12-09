@@ -366,7 +366,6 @@ fn keywordTag(text: []const u8) TokenTag {
     if (std.mem.eql(u8, text, "test")) return .keyword_test;
     if (std.mem.eql(u8, text, "type")) return .keyword_type;
     if (std.mem.eql(u8, text, "comptime")) return .keyword_comptime;
-    if (std.mem.eql(u8, text, "try")) return .keyword_try;
     if (std.mem.eql(u8, text, "catch")) return .keyword_catch;
     if (std.mem.eql(u8, text, "defer")) return .keyword_defer;
     if (std.mem.eql(u8, text, "drop")) return .keyword_drop;
@@ -394,6 +393,13 @@ test "lexes a tiny function" {
     try std.testing.expectEqual(TokenTag.keyword_fn, tokens[0].tag);
     try std.testing.expectEqual(TokenTag.identifier, tokens[1].tag);
     try std.testing.expectEqual(TokenTag.eof, tokens[tokens.len - 1].tag);
+}
+
+test "try is an identifier" {
+    const tokens = try lexAll(std.testing.allocator, "const try = 1;");
+    defer std.testing.allocator.free(tokens);
+    try std.testing.expectEqual(TokenTag.identifier, tokens[1].tag);
+    try std.testing.expectEqualStrings("try", tokens[1].lexeme);
 }
 
 test "lexes escaped identifiers as identifiers" {

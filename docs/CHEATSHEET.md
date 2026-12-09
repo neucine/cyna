@@ -230,6 +230,16 @@ c union CValue {
 }
 ```
 
+Read a closed enum's case label with `name()`:
+
+```cyna
+const color = Color.green;
+const label = color.name(); // "green"
+```
+
+`name()` is compiler-known, like enum `==`. It is not a protocol and adds no
+reflection. `c enum` and `flags` do not support it.
+
 Use:
 
 ```text
@@ -554,9 +564,7 @@ fn main(): i32 {
 Postfix `!` propagates an admitted error from an error-returning function. It
 binds to the call before arithmetic, so `parse_i32(text)! * 2` propagates and
 then multiplies. `flush()!;` handles a `void` success in statement position.
-Legacy prefix `try condition` remains accepted and still compiles, but the
-compiler warns once per use and `cyna check` prints the warning without
-failing. New code should use `!`.
+`try` is an ordinary identifier. Use postfix `!` to propagate an error.
 An ordinary `catch (code) { ... }` block handles an error locally; `yield`
 supplies the catch expression's value. For one fallback expression, write
 `call() catch (code) => fallback(code)`.
@@ -637,11 +645,13 @@ range inclusivity beyond start..end remains open
 ## Testing Helpers
 
 ```cyna
-import { TestError, expect, expect_eq_bool, expect_eq_bytes, expect_eq_i32, expect_eq_i64, expect_eq_string, expect_eq_u8, expect_eq_usize } from std.testing;
+import { TestError, expect, expect_eq } from std.testing;
 ```
 
 `std.testing` helpers return `void!TestError` so test blocks can use postfix
-`!` for assertion flow.
+`!` for assertion flow. `expect_eq` compares values with `==`, including byte
+slices. Use `expect(actual.equal(&expected))!` when a type defines equality
+through the `Equal` protocol.
 
 ## Casts And Conversions
 

@@ -387,7 +387,7 @@ test "task group defers may call terminal library methods" {
 
     const propagated = try std.mem.concat(std.testing.allocator, u8, &.{
         prefix,
-        "import { TaskGroupError } from std.thread; fn fail(): i32!TaskGroupError { throw TaskGroupError.no_memory; } fn settle(group: TaskGroup): i32!TaskGroupError { defer group.finish(); const value = try fail(); return value; } fn main(): i32 { return 0; }",
+        "import { TaskGroupError } from std.thread; fn fail(): i32!TaskGroupError { throw TaskGroupError.no_memory; } fn settle(group: TaskGroup): i32!TaskGroupError { defer group.finish(); const value = fail()!; return value; } fn main(): i32 { return 0; }",
     });
     defer std.testing.allocator.free(propagated);
     try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_deferred_try_settlement", propagated);
@@ -903,7 +903,7 @@ test "task group try propagation does not impose settlement" {
         \\    const group = TaskGroup.init(1 as u32) catch (caught_problem_668) {
         \\        throw caught_problem_668;
         \\    };
-        \\    const value = try fail(); group.finish(); return value;
+        \\    const value = fail()!; group.finish(); return value;
         \\}
         \\fn main(): i32 { return 0; }
     ;
@@ -917,7 +917,7 @@ test "owned result carrier is unavailable after try" {
         \\fn make(): ^Box!Error { return new Box { value: 7 }; }
         \\fn probe(): i32!Error {
         \\    const carrier = make();
-        \\    const box = try carrier;
+        \\    const box = carrier!;
         \\    return box.value;
         \\}
     ;
@@ -928,8 +928,8 @@ test "owned result carrier is unavailable after try" {
         \\fn make(): ^Box!Error { return new Box { value: 7 }; }
         \\fn probe(): i32!Error {
         \\    const carrier = make();
-        \\    const box = try carrier;
-        \\    const again = try carrier;
+        \\    const box = carrier!;
+        \\    const again = carrier!;
         \\    return box.value + again.value;
         \\}
     ;
@@ -977,7 +977,7 @@ test "deferred owned handoff runs at exit and reserves its source" {
         \\fn probe(): i32!Error {
         \\    var box = new Box { value: 7 };
         \\    defer consume(box);
-        \\    try maybe();
+        \\    maybe()!;
         \\    return box.value;
         \\}
     ;
@@ -1064,7 +1064,7 @@ test "owned error success payload is unavailable after call handoff" {
         \\fn wrap(box: ^Box): ^Box!Error {
         \\    const carrier = carry(box);
         \\    const again = box.value;
-        \\    return try carrier;
+        \\    return carrier!;
         \\}
     ;
     try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "owned_result_payload_reuse", source, "local `box` was handed off or dropped");

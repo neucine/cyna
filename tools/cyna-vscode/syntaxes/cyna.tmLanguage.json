@@ -193,7 +193,7 @@
       "patterns": [
         {
           "name": "keyword.control.cyna",
-          "match": "\\b(return|if|else|while|for|continue|in|switch|throw|catch|yield|try|check|defer|drop|unchecked|comptime|asm)\\b"
+          "match": "\\b(return|if|else|while|for|continue|in|switch|throw|catch|yield|check|defer|drop|unchecked|comptime|asm)\\b"
         },
         {
           "name": "keyword.operator.word.cyna",

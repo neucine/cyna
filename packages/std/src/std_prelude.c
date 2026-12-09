@@ -116,6 +116,231 @@ CynaString cyna_std_prelude_bool_to_string(_Bool value) {
     return cyna_string_make_static("false", 5);
 }
 
+/*
+ * Encode one Unicode scalar value as UTF-8. `char` values are already valid
+ * scalars, so this conversion is total.
+ */
+CynaString cyna_std_prelude_char_to_string(uint32_t scalar) {
+    int64_t len;
+    if (scalar <= 0x7f) len = 1;
+    else if (scalar <= 0x7ff) len = 2;
+    else if (scalar <= 0xffff) len = 3;
+    else len = 4;
+    CynaString out = cyna_rt_string_new_uninit(len);
+    char *bytes = (char *)out.ptr;
+    if (len == 1) {
+        bytes[0] = (char)scalar;
+    } else if (len == 2) {
+        bytes[0] = (char)(0xc0 | (scalar >> 6));
+        bytes[1] = (char)(0x80 | (scalar & 0x3f));
+    } else if (len == 3) {
+        bytes[0] = (char)(0xe0 | (scalar >> 12));
+        bytes[1] = (char)(0x80 | ((scalar >> 6) & 0x3f));
+        bytes[2] = (char)(0x80 | (scalar & 0x3f));
+    } else {
+        bytes[0] = (char)(0xf0 | (scalar >> 18));
+        bytes[1] = (char)(0x80 | ((scalar >> 12) & 0x3f));
+        bytes[2] = (char)(0x80 | ((scalar >> 6) & 0x3f));
+        bytes[3] = (char)(0x80 | (scalar & 0x3f));
+    }
+    return out;
+}
+
+/*
+ * Strict base-10 float scanning shared by the f32 and f64 FromString
+ * implementations. The grammar is
+ *   [-+] ( digits [ '.' [digits] ] | '.' digits ) ( [eE] [-+] digits )?
+ * Hexadecimal floats, infinities, and NaN spellings are rejected so float
+ * parsing follows the same strict base-10 rule already used for integers.
+ *
+ * On success the scan reports the significant digits and the decimal-point
+ * position, which the hosted path reparses with strtod for a correctly rounded
+ * value. At most 19 significant digits are kept; a longer input is truncated,
+ * so a freestanding build may differ from the nearest representable value by
+ * one unit in the last place.
+ * Returns 0 on success, 1 for malformed input, and 2 for a magnitude above the
+ * largest finite f64.
+ */
+typedef struct {
+    char digits[20];
+    int digit_count;
+    int negative;
+    int point;
+} CynaDecimalScan;
+
+static int cyna_std_prelude_scan_decimal(const char *ptr, int64_t len, CynaDecimalScan *scan) {
+    int64_t index = 0;
+    int integer_digits = 0;
+    int leading_zeros = 0;
+    scan->digit_count = 0;
+    scan->negative = 0;
+    scan->point = 0;
+    if (len <= 0) return 1;
+    if (ptr[0] == '-') {
+        scan->negative = 1;
+        index = 1;
+    } else if (ptr[0] == '+') {
+        index = 1;
+    }
+    if (index >= len) return 1;
+
+    for (; index < len && ptr[index] >= '0' && ptr[index] <= '9'; index += 1) {
+        integer_digits += 1;
+        if (scan->digit_count == 0 && ptr[index] == '0') {
+            leading_zeros += 1;
+            continue;
+        }
+        if (scan->digit_count < 19) {
+            scan->digits[scan->digit_count] = ptr[index];
+            scan->digit_count += 1;
+        }
+    }
+
+    if (index < len && ptr[index] == '.') {
+        index += 1;
+        int fraction_digits = 0;
+        for (; index < len && ptr[index] >= '0' && ptr[index] <= '9'; index += 1) {
+            fraction_digits += 1;
+            if (scan->digit_count == 0 && ptr[index] == '0') {
+                leading_zeros += 1;
+                continue;
+            }
+            if (scan->digit_count < 19) {
+                scan->digits[scan->digit_count] = ptr[index];
+                scan->digit_count += 1;
+            }
+        }
+        if (integer_digits == 0 && fraction_digits == 0) return 1;
+    } else if (integer_digits == 0) {
+        return 1;
+    }
+
+    /* value = 0.D1D2... x 10^point with D1 nonzero, so D1 sits at 10^(point-1). */
+    scan->point = integer_digits - leading_zeros;
+
+    if (index < len && (ptr[index] == 'e' || ptr[index] == 'E')) {
+        index += 1;
+        int exponent_negative = 0;
+        if (index < len && ptr[index] == '-') {
+            exponent_negative = 1;
+            index += 1;
+        } else if (index < len && ptr[index] == '+') {
+            index += 1;
+        }
+        int exponent_digits = 0;
+        long exponent_value = 0;
+        for (; index < len && ptr[index] >= '0' && ptr[index] <= '9'; index += 1) {
+            exponent_digits += 1;
+            if (exponent_value < 1000000L) {
+                exponent_value = exponent_value * 10L + (long)(ptr[index] - '0');
+            }
+        }
+        if (exponent_digits == 0) return 1;
+        scan->point += exponent_negative ? (int)(-exponent_value) : (int)exponent_value;
+    }
+    if (index != len) return 1;
+
+    if (scan->digit_count == 0) {
+        /* Zero of any spelling, for example "0.000e+9". */
+        scan->point = 0;
+        return 0;
+    }
+    /* The magnitude is at least 10^(point-1), so this bounds overflow. */
+    if (scan->point > 309) return 2;
+    return 0;
+}
+
+/*
+ * Parse a strict base-10 f64. Returns 0 on success, 1 for malformed input, and
+ * 2 for overflow. Hosted builds validate the grammar and let libc strtod round
+ * the text. Freestanding targets do not have floating-point ABI support for
+ * this conversion, so they report invalid input instead.
+ */
+int cyna_std_prelude_parse_f64(CynaBytes text, double *out) {
+#ifdef CYNA_FREESTANDING
+    (void)text;
+    (void)out;
+    return 1;
+#else
+    CynaDecimalScan scan;
+    const int status = cyna_std_prelude_scan_decimal((const char *)text.ptr, text.len, &scan);
+    if (status != 0) return status;
+    /* The scanner already proved the grammar and bounded the magnitude, so a
+     * direct strtod on the exact text gives the correctly rounded result for
+     * any realistic input length. */
+    if (text.len < 1024) {
+        char exact[1024];
+        const int64_t len = text.len;
+        for (int64_t i = 0; i < len; i += 1) exact[i] = text.ptr[i];
+        exact[len] = '\0';
+        char *end = NULL;
+        const double value = strtod(exact, &end);
+        if (end == NULL || *end != '\0') return 1;
+        if (value == 1.0 / 0.0 || value == -1.0 / 0.0) return 2;
+        *out = value;
+        return 0;
+    }
+    /* Inputs longer than 1024 bytes keep only 19 significant digits, so the
+     * result may differ from the nearest f64 by one unit in the last place. */
+    char buffer[64];
+    int length = 0;
+    buffer[length++] = scan.negative ? '-' : '+';
+    if (scan.digit_count == 0) {
+        buffer[length++] = '0';
+    } else {
+        for (int i = 0; i < scan.digit_count; i += 1) buffer[length++] = scan.digits[i];
+    }
+    buffer[length++] = '.';
+    buffer[length++] = '0';
+    buffer[length++] = 'e';
+    const int scale = scan.point - scan.digit_count;
+    if (scale < 0) {
+        buffer[length++] = '-';
+        length += snprintf(buffer + length, sizeof(buffer) - (size_t)length, "%d", -scale);
+    } else {
+        length += snprintf(buffer + length, sizeof(buffer) - (size_t)length, "%d", scale);
+    }
+    buffer[length] = '\0';
+    char *end = NULL;
+    const double value = strtod(buffer, &end);
+    if (end == NULL || *end != '\0') return 1;
+    if (value == 1.0 / 0.0 || value == -1.0 / 0.0) return 2;
+    *out = value;
+    return 0;
+#endif
+}
+
+/* Parse a strict base-10 f32. Returns 2 for a magnitude above the f32 range. */
+int cyna_std_prelude_parse_f32(CynaBytes text, float *out) {
+#ifdef CYNA_FREESTANDING
+    (void)text;
+    (void)out;
+    return 1;
+#else
+    CynaDecimalScan scan;
+    int status = cyna_std_prelude_scan_decimal((const char *)text.ptr, text.len, &scan);
+    if (status != 0) return status;
+    if (text.len < 1024) {
+        char exact[1024];
+        const int64_t len = text.len;
+        for (int64_t i = 0; i < len; i += 1) exact[i] = text.ptr[i];
+        exact[len] = '\0';
+        char *end = NULL;
+        const float value = strtof(exact, &end);
+        if (end == NULL || *end != '\0') return 1;
+        if (value > 3.4028234663852886e38f || value < -3.4028234663852886e38f) return 2;
+        *out = value;
+        return 0;
+    }
+    double value = 0.0;
+    status = cyna_std_prelude_parse_f64(text, &value);
+    if (status != 0) return status;
+    if (value > 3.4028234663852886e38 || value < -3.4028234663852886e38) return 2;
+    *out = (float)value;
+    return 0;
+#endif
+}
+
 void cyna_std_prelude_print_string(CynaString value) {
     cyna_rt_writer_write(value.ptr, cyna_string_logical_len(value));
 }

@@ -21,7 +21,7 @@ fn advance(seed: u32): u32 {
 }
 
 fn main(): i32 {
-    const seed_bytes = fs.read_bytes("build/feature-seed.bin") catch (code) {
+    const seed_bytes = fs.read<[:]u8>("build/feature-seed.bin") catch (code) {
         return 1;
     };
     if seed_bytes.len() != 4 {

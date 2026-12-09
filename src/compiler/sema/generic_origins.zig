@@ -550,12 +550,12 @@ pub const PureExprAdapter = struct {
     /// A call that receives a view can write through it, so the viewed binding's
     /// origin must be refreshed rather than trusted.
     alias_edges: []const AliasEdge = &.{},
-    /// Enclosing function return type, required to route a propagated `try`
+    /// Enclosing function return type, required to route a propagated `!`
     /// error out of a nested expression.
     return_type: ?semantic_types.TypeId = null,
     exit: ?*ExitEdge = null,
 
-    /// Per-statement early-exit edge. A nested `try` records the propagated
+    /// Per-statement early-exit edge. A nested `!` records the propagated
     /// error on its error edge; `definite` means that edge is taken
     /// statically, so the success edge never reaches later operands.
     pub const ExitEdge = struct {
@@ -591,7 +591,7 @@ pub const PureExprAdapter = struct {
 
     pub fn eval(self: PureExprAdapter, store: *Store, expr: *const sir.Expr) Error!*const Fact {
         const expected = try self.expectedTerm(expr);
-        // When a `try` in this statement errors statically, evaluation order
+        // When a `!` in this statement errors statically, evaluation order
         // stops: the operands after it are never reached.
         if (self.exit != null and self.exit.?.definite) return try self.unreachableCarrier(store, expected);
         const fact = switch (expr.*) {
@@ -623,7 +623,7 @@ pub const PureExprAdapter = struct {
                 const value_type = try self.types.types.get(@fromBackingInt(@intCast(@backingInt(value.type_term))));
                 if (value_type.* != .result or attempt.result_ok_type_id == null or attempt.result_err_type_id == null or
                     attempt.result_ok_type_id.? != value_type.result.ok or attempt.result_err_type_id.? != value_type.result.err) return error.IncorrectResultCaseType;
-                // A `try` forks the statement: the error edge returns from the
+                // A `!` forks the statement: the error edge returns from the
                 // enclosing function, the success edge continues with the payload.
                 const failed = self.knownResultCase(attempt.expr, value);
                 if (failed != false) {
@@ -1055,7 +1055,7 @@ pub const PureExprAdapter = struct {
                 };
                 for (call.args, 0..) |arg, index| {
                     // Evaluation order is explicit: once an earlier argument has
-                    // returned through a `try` error edge, the remaining arguments
+                    // returned through a `!` error edge, the remaining arguments
                     // are never evaluated and their handoffs never move.
                     if (self.exit != null and self.exit.?.definite) break;
                     const value = switch (arg) {
@@ -1085,7 +1085,7 @@ pub const PureExprAdapter = struct {
                 }
                 if (self.exit != null and self.exit.?.definite) {
                     // An earlier operand of this call already returned through a
-                    // `try` error edge, so the callee never runs.
+                    // `!` error edge, so the callee never runs.
                     break :blk try self.unreachableCarrier(store, expected);
                 }
                 // The callee ran, so any checked local it received a non-owning
@@ -1315,7 +1315,7 @@ pub const PureExprAdapter = struct {
                 var children: std.ArrayListUnmanaged(Child) = .empty;
                 defer children.deinit(store.allocator);
                 // Arguments are read and moved in evaluation order, exactly as a
-                // direct call does: an argument reached after a definite `try`
+                // direct call does: an argument reached after a definite `!`
                 // error edge is never evaluated and its handoff never leaves the
                 // binding that owns it.
                 const argument_values = try store.allocator.dupe(?*const Fact, self.binding_values);
@@ -1345,7 +1345,7 @@ pub const PureExprAdapter = struct {
                     try children.append(store.allocator, .{ .key = .{ .call_parameter = @intCast(index) }, .fact = joined });
                 }
                 if (self.exit != null and self.exit.?.definite) {
-                    // An earlier argument already returned through a `try` error
+                    // An earlier argument already returned through a `!` error
                     // edge, so the callable never runs and no place it could have
                     // reached through a view is written.
                     break :blk try self.unreachableCarrier(store, expected);
@@ -1904,7 +1904,7 @@ pub const PureExprAdapter = struct {
         return self.types.term(result orelse return error.MissingMetadata);
     }
 
-    /// The carrier a `try` hands back to the enclosing function when its error
+    /// The carrier a `!` hands back to the enclosing function when its error
     /// case is taken. The success payload of that carrier is unreachable.
     fn propagatedError(self: PureExprAdapter, store: *Store, value: *const Fact, value_type: *const semantic_types.Type, widen_ordinal: ?u32) Error!*const Fact {
         if (value_type.* != .result) return error.IncorrectResultType;
@@ -1975,7 +1975,7 @@ pub const PureExprAdapter = struct {
     /// The result case a checked carrier provably takes. `null` means the case
     /// is not statically known: the fork keeps both edges. A carrier whose
     /// success (or error) payload is bottom can never take that edge, so a
-    /// `try` over it is decided.
+    /// `!` over it is decided.
     fn knownResultCase(self: PureExprAdapter, attempted: *const sir.Expr, value: *const Fact) ?bool {
         _ = self;
         if (attempted.* == .union_case and attempted.union_case.result_case != null) return attempted.union_case.result_case.? == .err;
@@ -2057,7 +2057,7 @@ pub const StraightLineFlow = struct {
         defer defers.deinit(self.allocator);
         for (statements) |*stmt| {
             if (!result.reachable) break;
-            // Each statement owns its own exit edge: a `try` inside it returns
+            // Each statement owns its own exit edge: a `!` inside it returns
             // from the enclosing function, and no later statement runs.
             var exit = PureExprAdapter.ExitEdge{};
             var expression = self.expression;
@@ -2195,7 +2195,7 @@ pub const StraightLineFlow = struct {
                 .@"while" => try self.runWhile(store, stmt, result, &exit),
                 .@"for" => try self.runFor(store, stmt, result, &exit),
                 .@"try" => |attempt| {
-                    // A statement-rooted `try` evaluates its operand completely:
+                    // A statement-rooted `!` evaluates its operand completely:
                     // the error edge returns from the function while the success
                     // edge continues with the following statements.
                     const value = try self.evalValue(store, result, expression, attempt.expr);
@@ -2374,7 +2374,7 @@ pub const StraightLineFlow = struct {
 
     fn evalValue(self: StraightLineFlow, store: *Store, result: *Result, expression: PureExprAdapter, expr: *const sir.Expr) Error!*const Fact {
         const value = try expression.eval(store, expr);
-        // A nested `try` records its error edge on the statement's exit edge.
+        // A nested `!` records its error edge on the statement's exit edge.
         if (expression.exit != null and expression.exit.?.recorded) {
             const edge = expression.exit.?;
             if (edge.propagated) |fact| try self.addReturn(store, result, fact);

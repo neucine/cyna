@@ -53,7 +53,6 @@ const keywords = [_][]const u8{
     "from",
     "extern",
     "export",
-    "try",
     "check",
     "copy",
     "defer",
