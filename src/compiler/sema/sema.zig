@@ -1307,6 +1307,16 @@ fn typeUnionPayloadField(
     return BodyOwner.typeUnionPayloadField(context, path, program, current_module, ty, field_name, field_token);
 }
 
+fn typeUnionPayloadFieldQuiet(
+    context: *SemaContext,
+    path: []const u8,
+    program: ast.Program,
+    ty: semantic_types.TypeId,
+    field_name: []const u8,
+) ?body_owner.UnionPayloadAccess {
+    return BodyOwner.typeUnionPayloadFieldQuiet(context, path, program, ty, field_name);
+}
+
 const OwnershipTypeAnalysis = ownership_owner.TypeAnalysis(.{
     .SemaContext = SemaContext,
     .SemaError = SemaError,
@@ -1330,6 +1340,7 @@ const OwnershipTypeAnalysis = ownership_owner.TypeAnalysis(.{
     .selectSliceViewMethod = selectSliceViewMethod,
     .typeStructField = typeStructField,
     .typeUnionPayloadField = typeUnionPayloadField,
+    .typeUnionPayloadFieldQuiet = typeUnionPayloadFieldQuiet,
     .transferActionForExpr = transferActionForExpr,
 });
 pub const resolvePlace = OwnershipTypeAnalysis.resolvePlace;

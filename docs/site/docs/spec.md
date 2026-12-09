@@ -1492,6 +1492,27 @@ const key = event as KeyEvent;   // traps if event is not KeyEvent
 const key = event as? KeyEvent;  // returns ?KeyEvent
 ```
 
+For type unions, `is` tests the runtime case directly and narrows the subject:
+
+```cyna
+if event is KeyEvent(key) {
+    handle(key.code);
+}
+
+if event is MouseEvent {
+    handle(event.x);
+}
+
+const is_key = event is KeyEvent; // bool
+```
+
+`is Type(name)` tests the case and binds the payload to `name` in the true
+branch. The tag-only `is Type` form narrows a local subject: inside the branch
+the subject name refers to the payload as that variant type, so `event.x` above
+reads the `MouseEvent` payload. Use the capture form when the subject is not a
+simple local name, or when a distinct binding name reads better. In expression
+position, `event is KeyEvent` produces a `bool` and does not narrow anything.
+
 For named unions, payload projection uses the variant name as a field-like
 projection:
 
@@ -5107,6 +5128,11 @@ while i < n {
     ...
 }
 ```
+
+An `if` condition can test a union case with `is`. For a type union,
+`if event is KeyEvent(key) { ... }` tests the case and binds the payload, and
+the tag-only `if event is KeyEvent { ... }` narrows a local subject. See
+section 9.3 for details.
 
 Iterable values:
 

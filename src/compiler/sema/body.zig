@@ -800,7 +800,19 @@ pub fn Owner(comptime host: anytype) type {
                 .union_case => blk: {
                     if (maybe_union_id) |union_id| {
                         const decl = lookupUnionDeclById(context, program, union_id) orelse break :blk null;
-                        const ordinal = unionFieldOrdinal(decl.fields, maybe_case_name orelse break :blk null) orelse break :blk null;
+                        const case_name = maybe_case_name orelse break :blk null;
+                        const ordinal: u32 = switch (decl.kind) {
+                            .named_cases => unionFieldOrdinal(decl.fields, case_name) orelse break :blk null,
+                            .type_union => blk_ord: {
+                                for (decl.variants, 0..) |variant, index| {
+                                    const variant_type = parseCanonicalType(context, "", program, decl.module_name, variant) catch break :blk null;
+                                    const display = formatCanonicalTypeDisplay(context, variant_type) catch break :blk null;
+                                    defer context.allocator.free(display);
+                                    if (std.mem.eql(u8, display, case_name)) break :blk_ord @intCast(index);
+                                }
+                                break :blk null;
+                            },
+                        };
                         break :blk .{ .union_field = .{ .owner_decl_id = union_id, .ordinal = ordinal } };
                     }
                     const subject_type = subject_type_id orelse break :blk null;
@@ -825,7 +837,9 @@ pub fn Owner(comptime host: anytype) type {
             subject: TypedExpr,
             is_test: ast.IsTestExpr,
         ) SemaError!TagNarrowCase {
-            _ = current_module;
+            if (is_test.kind == .type_union) {
+                return resolveTypeUnionNarrowCase(context, path, program, current_module, subject, is_test);
+            }
             const subject_type_id = if (subject.kind(context) == .ref) canonicalRefTarget(context, subject.type_id) else subject.type_id;
             switch (canonicalTypeNode(context, subject_type_id).*) {
                 .result => {
@@ -861,6 +875,54 @@ pub fn Owner(comptime host: anytype) type {
                     return SemaError.SemanticFailed;
                 },
             }
+        }
+
+        fn resolveTypeUnionNarrowCase(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            subject: TypedExpr,
+            is_test: ast.IsTestExpr,
+        ) SemaError!TagNarrowCase {
+            const subject_type_id = if (subject.kind(context) == .ref) canonicalRefTarget(context, subject.type_id) else subject.type_id;
+            const nominal = switch (canonicalTypeNode(context, subject_type_id).*) {
+                .nominal => |nominal| nominal,
+                else => {
+                    try context.diagnostic_context.emitToken(path, is_test.token, "`is Type` requires a type-union value", .{});
+                    return SemaError.SemanticFailed;
+                },
+            };
+            if (nominal.kind != .@"union") {
+                try context.diagnostic_context.emitToken(path, is_test.token, "`is Type` requires a type-union value", .{});
+                return SemaError.SemanticFailed;
+            }
+            const decl_id = canonicalNominalDeclId(context, subject_type_id) orelse return error.SemanticFailed;
+            const decl = lookupUnionDeclById(context, program, decl_id) orelse return error.SemanticFailed;
+            if (decl.kind != .type_union) {
+                try context.diagnostic_context.emitToken(path, is_test.token, "`is Type` requires a type union named `{s}`", .{decl.name});
+                return SemaError.SemanticFailed;
+            }
+            const pattern_type_name = is_test.type_name orelse {
+                try context.diagnostic_context.emitToken(path, is_test.token, "`is Type` requires a variant type", .{});
+                return SemaError.SemanticFailed;
+            };
+            const pattern_type = try parseType(context, path, program, current_module, pattern_type_name);
+            for (decl.variants) |variant| {
+                const variant_type = try parseType(context, path, program, decl.module_name, variant);
+                if (!typeEqual(context, variant_type, pattern_type)) continue;
+                const case_name = try formatTypeDisplay(context, variant_type);
+                try context.output.generated_strings.append(context.allocator, case_name);
+                return .{
+                    .union_decl_id = decl_id,
+                    .case_name = case_name,
+                    .capture_type = variant_type,
+                };
+            }
+            const display = try formatTypeDisplay(context, pattern_type);
+            defer context.allocator.free(display);
+            try context.diagnostic_context.emitToken(path, is_test.token, "type union `{s}` has no variant `{s}`", .{ decl.name, display });
+            return SemaError.SemanticFailed;
         }
 
         pub fn buildInterpolationProjectionExpr(allocator: std.mem.Allocator, hole: ast.InterpolationHole) SemaError!*ast.Expr {
@@ -2434,7 +2496,7 @@ pub fn Owner(comptime host: anytype) type {
             errdefer if (owns_condition_expr and condition_expr != null) condition_expr.?.destroy(allocator);
 
             if (if_stmt.condition.* == .is_test) {
-                const is_test = if_stmt.condition.is_test;
+                var is_test = if_stmt.condition.is_test;
                 const subject = try lowerExpr(context, allocator, path, program, current_module, globals, locals.items, is_test.subject, null);
                 condition_expr = subject.expr;
                 condition_type_id = subject.type_id;
@@ -2468,10 +2530,23 @@ pub fn Owner(comptime host: anytype) type {
                         case_name = resolved.case_name;
                         capture_type = resolved.capture_type;
                     },
+                    .type_union => {
+                        const resolved = try resolveTagNarrowCase(context, path, program, current_module, subject, is_test);
+                        if_kind = .union_case;
+                        union_decl_id = resolved.union_decl_id;
+                        case_name = resolved.case_name;
+                        capture_type = resolved.capture_type;
+                        if (is_test.capture_name == null and is_test.subject.* == .name) {
+                            is_test.capture_name = is_test.subject.name.text;
+                            is_test.capture_token = is_test.subject.name.token;
+                        }
+                    },
                 }
 
                 if (is_test.capture_name) |name| {
-                    if (!allow_same_name_capture and findLocal(locals.items, name) != null) {
+                    const same_name_narrow = is_test.kind == .type_union and is_test.subject.* == .name and
+                        std.mem.eql(u8, name, is_test.subject.name.text);
+                    if (!allow_same_name_capture and !same_name_narrow and findLocal(locals.items, name) != null) {
                         try context.diagnostic_context.emitToken(path, is_test.token, "duplicate local `{s}`", .{name});
                         return SemaError.SemanticFailed;
                     }
@@ -2578,7 +2653,7 @@ pub fn Owner(comptime host: anytype) type {
                     .case_name = case_name,
                     .capture_name = capture_name,
                     .capture_binding_id = if (then_binding) |binding| binding.binding_id else null,
-                    .capture_type_id = capture_type,
+                    .capture_type_id = if (capture_name != null) capture_type else null,
                     .capture_path = if (capture_name != null) checkedCapturePath(checkedCaptureOrigin(context, condition_expr.?), checkedIfPayloadCase(context, program, if_kind, condition_type_id, union_decl_id, case_name)) else null,
                     .then_body = then_result.body,
                     .else_body = else_result.body,
@@ -7268,6 +7343,13 @@ pub fn Owner(comptime host: anytype) type {
             const subject = try lowerExpr(context, allocator, path, program, current_module, globals, locals, is_test.subject, null);
             errdefer subject.expr.destroy(allocator);
 
+            var sir_kind: sir.IsTestKind = switch (is_test.kind) {
+                .optional_some => .optional_some,
+                .optional_none => .optional_none,
+                .union_case => .union_case,
+                .type_union => .union_case,
+            };
+            var case_name = is_test.case_name;
             switch (is_test.kind) {
                 .optional_none => {
                     const subject_type_id = if (subject.kind(context) == .ref) canonicalRefTarget(context, subject.type_id) else subject.type_id;
@@ -7296,12 +7378,17 @@ pub fn Owner(comptime host: anytype) type {
                         return SemaError.SemanticFailed;
                     }
                 },
+                .type_union => {
+                    const resolved = try resolveTagNarrowCase(context, path, program, current_module, subject, is_test);
+                    sir_kind = .union_case;
+                    case_name = resolved.case_name;
+                },
             }
 
             out.* = .{ .is_test = .{
                 .subject = subject.expr,
-                .kind = @fromBackingInt(@intCast(@backingInt(is_test.kind))),
-                .case_name = is_test.case_name,
+                .kind = sir_kind,
+                .case_name = case_name,
             } };
             return makeTypedExprFromId(out, try canonicalPrimitiveTypeId(context, .bool));
         }
@@ -7769,7 +7856,7 @@ pub fn Owner(comptime host: anytype) type {
             if_stmt: ast.If,
             allow_same_name_capture: bool,
         ) SemaError!sir.Stmt {
-            const is_test = if_stmt.condition.is_test;
+            var is_test = if_stmt.condition.is_test;
             const subject = try lowerExpr(context, allocator, path, program, current_module, globals, locals.items, is_test.subject, null);
             errdefer subject.expr.destroy(allocator);
 
@@ -7806,10 +7893,23 @@ pub fn Owner(comptime host: anytype) type {
                     case_name = resolved.case_name;
                     capture_type = resolved.capture_type;
                 },
+                .type_union => {
+                    const resolved = try resolveTagNarrowCase(context, path, program, current_module, subject, is_test);
+                    if_kind = .union_case;
+                    union_decl_id = resolved.union_decl_id;
+                    case_name = resolved.case_name;
+                    capture_type = resolved.capture_type;
+                    if (is_test.capture_name == null and is_test.subject.* == .name) {
+                        is_test.capture_name = is_test.subject.name.text;
+                        is_test.capture_token = is_test.subject.name.token;
+                    }
+                },
             }
 
             if (is_test.capture_name) |capture_name| {
-                if (!allow_same_name_capture and findLocal(locals.items, capture_name) != null) {
+                const same_name_narrow = is_test.kind == .type_union and is_test.subject.* == .name and
+                    std.mem.eql(u8, capture_name, is_test.subject.name.text);
+                if (!allow_same_name_capture and !same_name_narrow and findLocal(locals.items, capture_name) != null) {
                     try context.diagnostic_context.emitToken(path, is_test.token, "duplicate local `{s}`", .{capture_name});
                     return SemaError.SemanticFailed;
                 }
@@ -7845,7 +7945,7 @@ pub fn Owner(comptime host: anytype) type {
                     .case_name = case_name,
                     .capture_name = capture_name,
                     .capture_binding_id = binding.binding_id,
-                    .capture_type_id = capture_type.?,
+                    .capture_type_id = capture_type,
                     .capture_path = checkedCapturePath(checkedCaptureOrigin(context, subject.expr), checkedIfPayloadCase(context, program, if_kind, subject.type_id, union_decl_id, case_name)),
                     .then_body = lowered_bodies.then_body,
                     .else_body = lowered_bodies.else_body,
@@ -17656,6 +17756,30 @@ pub fn Owner(comptime host: anytype) type {
                 .union_decl_id = union_decl_id,
                 .union_name = union_name,
                 .field_type_id = try parseCanonicalType(context, path, program, decl.module_name, type_name),
+            };
+        }
+        /// Non-diagnostic variant for analysis passes (for example ownership
+        /// summaries) that may see the original union type before flow
+        /// narrowing. It returns null instead of emitting when the access
+        /// cannot be proven valid.
+        pub fn typeUnionPayloadFieldQuiet(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            ty: semantic_types.TypeId,
+            field_name: []const u8,
+        ) ?UnionPayloadAccess {
+            if (canonicalTypeKind(context, ty) != .@"union") return null;
+            const union_name = canonicalNominalDeclName(context, program, ty) orelse return null;
+            const union_decl_id = canonicalNominalDeclId(context, ty) orelse return null;
+            const decl = lookupUnionDeclById(context, program, union_decl_id) orelse return null;
+            const union_field = findUnionField(decl.fields, field_name) orelse return null;
+            const type_name = union_field.type_name orelse return null;
+            const field_type_id = parseCanonicalType(context, path, program, decl.module_name, type_name) catch return null;
+            return .{
+                .union_decl_id = union_decl_id,
+                .union_name = union_name,
+                .field_type_id = field_type_id,
             };
         }
         pub fn recordArrowCapture(allocator: std.mem.Allocator, records: *std.ArrayListUnmanaged(LocalBinding), captured: LocalBinding) SemaError!u32 {

@@ -799,6 +799,7 @@ pub const IsTestKind = enum {
     optional_some,
     optional_none,
     union_case,
+    type_union,
 };
 
 pub const UnaryOp = enum {
@@ -865,7 +866,10 @@ pub const Expr = union(enum) {
             .@"try" => |try_expr| try_expr.expr.destroy(allocator),
             .deref => |deref| deref.expr.destroy(allocator),
             .unary => |unary| unary.expr.destroy(allocator),
-            .is_test => |is_test| is_test.subject.destroy(allocator),
+            .is_test => |is_test| {
+                is_test.subject.destroy(allocator);
+                if (is_test.type_name) |type_name| type_name.deinit(allocator);
+            },
             .cast => |cast| {
                 cast.subject.destroy(allocator);
                 cast.target.deinit(allocator);
@@ -1125,6 +1129,7 @@ pub const IsTestExpr = struct {
     case_name: ?[]const u8,
     capture_name: ?[]const u8,
     capture_token: ?lexer.Token = null,
+    type_name: ?TypeName = null,
     token: lexer.Token,
 };
 

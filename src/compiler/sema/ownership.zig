@@ -863,7 +863,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
         const resolveExplicitGenericArgs = host.resolveExplicitGenericArgs;
         const selectSliceViewMethod = host.selectSliceViewMethod;
         const typeStructField = host.typeStructField;
-        const typeUnionPayloadField = host.typeUnionPayloadField;
+        const typeUnionPayloadFieldQuiet = host.typeUnionPayloadFieldQuiet;
 
         /// Canonical ownership classification of a type: whether it carries its
         /// own owned value, and whether it can capture an allocator. The
@@ -1191,7 +1191,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                             break :blk resolved.field_type_id;
                         },
                         .@"union" => {
-                            const resolved = typeUnionPayloadField(context, path, program, current_module, base_ty, field.field, field.field_token) catch break :blk null;
+                            const resolved = typeUnionPayloadFieldQuiet(context, path, program, base_ty, field.field) orelse break :blk null;
                             break :blk resolved.field_type_id;
                         },
                         else => break :blk null,
