@@ -11,44 +11,24 @@
       "link": "/spec.html"
     },
     {
-      "text": "Build",
-      "link": "/build.html"
+      "text": "API reference",
+      "link": "/std-runtime-api.html"
     },
     {
       "text": "Runtime",
       "link": "/runtime.html"
     },
     {
-      "text": "API reference",
-      "link": "/std-runtime-api.html"
+      "text": "Toolchain",
+      "link": "/toolchain.html"
     },
     {
       "text": "Semantics",
       "link": "/semantics.html"
     },
     {
-      "text": "Terminology",
-      "link": "/glossary.html"
-    },
-    {
-      "text": "Concurrency",
-      "link": "/concurrency.html"
-    },
-    {
       "text": "{version} notes",
       "link": "/release-{version}.html"
-    },
-    {
-      "text": "Toolchain",
-      "link": "/toolchain.html"
-    },
-    {
-      "text": "v{version}",
-      "link": "https://github.com/neucine/cyna/releases/tag/v{version}"
-    },
-    {
-      "text": "GitHub",
-      "link": "https://github.com/neucine/cyna"
     }
   ],
   "sidebar": [
