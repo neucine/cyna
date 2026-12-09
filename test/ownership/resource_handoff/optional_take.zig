@@ -11,9 +11,10 @@ test "Array optional index binding detaches slot to none" {
         \\fn main(): i32 {
         \\    var slots = [:]?i32 [none, none];
         \\    slots[0] = 42;
+        \\    const length = slots.len();
         \\    const value = take slots[0];
         \\    if value is n {
-        \\        if slots[0] is none {
+        \\        if slots.len() == length and slots[0] is none {
         \\            return n;
         \\        }
         \\    }

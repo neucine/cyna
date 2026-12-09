@@ -468,6 +468,29 @@ test "bare bang infers error from unannotated direct call local" {
     try expectNamedNative("inferred_bang_unannotated_local", source, 9);
 }
 
+test "bare bang carrier survives a plain copy and generic identity" {
+    const source =
+        \\enum Failure { bad; }
+        \\fn fail(): i32!Failure { throw Failure.bad; }
+        \\fn identity<T>(value: T): T { return value; }
+        \\fn via_copy(): i32! {
+        \\    const first = fail();
+        \\    const second = first;
+        \\    return second!;
+        \\}
+        \\fn via_generic(): i32! {
+        \\    const value = identity(fail());
+        \\    return value!;
+        \\}
+        \\fn main(): i32 {
+        \\    const a = via_copy() catch (code) { yield 4; };
+        \\    const b = via_generic() catch (code) { yield 5; };
+        \\    return a * b;
+        \\}
+    ;
+    try expectNamedNative("inferred_bang_copy_generic", source, 20);
+}
+
 test "bare bang infers nested try in return expressions" {
     const source =
         \\enum Failure { bad; }

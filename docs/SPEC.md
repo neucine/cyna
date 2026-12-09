@@ -1581,6 +1581,15 @@ value; `E` is an enum or a closed union of error enums. A plain `return`
 produces success, and `throw` produces an error. `T!E` and its
 `.ok`/`.err` cases are compiler-internal carriers, not public source syntax.
 
+An inferred local such as `const pending = parse_i32(text);` holds that
+internal carrier until a later `!` or `catch` consumes it. The local can be
+copied and passed through generic code that preserves its type, but the carrier
+type cannot be written on a local or field declaration. Explicit `T!E`
+annotations, `.ok`/`.err` construction, result switches, and result case
+patterns are rejected. An unconsumed carrier retires its failure trace when the
+binding leaves scope. If the success payload is owned, ordinary ownership rules
+apply to every copy and to the eventual `!` or `catch` that consumes it.
+
 The success payload supplies the expected type for contextual literals. A
 function returning `?U!E` uses normal optional construction: it can return a
 `U` value or `none` as a successful optional value. Absence does not become an
@@ -4243,7 +4252,12 @@ optional type `?T`. This includes sparse-storage slots, because indexing `[;]T`
 produces a place with optional-slot semantics. It evaluates to `?T` and updates
 the source place to `none`.
 
-Dense storage indexing does not have this rule. Indexing `[:]T` produces a
+Optional elements inside dense storage do have this rule. Indexing `[:]?T`
+produces a dense element place of type `?T`, so `take dense[i]` extracts the
+occupant, writes `none` into that element, and leaves the dense element in
+place with the same length.
+
+Nonoptional dense elements do not have this rule. Indexing `[:]T` produces a
 dense element place of type `T`, not an optional place, so `take dense[i]` is
 not defined in safe v1.
 
@@ -4265,13 +4279,13 @@ const item = take slots[i];        // slots[i]: ?T -> none
 ```
 
 The core language supports `take` on optional locals, optional struct fields
-rooted at mutable locals, optional places reached through array or `[;]T`
-indexing paths, and the same supported place shapes when reached through
-supported ref roots such as `&?T` and `&[;]T`.
+rooted at mutable locals, optional places reached through fixed-array, `[:]`,
+or `[;]T` indexing paths, and the same supported place shapes when reached
+through supported ref roots such as `&?T`, `&[:]?T`, and `&[;]T`.
 
-The core language does not support `take` on `[:]T` indexing paths. Dense
-storage elements do not have an implicit empty post-state, so removal from
-`[:]T` needs an explicit replacement value or a dedicated removal API rather
+The core language does not support `take` on nonoptional `[:]T` elements.
+Those dense storage elements do not have an implicit empty post-state, so
+removal needs an explicit replacement value or a dedicated removal API rather
 than `take`.
 
 `take` is ownership-removing. After `take place`, the source place is treated

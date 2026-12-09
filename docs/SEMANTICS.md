@@ -817,8 +817,12 @@ This gives a small proof-friendly rule:
 In particular:
 
 - `take sparse[i]` is allowed because a `[;]T` slot has optional-slot semantics
-- `take dense[i]` for `dense: [:]T` is not part of safe v1 because a dense
-  element place has type `T` and no language-defined empty post-state
+- `take dense[i]` for `dense: [:]?T` is allowed because the dense element place
+  has type `?T` and can be rewritten to `none` without removing the element or
+  changing the dense length
+- `take dense[i]` for `dense: [:]T` is not part of safe v1 because a
+  nonoptional dense element place has type `T` and no language-defined empty
+  post-state
 
 That is enough to explain removal without introducing container-specific
 ownership magic.
@@ -1141,8 +1145,9 @@ If it does hold, then:
 In v1 this means:
 
 - optional places `?T` support `take`
+- optional elements inside dense storage `[:]?T[i]` support `take`
 - sparse slots `[;]T[i]` support `take`
-- dense element places `[:]T[i]` do not support `take`
+- nonoptional dense element places `[:]T[i]` do not support `take`
 
 One useful rule schema is:
 
@@ -1795,9 +1800,10 @@ The most important current findings are:
   non-uniformity is not "union payloads vs everything else" but the broader
   conservative boundary around ordinary projected ownership handoff.
 
-- sparse detach behavior is substantially aligned with the document. Sparse
-  indexing is treated as optional-slot shaped for `take`, while dense indexing
-  is not detachable and therefore fails the optional-place requirement.
+- detach behavior is aligned with the document. Sparse indexing and optional
+  dense elements are optional-slot shaped for `take`; taking an optional dense
+  element clears that element to `none` without changing the dense length.
+  Nonoptional dense elements remain nondetachable.
 
 - the escape side of the model remains useful for explicit borrowed/view
   projections and projected struct-field bindings. Other plain projected owned
@@ -1810,7 +1816,7 @@ These findings should currently be classified as:
 - conservative safe-v1 rule for projected ownership handoff: direct projected
   access is rejected at owning sinks; stable owned struct fields may be named
   by `const` without creating a new owner
-- partial alignment for sparse-vs-dense `take`
+- `take` place-kind alignment for sparse slots and optional dense elements
 - internal representation note for places where the document names
   `borrowed_projection`: that classification is for explicit non-owning
   projection flows, not implicit plain projected ownership handoff
