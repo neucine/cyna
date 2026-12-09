@@ -143,4 +143,31 @@ pub const negatives = [_]struct {
         \\fn main(): i32 { return 0; }
         ,
     },
+    .{
+        .name = "type_union_is_requires_known_variant",
+        .source =
+        \\struct First { value: i32; }
+        \\struct Second { value: i32; }
+        \\union Choice = First | Second;
+        \\fn main(): i32 {
+        \\    const choice: Choice = First { value: 1 };
+        \\    if choice is Missing { return 1; }
+        \\    return 0;
+        \\}
+        ,
+    },
+    .{
+        .name = "type_union_is_rejects_named_union",
+        .source =
+        \\union Token {
+        \\    ident: string;
+        \\    eof;
+        \\}
+        \\fn main(): i32 {
+        \\    const token: Token = .eof;
+        \\    if token is Token { return 1; }
+        \\    return 0;
+        \\}
+        ,
+    },
 };

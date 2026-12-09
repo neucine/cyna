@@ -3470,6 +3470,11 @@ const Parser = struct {
             var case_name: ?[]const u8 = null;
             var capture_name: ?[]const u8 = null;
             var capture_token: ?lexer.Token = null;
+            var type_name: ?ast.TypeName = null;
+            var type_name_owned = false;
+            errdefer if (type_name_owned) {
+                if (type_name) |ty| ty.deinit(self.allocator);
+            };
             if (self.match(.keyword_none)) {
                 kind = .optional_none;
             } else if (self.match(.dot)) {
@@ -3481,6 +3486,16 @@ const Parser = struct {
                     capture_name = capture.lexeme;
                     capture_token = capture;
                     _ = try self.expect(.r_paren, "expected `)` after union capture");
+                }
+            } else if (self.isTypeUnionPatternStart()) {
+                kind = .type_union;
+                type_name = try self.parseTypeName("expected type-union variant type");
+                type_name_owned = true;
+                if (self.match(.l_paren)) {
+                    const capture = try self.expect(.identifier, "expected capture name in `is Type(name)`");
+                    capture_name = capture.lexeme;
+                    capture_token = capture;
+                    _ = try self.expect(.r_paren, "expected `)` after type-union capture");
                 }
             } else {
                 const capture = try self.expect(.identifier, "expected capture name or `none` after `is`");
@@ -3495,12 +3510,23 @@ const Parser = struct {
                 .case_name = case_name,
                 .capture_name = capture_name,
                 .capture_token = capture_token,
+                .type_name = type_name,
                 .token = token,
             } };
+            type_name_owned = false;
             expr = parent;
         }
 
         return expr;
+    }
+
+    fn isTypeUnionPatternStart(self: *const Parser) bool {
+        const token = self.tokens[self.index];
+        return switch (token.tag) {
+            .identifier => isTypeLikeName(token.lexeme) or self.isKnownTypePathRoot(token.lexeme),
+            .l_bracket, .l_paren, .amp, .caret, .star, .star_star, .question => true,
+            else => false,
+        };
     }
 
     fn parseMembership(self: *Parser) ParseError!*ast.Expr {

@@ -1890,6 +1890,96 @@ test "type union fallible projection returns none on mismatch" {
     try expectNamedNative("type_union_as_projection_fallible", source, 42);
 }
 
+test "type union is narrows with a captured payload" {
+    const source =
+        \\struct KeyEvent {
+        \\    code: i32;
+        \\}
+        \\
+        \\struct MouseEvent {
+        \\    x: i32;
+        \\}
+        \\
+        \\union Event = KeyEvent | MouseEvent;
+        \\
+        \\fn score(event: Event): i32 {
+        \\    if event is KeyEvent(key) {
+        \\        return key.code;
+        \\    }
+        \\    return 0;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return score(KeyEvent {
+        \\        code: 42,
+        \\    });
+        \\}
+    ;
+
+    try expectNamedNative("type_union_is_capture", source, 42);
+}
+
+test "type union is narrows a local subject without a capture" {
+    const source =
+        \\struct KeyEvent {
+        \\    code: i32;
+        \\}
+        \\
+        \\struct MouseEvent {
+        \\    x: i32;
+        \\}
+        \\
+        \\union Event = KeyEvent | MouseEvent;
+        \\
+        \\fn score(event: Event): i32 {
+        \\    if event is KeyEvent {
+        \\        return event.code;
+        \\    }
+        \\    if event is MouseEvent {
+        \\        return event.x;
+        \\    }
+        \\    return 0;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return score(MouseEvent {
+        \\        x: 42,
+        \\    });
+        \\}
+    ;
+
+    try expectNamedNative("type_union_is_local_narrow", source, 42);
+}
+
+test "type union is evaluates to bool in expression position" {
+    const source =
+        \\struct KeyEvent {
+        \\    code: i32;
+        \\}
+        \\
+        \\struct MouseEvent {
+        \\    x: i32;
+        \\}
+        \\
+        \\union Event = KeyEvent | MouseEvent;
+        \\
+        \\fn is_key(event: Event): bool {
+        \\    return event is KeyEvent;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    if is_key(KeyEvent {
+        \\        code: 42,
+        \\    }) {
+        \\        return 42;
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try expectNamedNative("type_union_is_bool_expr", source, 42);
+}
+
 test "type union rejects duplicate effective variants" {
     const source =
         \\union Bad = i32 | i32;
