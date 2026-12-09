@@ -5,6 +5,7 @@ This repository contains the canonical language contract and public documentatio
 - [Specification](SPEC.md): normative language rules.
 - [Terminology](GLOSSARY.md): canonical names for language and ownership concepts.
 - [Semantics](SEMANTICS.md): core invariants and the canonical ownership and place model.
+- [Checked ownership core](OWNERSHIP_PROOF.md): what a machine-checked proof establishes about the ownership rules, and what it does not.
 - [Guide](GUIDE.md) and [cheatsheet](CHEATSHEET.md): supported patterns and examples.
 - [Build](BUILD.md), [runtime](RUNTIME.md), and [toolchain](TOOLCHAIN.md): current toolchain. Build covers package commands, manifests, and dependencies; the spec covers import rules.
 - [Compiler contract](COMPILER_CONTRACT.md): builtins, intrinsics, runtime symbols, and the `std` boundary.

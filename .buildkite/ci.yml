@@ -1,4 +1,11 @@
 steps:
+  - label: ":lean: Check ownership proof"
+    key: ownership-proof
+    if: 'build.tag == null'
+    command: .buildkite/scripts/check-ownership-proof.sh
+    agents:
+      queue: macos-local
+
   - label: ":mac: Fast compiler checks"
     key: fast-macos
     if: 'build.tag == null && build.branch !~ /^release\/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/'
