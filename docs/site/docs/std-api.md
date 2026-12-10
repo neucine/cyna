@@ -726,6 +726,12 @@ fn push(self: &List<T>, value: T): void
 fn pop(self: &List<T>): T
 ```
 
+##### `List.pop_optional`
+
+```cyna
+fn pop_optional(self: &List<T>): ?T
+```
+
 ##### `List.get_mut`
 
 ```cyna
@@ -1107,6 +1113,12 @@ fn is_empty(self: &const Map<K, V>): bool
 
 ```cyna
 fn clear(self: &Map<K, V>): void
+```
+
+##### `Map.find_index`
+
+```cyna
+fn find_index(self: &const Map<K, V>, key: K): ?usize
 ```
 
 ##### `Map.contains`

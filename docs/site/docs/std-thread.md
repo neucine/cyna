@@ -2,7 +2,8 @@
 
 `std.thread` provides hosted worker threads and structured task groups.
 
-Available on macOS arm64 and Linux x86-64.
+Available on macOS arm64, Linux arm64, and Linux x86-64. Native behavior is
+verified on macOS arm64.
 
 ```cyna
 import { TaskGroup, TaskStatus, Thread, ThreadError } from std.thread;

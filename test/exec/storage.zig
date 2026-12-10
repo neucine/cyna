@@ -675,6 +675,46 @@ test "containers report empty state and maps remove by key" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "container_empty_and_map_remove", "native_container_empty_and_map_remove.cy", source, 42);
 }
 
+test "containers expose optional lookup and extraction without cloning" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values: List<i32> = list<i32>();
+        \\    if values.pop_optional() is item {
+        \\        return item;
+        \\    }
+        \\    values.push(40);
+        \\    values.push(2);
+        \\    var total = 0;
+        \\    const first: &i32 = values.get_mut(0);
+        \\    total = first;
+        \\    total = total + values[1];
+        \\
+        \\    var scores: Map<string, i32> = map<string, i32>();
+        \\    scores["missing"] = 0;
+        \\    const ignored = scores.remove("missing");
+        \\    if scores.find_index("missing") is idx {
+        \\        return idx as i32;
+        \\    }
+        \\    scores["answer"] = total;
+        \\    if scores.find_index("answer") is idx {
+        \\        if &scores.slots[idx] is entry {
+        \\            return entry.value;
+        \\        }
+        \\        return 2;
+        \\    }
+        \\    return 3;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(
+        std.testing.allocator,
+        "container_optional_access",
+        "native_container_optional_access.cy",
+        source,
+        42,
+    );
+}
+
 test "map remove releases an owned key and returns an owned value" {
     const source =
         \\fn main(): i32 {

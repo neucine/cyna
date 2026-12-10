@@ -3,7 +3,8 @@
 `std.time` provides elapsed durations, monotonic and wall-clock instants, and
 blocking sleeps.
 
-Available on macOS arm64, Linux x86-64, and Windows x86-64.
+Available on macOS arm64, Linux arm64, Linux x86-64, and Windows x86-64.
+Native behavior is verified on macOS arm64.
 
 ```cyna
 import std.time;

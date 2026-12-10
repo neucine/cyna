@@ -228,3 +228,33 @@ test "slice swap traps either out-of-bounds index" {
     ;
     try helpers.expectNativeFailure(std.testing.allocator, "slice_swap_left_oob.cy", left_out_of_bounds);
 }
+
+test "slice copy_into reports an undersized destination without partial writes" {
+    const source =
+        \\import std.slice;
+        \\import { CopyError } from std.slice;
+        \\fn main(): i32 {
+        \\    var dest: [4]u8 = [0, 0, 0, 0];
+        \\    slice.copy_into(dest[..], "abc".bytes()) catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    if dest[0] != 97 or dest[1] != 98 or dest[2] != 99 or dest[3] != 0 {
+        \\        return 2;
+        \\    }
+        \\    var exact: [3]u8 = [0, 0, 0];
+        \\    slice.copy_into(exact[..], "xyz".bytes()) catch (problem) {
+        \\        return 3;
+        \\    };
+        \\    if exact[0] != 120 or exact[1] != 121 or exact[2] != 122 { return 4; }
+        \\    var short: [2]u8 = [7, 8];
+        \\    slice.copy_into(short[..], "abc".bytes()) catch (problem) {
+        \\        if problem != CopyError.destination_too_small { return 5; }
+        \\        if short[0] != 7 or short[1] != 8 { return 6; }
+        \\        return 0;
+        \\    };
+        \\    return 7;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "slice_copy_into.cy", source, 0);
+}

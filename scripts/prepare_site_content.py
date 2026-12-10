@@ -30,6 +30,7 @@ DOC_PAGES = {
     "BUILD": "build",
     "TOOLCHAIN": "toolchain",
     "GLOSSARY": "glossary",
+    "FORMATS": "formats",
 }
 
 API_PAGES = {

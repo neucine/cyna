@@ -407,13 +407,14 @@ dropped, returned as owned values, or used to replace `box.items`. Use
 var x: ?i32 = 42;
 const old = take x;          // old: ?i32, x becomes none
 
+const slot = take dense[i];  // dense[i] is ?T; clears element, keeps length
 const item = take slots[i];  // [;]T slot behaves like ?T
 ```
 
 Cyna style:
 
 ```text
-take optional field/local/sparse slot
+take optional field/local/optional dense element/sparse slot
                extract occupant and write none
 list last item use ls.pop(), not take ls[i]
 slot-map item  use slots.remove(key), not take slots[key]
@@ -568,6 +569,11 @@ then multiplies. `flush()!;` handles a `void` success in statement position.
 An ordinary `catch (code) { ... }` block handles an error locally; `yield`
 supplies the catch expression's value. For one fallback expression, write
 `call() catch (code) => fallback(code)`.
+
+An inferred local, such as `const pending = parse_i32(text);`, keeps the
+compiler-internal `T!E` carrier until `!` or `catch` consumes it. You can copy
+the local or pass it through generic code, but you cannot write `T!E` as a
+local or field type, and explicit `.ok`/`.err` result values are rejected.
 
 Named union construction, checked projection, and narrowing:
 

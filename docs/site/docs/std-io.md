@@ -91,6 +91,19 @@ while input remains.
 `read` until the destination is full. End of input first reports
 `unexpected_eof`; bytes delivered before the failure remain in the destination.
 
+These helpers preserve progress before reporting a later failure. `read_exact`
+leaves the filled prefix in the destination. `write_all` may have delivered a
+prefix before a write fails, and that prefix is not rolled back.
+`read_to_end` reaches its limit by reading one extra byte; that probe byte is
+consumed from the reader, and the started list is discarded when the call
+fails. Retry from a caller-owned stream only when that partial progress is
+acceptable.
+
+The builtin `print`, `println`, `eprint`, `eprintln`, `write_string` and
+`write_line` helpers are terminal on stream failure: a failed write, zero
+progress, or failed flush triggers a language failure. Use a `Writer` or a
+buffered writer when the caller must receive and handle delivery errors.
+
 Both buffered constructors take ownership of the inner stream and the buffer.
 Passing zero capacity reports `IoError.invalid_buffer_size`.
 
@@ -144,6 +157,8 @@ that delivery must be checked.
 the caller then owns any later flush or close step for that stream. Returning a
 `BufferedReader` fails with `buffered_data` if unread bytes remain. Returning a
 `BufferedWriter` drains pending bytes but does not flush the inner writer.
+The wrapper is consumed even when `into_inner` fails, so its buffer and owned
+inner stream cannot be recovered for a retry.
 Cyna has no user-defined hidden destructors, so dropping a wrapper releases
 buffer memory without a final flush. Call `flush` before an early exit.
 

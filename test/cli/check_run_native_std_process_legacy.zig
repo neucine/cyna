@@ -89,20 +89,20 @@ test "native std.process command output releases owned boundary copies" {
         \\        .arg(arg)
         \\        .stdout(Stdio.piped)
         \\        .stderr(Stdio.piped)
-        \\        .output()!;
+        \\        .run_with_output()!;
         \\    if out.status.success == false {
         \\        drop out;
         \\        drop arg;
         \\        drop program;
         \\        return 1;
         \\    }
-        \\    if out.stdout.bytes().len() != 9 {
+        \\    if out.stdout[..].len() != 9 {
         \\        drop out;
         \\        drop arg;
         \\        drop program;
         \\        return 2;
         \\    }
-        \\    if out.stdout.bytes()[0] != 115 or out.stdout.bytes()[8] != 10 {
+        \\    if out.stdout[..][0] != 115 or out.stdout[..][8] != 10 {
         \\        drop out;
         \\        drop arg;
         \\        drop program;

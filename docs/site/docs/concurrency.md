@@ -9,11 +9,14 @@ and gaps are summarized in [STATUS.md](status.md).
 
 ## Availability and execution boundaries
 
-`std.thread` and `std.sync` currently ship for `aarch64-apple-darwin`.
-Their target scope is recorded in `STATUS.md`; selecting a target without those
-modules is rejected during import resolution. Freestanding concurrency requires
-a separate board and runtime contract. `volatile` access is not thread
-synchronization.
+`std.thread` is admitted by the package manifest for `aarch64-apple-darwin`,
+`aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`; `std.sync` also
+admits `x86_64-pc-windows-gnu`. Manifest admission is separate from build and
+link support, native verification and published archives. This checkout
+verifies native execution on `aarch64-apple-darwin` only. Selecting a target
+outside a module's manifest set is rejected during import resolution.
+Freestanding concurrency requires a separate board and runtime contract.
+`volatile` access is not thread synchronization.
 
 A call to `std.thread.spawn`, `TaskGroup.spawn`, `TaskGroup.spawn_context`, or
 `TaskContext.spawn` starts independently progressing work. The compiler checks

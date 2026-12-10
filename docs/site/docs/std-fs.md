@@ -146,6 +146,11 @@ fs.write("image-copy.bin", bytes[..])!;
 | `copy` | `fn copy(from: string, to: string, if_exists: CopyIfExists = CopyIfExists.error): u64 ! FsError` | Copies one regular file and returns the byte count. |
 | `rename` | `fn rename(from: string, to: string): void ! FsError` | Moves a file, directory, or symbolic link to a new path on the same filesystem. Replaces a destination file, but rejects an existing destination directory. |
 
+`exists` returns `false` only for a missing path. Permission, invalid-path and
+host I/O failures remain errors. If the host reports an existing-path status
+for the access probe, `exists` reports `FsError.already_exists` rather than
+guessing a boolean.
+
 `remove` acts on the directory entry itself. A symbolic link is removed without
 removing its target. Use `remove_dir` for a directory. The function does not check
 `exists` first, so a missing path is reported from the removal operation.

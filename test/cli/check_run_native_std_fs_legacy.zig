@@ -220,7 +220,7 @@ test "hosted std.fs whole-file reads return runtime-owned data" {
 
     const text_body = source[text_start..bytes_start];
     const bytes_body = source[bytes_start..write_start];
-    try std.testing.expect(std.mem.indexOf(u8, text_body, "cyna_runtime_string_new_uninit(size)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text_body, "cyna_rt_string_new_uninit(size)") != null);
     try std.testing.expect(std.mem.indexOf(u8, text_body, "cyna_std_fs_result_string_ok(value)") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes_body, "cyna_new_bytes_dense(size)") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes_body, "cyna_std_fs_result_bytes_ok(dense)") != null);
