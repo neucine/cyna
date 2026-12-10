@@ -100,6 +100,7 @@ pub fn testCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, option
     defer target.deinit(allocator);
 
     var package_program = try loader.loadProgramWithOptions(allocator, target.source_path, .{
+        .allow_test_root = true,
         .diagnostic_context = diagnostic_context,
         .session = &session,
     });

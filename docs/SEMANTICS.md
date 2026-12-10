@@ -1103,6 +1103,28 @@ if `g` has an owned type and the read is not an explicit supported duplication
 operation, `take`, alias borrow, or view borrow, the binding is rejected as
 attempted projected handoff.
 
+### Capture Rule
+
+An `is` capture binding is an immutable owning snapshot scoped to the matching
+branch. Its value behavior follows the captured type:
+
+- a plain payload is copied by value;
+- a shared payload uses its shared-value copy behavior;
+- an owned payload is copied to an independent owner, including owned
+  containers and their backing storage.
+
+The tested subject is not moved or detached by a successful capture. Its root
+and through-root owned fields remain available under the ordinary ownership
+rules, and the subject cleans up independently from the capture. A failed test
+creates no capture binding and does not change the subject. At a branch join,
+the capture ends with the branch scope while the source keeps its original
+lifetime.
+
+When the tested expression is a temporary, the matching payload may be
+transferred into the capture and the temporary's duplicate cleanup suppressed.
+Capture is owning-mode syntax, not borrow formation. Use `&` where an explicit
+borrow is accepted.
+
 ### Explicit Borrow Rule
 
 If a context requests borrow formation from place `p`, such as:

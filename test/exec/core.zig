@@ -24,6 +24,35 @@ test "std.math covers scalar engine math and rounded narrowing" {
     , 42);
 }
 
+test "std.math preserves IEEE special values" {
+    try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "std_math_special_values.cy",
+        \\import std.math;
+        \\fn main(): i32 {
+        \\    const inf = math.exp<f64>(1000.0);
+        \\    if inf <= 100.0 { return 3; }
+        \\    const neg_inf = math.log<f64>(0.0);
+        \\    if neg_inf != 0.0 - inf { return 1; }
+        \\    const nan = math.log<f64>(-1.0);
+        \\    if nan == nan { return 2; }
+        \\    if math.log<f64>(1.0) != 0.0 { return 4; }
+        \\    if math.exp<f64>(neg_inf) != 0.0 { return 5; }
+        \\    if math.exp<f64>(nan) == math.exp<f64>(nan) { return 6; }
+        \\    if math.pow<f64>(-1.0, 0.5) == math.pow<f64>(-1.0, 0.5) { return 7; }
+        \\    if math.sqrt<f64>(-1.0) == math.sqrt<f64>(-1.0) { return 8; }
+        \\    const inf32 = math.exp<f32>(1000.0 as f32);
+        \\    if inf32 <= (100.0 as f32) { return 11; }
+        \\    const neg_inf32 = math.log<f32>(0.0 as f32);
+        \\    if neg_inf32 != (0.0 as f32) - inf32 { return 9; }
+        \\    const nan32 = math.log<f32>(-1.0 as f32);
+        \\    if nan32 == nan32 { return 10; }
+        \\    if math.log<f32>(1.0 as f32) != (0.0 as f32) { return 12; }
+        \\    if math.to_f32_rounded(nan) is value { return 13; }
+        \\    if math.to_f32_rounded(inf) is value { return 14; }
+        \\    return 42;
+        \\}
+    , 42);
+}
+
 test "result-returning main uses success and failure exit statuses" {
     try std.testing.expectEqual(@as(i64, 0), try test_exec.runNativeSourceExitCode(std.testing.allocator, "result_main_success.cy",
         \\enum Failure { bad; }

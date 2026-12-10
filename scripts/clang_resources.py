@@ -7,15 +7,22 @@ from pathlib import Path
 
 
 def stage_clang_resource_headers(clang: Path, llvm_root: Path) -> Path:
-    result = subprocess.run(
+    source_result = subprocess.run(
         [str(clang), "-print-resource-dir"], check=True, capture_output=True, text=True
     )
-    resource_dir = Path(result.stdout.strip()).resolve()
-    source = resource_dir / "include"
+    source_resource_dir = Path(source_result.stdout.strip()).resolve()
+    source = source_resource_dir / "include"
     for header in ("stdbool.h", "stdint.h", "stdatomic.h"):
         if not (source / header).is_file():
             raise RuntimeError(f"Clang resource header missing: {source / header}")
-    destination = llvm_root / "lib" / "clang" / resource_dir.name / "include"
+    destination_result = subprocess.run(
+        [str(llvm_root / "bin" / "clang"), "-print-resource-dir"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    destination_resource_name = Path(destination_result.stdout.strip()).name
+    destination = llvm_root / "lib" / "clang" / destination_resource_name / "include"
     shutil.copytree(source, destination, dirs_exist_ok=True)
     return destination
 

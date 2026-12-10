@@ -1481,6 +1481,20 @@ if user is u {
 }
 ```
 
+The capture binding is an owning snapshot for the branch. Scalars and shared
+values use their ordinary copy behavior. An owned payload is copied into an
+independent value, including owned containers and their backing storage. A
+successful capture does not move, detach, or invalidate the original subject.
+The source keeps its own value and cleanup; the capture cleans up when its
+branch scope ends. A failed test creates no capture binding and leaves the
+source unchanged. Repeated captures of the same subject therefore make
+independent snapshots.
+
+If the tested expression is a temporary, the successful payload may be handed
+to the capture instead of copied, and the temporary's duplicate cleanup is
+suppressed. Capture syntax does not create a borrow. Use an explicit borrow
+such as `&value` where the intended operation accepts a borrowed value.
+
 For type unions, checked projection uses `as`:
 
 ```cyna
@@ -6743,8 +6757,8 @@ Standard-library availability in the current repository:
 | `std.path` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
 | `std.time` | Implemented, constrained | hosted; manifest lists macOS arm64, Linux x86-64, and Windows x86-64; native behavior verified on macOS arm64 |
 | `std.process` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
-| `std.thread` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
-| `std.sync` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
+| `std.thread` | Implemented, constrained | hosted; package manifest admits macOS arm64, Linux arm64 and Linux x86-64; native behavior verified on macOS arm64 |
+| `std.sync` | Implemented, constrained | hosted; package manifest admits macOS arm64, Linux arm64, Linux x86-64 and Windows x86-64; native behavior verified on macOS arm64, with Windows x86-64 ABI checks passing |
 | `std.string` | Reserved / planned | no shipped module yet; `string.chars()` is a built-in type method supplied by the prelude |
 | `std.c` | Reserved / planned | no shipped module yet |
 
