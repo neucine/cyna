@@ -1117,17 +1117,13 @@ fn resolveDependencyPackageRootWithHome(
     dependency_version: ?[]const u8,
     diagnostic_context: diagnostics.Context,
 ) ![]const u8 {
+    _ = diagnostic_context;
+
     if (dependency_path) |path| {
         const local_root = try resolvePathAgainstRoot(allocator, manifest_root_dir, path);
         errdefer allocator.free(local_root);
 
         if (pathExists(local_root)) {
-            if (home) |home_dir| {
-                if (try resolveInstalledPackageRootForLocalDependency(allocator, home_dir, local_root, dependency_name, dependency_version, diagnostic_context)) |installed_root| {
-                    allocator.free(local_root);
-                    return installed_root;
-                }
-            }
             return local_root;
         }
 
@@ -1148,35 +1144,6 @@ fn resolveDependencyPackageRootWithHome(
     }
 
     return error.FileNotFound;
-}
-
-fn resolveInstalledPackageRootForLocalDependency(
-    allocator: std.mem.Allocator,
-    home: []const u8,
-    local_root: []const u8,
-    dependency_name: []const u8,
-    dependency_version: ?[]const u8,
-    diagnostic_context: diagnostics.Context,
-) !?[]const u8 {
-    if (dependency_version) |version| {
-        return resolveInstalledPackageRootExact(allocator, home, dependency_name, version);
-    }
-
-    const manifest_path = (try findPackageManifestPath(allocator, local_root)) orelse return null;
-    defer allocator.free(manifest_path);
-
-    var identity = try parsePackageIdentity(allocator, manifest_path, diagnostic_context);
-    defer identity.deinit(allocator);
-    const name = identity.name orelse return null;
-    const version = identity.version orelse return null;
-
-    const installed_root = try installedPackageRootPath(allocator, home, name, version);
-    errdefer allocator.free(installed_root);
-    if (!pathExists(installed_root)) {
-        allocator.free(installed_root);
-        return null;
-    }
-    return installed_root;
 }
 
 fn resolveInstalledPackageRootByDependencyName(allocator: std.mem.Allocator, home: []const u8, dependency_name: []const u8, dependency_version: ?[]const u8) !?[]const u8 {
@@ -1541,11 +1508,12 @@ test "discover package source root reads installed manifest" {
     try std.testing.expect(std.mem.endsWith(u8, source_root, "/util/pkg") or std.mem.endsWith(u8, source_root, "\\util\\pkg"));
 }
 
-test "loader prefers installed package root when local dependency is installed" {
+test "loader prefers existing local path over installed exact-version package" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     try compat.dirMakePath(tmp.dir, "home/.cyna/packages/util/0.1.0/src");
+    try compat.dirMakePath(tmp.dir, "app");
     try compat.dirMakePath(tmp.dir, "util/src");
     try compat.dirWriteFile(tmp.dir, .{
         .sub_path = "util/cyna.toml",
@@ -1566,13 +1534,14 @@ test "loader prefers installed package root when local dependency is installed" 
 
     const home = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "home");
     defer std.testing.allocator.free(home);
-    const local_root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "util");
-    defer std.testing.allocator.free(local_root);
+    const app_root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app");
+    defer std.testing.allocator.free(app_root);
 
-    const installed_root = (try resolveInstalledPackageRootForLocalDependency(std.testing.allocator, home, local_root, "util", null, diagnostics.Context.discarded())).?;
-    defer std.testing.allocator.free(installed_root);
+    const resolved = try resolveDependencyPackageRootWithHome(std.testing.allocator, home, app_root, "util", "../util", "0.1.0", diagnostics.Context.discarded());
+    defer std.testing.allocator.free(resolved);
 
-    try std.testing.expect(std.mem.endsWith(u8, installed_root, "/home/.cyna/packages/util/0.1.0") or std.mem.endsWith(u8, installed_root, "\\home\\.cyna\\packages\\util\\0.1.0"));
+    try std.testing.expect(std.mem.endsWith(u8, resolved, "/util") or std.mem.endsWith(u8, resolved, "\\util"));
+    try std.testing.expect(std.mem.indexOf(u8, resolved, ".cyna") == null);
 }
 
 test "loader falls back to uniquely installed package when local dependency path is missing" {
