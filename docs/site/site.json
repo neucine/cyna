@@ -2,7 +2,7 @@
   "name": "cyna",
   "title": "cyna",
   "description": "A C-compatible systems programming language focused on explicit memory, predictable cleanup, and strong value semantics.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "repo": "https://github.com/neucine/cyna",
   "docs": "docs",
   "nav": [
