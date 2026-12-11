@@ -298,4 +298,5 @@ test "prefix try fails compilation" {
     }
     try std.testing.expect(result.term.exited != 0);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "error[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "prefix `try` is no longer supported; write `value!` after the fallible expression") != null);
 }

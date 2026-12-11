@@ -31,6 +31,15 @@ fn load(path: string): string!LoadError {
 The prefix form `try read_text(path)` no longer compiles. The postfix `!`
 keeps the error in the function's `T!E` result.
 
+## What the compiler reports
+
+The command line names the removed spelling and the replacement:
+
+```text
+error[E-parse_syntax]: `as!` is no longer supported; write `value as~ Type`
+error[E-parse_syntax]: prefix `try` is no longer supported; write `value!` after the fallible expression
+```
+
 ## Rename standard-library calls
 
 | Old call | 1.0 call |
@@ -72,6 +81,9 @@ project. The 1.0 package and import name is `tensor`.
 V1 resolves exact versions only. Replace ranges, `latest` and wildcards with
 an exact version.
 
+`manifest_version` is optional and defaults to `1`. You do not need to add it
+to an existing manifest; `cyna install` rewrites only `cyna.lock`.
+
 ```toml
 manifest_version = 1
 
@@ -103,6 +115,19 @@ version = "1.2.3"
 An older lock file without `lock_version` is read as version 1 and is
 rewritten by the next `cyna install`.
 
+## Targets and modules
+
+V1 promises two stable hosted targets: native macOS arm64 and native Linux
+x86_64. `cyna build` can emit cross-target and freestanding artifacts, but
+`cyna run` and `cyna test` execute only on a supported native host. Other
+targets are preview or experimental and do not inherit the stable hosted-std
+promise.
+
+The stable std split is core plus hosted modules. Core modules work on the
+supported freestanding rows. Hosted modules such as `std.fs`, `std.process`,
+`std.time` and `std.thread` require a supported hosted target. Preview modules
+may change or be removed without a source-compatibility promise.
+
 ## Check the result
 
 On a supported native host, run:
@@ -118,3 +143,14 @@ use `cyna build` with the target named in the manifest or build options.
 The full catalog of removed spellings and evidence is maintained in the
 project's v1 migration catalog. V1 does not use a general source rewriter:
 the compiler diagnostics and this guide are the supported migration path.
+
+## What v1 does not promise
+
+- 0.x source is not promised to compile unchanged. This guide is the
+  supported upgrade path.
+- There is no native Cyna object, library or runtime ABI. Rebuild native Cyna
+  artifacts when the compiler distribution changes.
+- Dependency versions must be exact. Ranges, `latest` and wildcards are not
+  resolver features.
+- Human diagnostic wording, formatter byte output, compiler caches and
+  internal intermediate representations are not stable.

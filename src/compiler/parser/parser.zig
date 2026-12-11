@@ -3731,6 +3731,11 @@ const Parser = struct {
     }
 
     fn parseUnary(self: *Parser) ParseError!*ast.Expr {
+        if (self.check(.identifier) and std.mem.eql(u8, self.peek().lexeme, "try")) {
+            try self.diagnostic_context.emitToken(self.path, self.peek(), "prefix `try` is no longer supported; write `value!` after the fallible expression", .{});
+            return ParseError.ParseFailed;
+        }
+
         if (self.match(.tilde)) {
             const expr = try self.parseUnary();
             const parent = try self.allocator.create(ast.Expr);
