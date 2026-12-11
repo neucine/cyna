@@ -236,7 +236,21 @@ pub fn main(init: std.process.Init) !void {
             try diagnostic_context.emitPath(split.path orelse ".", "install does not accept extra options yet");
             return error.UnknownOption;
         }
-        try installCommand(allocator, split.path, diagnostic_context);
+        installCommand(allocator, split.path, diagnostic_context) catch |err| {
+            if (isReportedCommandFailure(err)) {
+                process_exit_code = 1;
+                return;
+            }
+            if (printInternalErrorTrace(allocator, &diagnostic_sink, &diagnostics_rendered, err)) {
+                process_exit_code = 1;
+                return;
+            }
+            if (diagnostic_sink.records.items.len != 0) {
+                process_exit_code = 1;
+                return;
+            }
+            return err;
+        };
         return;
     }
 
