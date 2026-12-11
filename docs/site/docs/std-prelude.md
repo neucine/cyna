@@ -113,11 +113,16 @@ formatted text, and byte slices for arbitrary binary data.
 | `reserve` | `fn reserve(self: &List<T>, capacity: usize): void` | Grows capacity without adding elements. |
 | `push` | `fn push(self: &List<T>, value: T): void` | Appends one element. |
 | `pop` | `fn pop(self: &List<T>): T` | Removes and returns the last element. |
+| `pop_optional` | `fn pop_optional(self: &List<T>): ?T` | Removes and returns the last element, or `none` when the list is empty. |
 | `get_mut` | `fn get_mut(self: &List<T>, index: usize): &T` | Borrows one element for mutation. |
 | `view` | `fn view(self: &const List<T>): []const T` | Borrows all elements as a read-only slice. |
 | `view_mut` | `fn view_mut(self: &List<T>): []T` | Borrows all elements as a mutable slice. |
 | `index` | `fn index(self: &const List<T>, index: usize): &const T` | Index syntax for reading. |
 | `index_set` | `fn index_set(self: &List<T>, index: usize, value: T): void` | Index syntax for assignment. |
+
+`List.pop` requires a non-empty list and traps otherwise. Use `pop_optional`
+when emptiness is part of the caller's contract. `get_mut`, `index`, and
+`index_set` require a valid index.
 
 ### `Set<T>`
 
@@ -138,6 +143,7 @@ formatted text, and byte slices for arbitrary binary data.
 | `is_empty` | `fn is_empty(self: &const Map<K, V>): bool` | Reports whether the map has no entries. |
 | `clear` | `fn clear(self: &Map<K, V>): void` | Removes all entries. |
 | `contains` | `fn contains(self: &const Map<K, V>, key: K): bool` | Checks whether a key exists. |
+| `find_index` | `fn find_index(self: &const Map<K, V>, key: K): ?usize` | Returns the slot position, or `none` when the key is absent. |
 | `keys` | `fn keys(self: &const Map<K, V>): MapKeys<K, V>` | Returns keys in iteration order. |
 | `values` | `fn values(self: &const Map<K, V>): MapValues<K, V>` | Returns values in iteration order. |
 | `index` | `fn index(self: &const Map<K, V>, key: K): V` | Returns a value by key. |
@@ -146,7 +152,12 @@ formatted text, and byte slices for arbitrary binary data.
 
 `Map.keys()` and `Map.values()` expose copies, not references into storage.
 `Map.remove` releases the stored key and returns the value, so it can be used
-for owned keys and values.
+for owned keys and values. `Map.index` returns a value copy. For borrowed
+access without copying, use `find_index` and read the matching slot entry
+through `&map.slots[index]`; `find_index` itself returns only the slot
+position. `Map.index` requires a present key; use `contains` or `find_index`
+when absence is expected. Lookup is a linear scan over slots, so it is not a
+hash-table operation.
 
 ### `SlotMap<T>`
 

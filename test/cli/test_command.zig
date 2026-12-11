@@ -289,6 +289,47 @@ test "test command filter matches test names" {
     try expectTestSummary(result.stderr, 1, 0);
 }
 
+test "test command accepts a test file as its root" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+
+    try writeFile(tmp.dir, "cyna.toml",
+        \\name = "file-root-tests"
+        \\version = "0.1.0"
+        \\src = "src"
+        \\type = "staticlib"
+        \\entry = "src/lib.cy"
+        \\
+    );
+    try writeFile(tmp.dir, "src/lib.cy", "pub fn value(): i32 { return 42; }\n");
+    try writeFile(tmp.dir, "src/sample.test.cy",
+        \\import { value } from .lib;
+        \\
+        \\test "selected filter runs" {
+        \\    assert(value() == 42);
+        \\}
+        \\
+        \\test "other filter does not run" {
+        \\    assert(false);
+        \\}
+        \\
+    );
+
+    const path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "src/sample.test.cy");
+    defer std.testing.allocator.free(path);
+    const result = try runCommand(&.{ "zig", "build", "run", "--", "test", path, "--filter", "selected" });
+    defer {
+        std.testing.allocator.free(result.stdout);
+        std.testing.allocator.free(result.stderr);
+    }
+
+    try std.testing.expectEqual(@as(u8, 0), result.term.exited);
+    try expectStderrContains(result.stderr, "selected filter runs");
+    try expectStderrNotContains(result.stderr, "other filter does not run");
+    try expectTestSummary(result.stderr, 1, 0);
+}
+
 test "a broken test root does not prevent later roots from running" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

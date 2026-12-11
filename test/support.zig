@@ -1,6 +1,8 @@
 const std = @import("std");
 const compat = @import("cyna").compat;
+const build_pkg = @import("cyna").build_pkg;
 const runtime_inventory = @import("cyna").runtime_inventory;
+const toolchain_support = @import("cyna").toolchain_support;
 const compiler = @import("cyna").compiler;
 const emitter = compiler.emitter;
 const lexer = compiler.lexer;
@@ -148,6 +150,55 @@ var cyna_binary_ready = false;
 var cyna_binary_failed = false;
 
 const LlvmSymbolCheckError = error{MissingGeneratedLlvmSymbol};
+
+fn clangExecutable(allocator: std.mem.Allocator) ![]const u8 {
+    if (compat.getEnvVarOwned(allocator, "CYNA_TEST_CLANG")) |override| {
+        return override;
+    } else |_| {}
+
+    const builtin = @import("builtin");
+    const name = if (builtin.os.tag == .windows) "clang.exe" else "clang";
+    if (try findOnPath(allocator, name)) |found| return found;
+
+    const home_key = if (builtin.os.tag == .windows) "USERPROFILE" else "HOME";
+    const home = compat.getEnvVarOwned(allocator, home_key) catch null;
+    if (home) |home_path| {
+        defer allocator.free(home_path);
+        const bundle = build_pkg.model.supportedLlvmToolBundle(null) catch null;
+        if (bundle) |spec| {
+            const root = try toolchain_support.toolchainBundleRootPath(allocator, home_path, spec);
+            defer allocator.free(root);
+            const candidate = try std.fs.path.join(allocator, &.{ root, "bin", name });
+            if (compat.accessAbsolute(candidate, .{})) |_| {
+                return candidate;
+            } else |_| {
+                allocator.free(candidate);
+            }
+        }
+    }
+    std.debug.print(
+        "native tests require clang: put it on PATH, install the Cyna toolchain, or set CYNA_TEST_CLANG\n",
+        .{},
+    );
+    return error.ClangNotFound;
+}
+
+fn findOnPath(allocator: std.mem.Allocator, name: []const u8) !?[]const u8 {
+    const path = compat.getEnvVarOwned(allocator, "PATH") catch return null;
+    defer allocator.free(path);
+
+    var it = std.mem.splitScalar(u8, path, std.fs.path.delimiter);
+    while (it.next()) |dir| {
+        if (dir.len == 0) continue;
+        const candidate = try std.fs.path.join(allocator, &.{ dir, name });
+        if (compat.accessAbsolute(candidate, .{})) |_| {
+            return candidate;
+        } else |_| {
+            allocator.free(candidate);
+        }
+    }
+    return null;
+}
 
 const LoadedSourceProgram = struct {
     loaded: loader.LoadedProgram,
@@ -667,8 +718,9 @@ fn buildCachedNativeExecutable(
 
     var compile_ir_scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer compile_ir_scratch.deinit();
+    const compile_clang = try clangExecutable(compile_ir_scratch.allocator());
     const compile_ir_result = try compat.runProcess(compile_ir_scratch.allocator(), .{
-        .argv = &.{ "clang", "-c", "-x", "ir", ir_path, "-o", ir_object_path },
+        .argv = &.{ compile_clang, "-c", "-x", "ir", ir_path, "-o", ir_object_path },
     });
     if (compile_ir_result.term.exited != 0 and compile_ir_result.stderr.len != 0) {
         std.debug.print("{s}", .{compile_ir_result.stderr});
@@ -712,7 +764,9 @@ fn buildCachedNativeExecutable(
 
     var argv: std.ArrayListUnmanaged([]const u8) = .empty;
     defer argv.deinit(allocator);
-    try argv.append(allocator, "clang");
+    const link_clang = try clangExecutable(allocator);
+    defer allocator.free(link_clang);
+    try argv.append(allocator, link_clang);
     try argv.appendSlice(allocator, object_paths.items);
     try argv.appendSlice(allocator, &.{ "-o", exe_path });
     if (@import("builtin").os.tag == .linux) try argv.append(allocator, "-lm");
@@ -736,8 +790,9 @@ fn compileNativeCObject(
     _ = allocator;
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
+    const clang = try clangExecutable(scratch.allocator());
     const compile_result = try compat.runProcess(scratch.allocator(), .{
-        .argv = &.{ "clang", "-c", source_path, "-o", object_path },
+        .argv = &.{ clang, "-c", source_path, "-o", object_path },
     });
     try std.testing.expectEqual(@as(u8, 0), compile_result.term.exited);
 }
@@ -980,14 +1035,15 @@ test "native runtime leak checker fails leaked runtime allocations" {
 
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
+    const clang = try clangExecutable(scratch.allocator());
 
     const compile_ir_result = try compat.runProcess(scratch.allocator(), .{
-        .argv = &.{ "clang", "-c", "-x", "ir", ir_path, "-o", ir_object_path },
+        .argv = &.{ clang, "-c", "-x", "ir", ir_path, "-o", ir_object_path },
     });
     try std.testing.expectEqual(@as(u8, 0), compile_ir_result.term.exited);
 
     const link_result = try compat.runProcess(scratch.allocator(), .{
-        .argv = &.{ "clang", ir_object_path, runtime_object, trace_object, std_alloc_object, std_prelude_object, std_fs_object, std_path_object, std_time_object, std_thread_object, std_sync_object, leak_check_object, "-o", exe_path },
+        .argv = &.{ clang, ir_object_path, runtime_object, trace_object, std_alloc_object, std_prelude_object, std_fs_object, std_path_object, std_time_object, std_thread_object, std_sync_object, leak_check_object, "-o", exe_path },
     });
     try std.testing.expectEqual(@as(u8, 0), link_result.term.exited);
 
@@ -1057,14 +1113,15 @@ test "native runtime leak checker ignores assertion abort cleanup gaps" {
 
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
+    const clang = try clangExecutable(scratch.allocator());
 
     const compile_ir_result = try compat.runProcess(scratch.allocator(), .{
-        .argv = &.{ "clang", "-c", "-x", "ir", ir_path, "-o", ir_object_path },
+        .argv = &.{ clang, "-c", "-x", "ir", ir_path, "-o", ir_object_path },
     });
     try std.testing.expectEqual(@as(u8, 0), compile_ir_result.term.exited);
 
     const link_result = try compat.runProcess(scratch.allocator(), .{
-        .argv = &.{ "clang", ir_object_path, runtime_object, trace_object, std_alloc_object, std_prelude_object, std_fs_object, std_path_object, std_time_object, std_thread_object, std_sync_object, leak_check_object, "-o", exe_path },
+        .argv = &.{ clang, ir_object_path, runtime_object, trace_object, std_alloc_object, std_prelude_object, std_fs_object, std_path_object, std_time_object, std_thread_object, std_sync_object, leak_check_object, "-o", exe_path },
     });
     try std.testing.expectEqual(@as(u8, 0), link_result.term.exited);
 

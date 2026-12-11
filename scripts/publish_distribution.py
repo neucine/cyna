@@ -274,7 +274,6 @@ def stage_compiler_rt_builtins(
 def stage_llvm_payload(args: argparse.Namespace, bundle_version: str, host: str, dist_root: Path) -> None:
     llvm_root = dist_root / "llvm"
     exe_suffix = executable_suffix(host)
-    resource_headers = stage_clang_resource_headers(args.clang, llvm_root)
     compiler_hash = copy_file(args.clang, llvm_root / f"bin/clang{exe_suffix}", executable=True)
     archiver_hash = copy_file(args.llvm_ar, llvm_root / f"bin/llvm-ar{exe_suffix}", executable=True)
     linker_hash = copy_file(args.ld_lld, llvm_root / f"bin/ld.lld{exe_suffix}", executable=True)
@@ -284,6 +283,7 @@ def stage_llvm_payload(args: argparse.Namespace, bundle_version: str, host: str,
     libllvm_hash = copy_file(llvm_root_src / "lib" / libllvm_name, llvm_root / "lib" / libllvm_name)
     libclang_cpp_hash = copy_file(llvm_root_src / "lib" / libclang_cpp_name, llvm_root / "lib" / libclang_cpp_name)
     copy_lld_runtime_deps(args.ld_lld, llvm_root)
+    resource_headers = stage_clang_resource_headers(args.clang, llvm_root)
     compiler_rt_builtins, compiler_rt_builtins_sha256 = stage_compiler_rt_builtins(
         repo_root(),
         bundle_version,

@@ -233,7 +233,6 @@ test "native std.thread generic spawn copies structured transferable payload" {
             \\    name: string;
             \\}
             \\
-            \\@concurrency.isolated
             \\fn worker(job: Job): void {
             \\    assert(job.id == 40);
             \\    assert(job.name == "Ada");
@@ -374,7 +373,7 @@ test "native std.thread spawn_boxed copies payload and joins hosted worker" {
         \\    CynaResultThreadThreadError spawned = cyna_std_thread_spawn_boxed(boxed_i32_worker, &value, &cyna_desc_i32);
         \\    if (spawned.is_ok != 0) return 1;
         \\    CynaThreadOpRaw joined = cyna_std_thread_join(spawned.ok);
-        \\    if (not joined.settled) return 2;
+        \\    if (!joined.settled) return 2;
         \\    return __atomic_load_n(&seen, __ATOMIC_SEQ_CST) == 42 ? 42 : 3;
         \\}
         \\
@@ -386,7 +385,7 @@ test "native std.thread spawn_boxed copies payload and joins hosted worker" {
         \\    CynaResultThreadThreadError spawned = cyna_std_thread_spawn_boxed(aligned_worker, &value, &aligned_payload_desc);
         \\    if (spawned.is_ok != 0) return 4;
         \\    CynaThreadOpRaw joined = cyna_std_thread_join(spawned.ok);
-        \\    if (not joined.settled) return 5;
+        \\    if (!joined.settled) return 5;
         \\    return __atomic_load_n(&aligned_seen, __ATOMIC_SEQ_CST) == 42 ? 42 : 6;
         \\}
         \\

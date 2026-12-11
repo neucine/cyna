@@ -638,6 +638,13 @@ pub struct List<T> {
         return self.storage.pop();
     }
 
+    pub fn pop_optional(self: &List<T>): ?T {
+        if self.storage.len() == 0 {
+            return none;
+        }
+        return self.storage.pop();
+    }
+
     pub fn get_mut(self: &List<T>, index: usize): &T {
         return &self.storage[index];
     }
@@ -1142,7 +1149,7 @@ pub struct Map<K: Equal, V> {
         self.count = 0;
     }
 
-    fn find_index(self: &const Map<K, V>, key: &const K): ?usize {
+    fn find_index_ref(self: &const Map<K, V>, key: &const K): ?usize {
         for idx in self.slots.indices() {
             if &self.slots[idx] is entry {
                 if entry.key.equal(key) {
@@ -1153,9 +1160,13 @@ pub struct Map<K: Equal, V> {
         return none;
     }
 
-    pub fn contains(self: &const Map<K, V>, key: K): bool {
+    pub fn find_index(self: &const Map<K, V>, key: K): ?usize {
         var query = key;
-        if self.find_index(&query) is idx {
+        return self.find_index_ref(&query);
+    }
+
+    pub fn contains(self: &const Map<K, V>, key: K): bool {
+        if self.find_index(key) is idx {
             const ignored = idx;
             return true;
         }
@@ -1163,8 +1174,7 @@ pub struct Map<K: Equal, V> {
     }
 
     pub fn remove(self: &Map<K, V>, key: K): ?V {
-        var query = key;
-        if self.find_index(&query) is idx {
+        if self.find_index(key) is idx {
             if take self.slots[idx] is entry {
                 self.count = self.count - 1;
                 const removed_value = entry.value;
@@ -1177,7 +1187,7 @@ pub struct Map<K: Equal, V> {
     fn put(self: &Map<K, V>, key: K, value: V): void {
         var item_key = key;
         var item_value = value;
-        if self.find_index(&item_key) is idx {
+        if self.find_index_ref(&item_key) is idx {
             self.slots.insert(idx, MapEntry<K, V> {
                 key: item_key,
                 value: item_value
@@ -1233,9 +1243,8 @@ pub struct Map<K: Equal, V> {
 
     @syntax.index
     pub fn index(self: &const Map<K, V>, key: K): V {
-        var query = key;
         var result: ?V = none;
-        if self.find_index(&query) is idx {
+        if self.find_index(key) is idx {
             if &self.slots[idx] is entry {
                 result = entry.value;
             }

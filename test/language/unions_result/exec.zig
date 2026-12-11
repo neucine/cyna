@@ -468,6 +468,29 @@ test "bare bang infers error from unannotated direct call local" {
     try expectNamedNative("inferred_bang_unannotated_local", source, 9);
 }
 
+test "bare bang carrier survives a plain copy and generic identity" {
+    const source =
+        \\enum Failure { bad; }
+        \\fn fail(): i32!Failure { throw Failure.bad; }
+        \\fn identity<T>(value: T): T { return value; }
+        \\fn via_copy(): i32! {
+        \\    const first = fail();
+        \\    const second = first;
+        \\    return second!;
+        \\}
+        \\fn via_generic(): i32! {
+        \\    const value = identity(fail());
+        \\    return value!;
+        \\}
+        \\fn main(): i32 {
+        \\    const a = via_copy() catch (code) { yield 4; };
+        \\    const b = via_generic() catch (code) { yield 5; };
+        \\    return a * b;
+        \\}
+    ;
+    try expectNamedNative("inferred_bang_copy_generic", source, 20);
+}
+
 test "bare bang infers nested try in return expressions" {
     const source =
         \\enum Failure { bad; }
@@ -2114,6 +2137,30 @@ test "native optional is capture supports resource payloads" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_resource.cy", source, 42);
 }
 
+test "native optional is capture copies non-empty resource payloads" {
+    const source =
+        \\struct User {
+        \\    age: i32;
+        \\    scores: List<i32>;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var scores = list<i32>();
+        \\    scores.push(20);
+        \\    scores.push(22);
+        \\    const value: ?User = User { age: 42, scores: scores };
+        \\    if value is user {
+        \\        if user.scores.len() == 2 and user.scores[0] == 20 and user.scores[1] == 22 {
+        \\            return user.scores[0] + user.scores[1];
+        \\        }
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_non_empty_resource.cy", source, 42);
+}
+
 test "native optional is capture supports runtime string payloads" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -2235,6 +2282,64 @@ test "native union is capture supports resource payloads" {
     ;
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_resource.cy", source, 42);
+}
+
+test "native union is capture keeps an independent non-empty resource payload after subject reassignment" {
+    const source =
+        \\struct User {
+        \\    age: i32;
+        \\    scores: List<i32>;
+        \\}
+        \\
+        \\union Token {
+        \\    user: User;
+        \\    eof;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var scores = list<i32>();
+        \\    scores.push(20);
+        \\    scores.push(22);
+        \\    var token: Token = .user(User { age: 42, scores: scores });
+        \\    if token is .user(user) {
+        \\        token = .eof();
+        \\        if user.scores.len() == 2 and user.scores[0] == 20 and user.scores[1] == 22 {
+        \\            return user.scores[0] + user.scores[1];
+        \\        }
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_reassign_non_empty_resource.cy", source, 42);
+}
+
+test "native union is capture can repeat on the same owned subject" {
+    const source =
+        \\union Token {
+        \\    values: List<i32>;
+        \\    eof;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var scores = list<i32>();
+        \\    scores.push(20);
+        \\    scores.push(22);
+        \\    const token: Token = .values(scores);
+        \\    var total = 0;
+        \\    if token is .values(first) {
+        \\        total = first[0];
+        \\    }
+        \\    if token is .values(second) {
+        \\        if second.len() == 2 {
+        \\            total = total + second[1];
+        \\        }
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_repeated_resource.cy", source, 42);
 }
 
 test "native union is capture supports runtime string payloads" {

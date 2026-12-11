@@ -42,6 +42,12 @@ A closed union with these cases:
 `Object.members` is an ordered `List<Member>`; `Array.items` is a
 `List<Value>`. Objects preserve source order.
 
+Use `Object.contains(key)` before `Object.index(key)`, or use
+`Object.find_index(key)`, to distinguish a missing member from a present JSON
+`null` without copying the value. For an array, compare the index with `len()`
+before indexing. Absence and JSON `null` remain distinct: absence is `none`,
+while `null` is a present `.null` value.
+
 ### `JSONText`
 
 `JSONText` is the closed input union for parsing and validation:

@@ -407,3 +407,57 @@ test "std.json typed accessors read scalars without trapping" {
 
     try helpers.expectNativeSourceExitCode(allocator, "std_json_accessors.cy", source, 42);
 }
+
+test "std.json optional lookup distinguishes null from absence" {
+    const source =
+        \\import std.json;
+        \\fn main(): i32 {
+        \\    const value = json.parse("{\"missing\":null,\"zero\":0}") catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    if value.object.contains("absent") {
+        \\        return 2;
+        \\    }
+        \\    if value.object.contains("missing") {
+        \\        switch value.object["missing"] {
+        \\            .null => {}
+        \\            _ => return 3;
+        \\        }
+        \\    } else {
+        \\        return 4;
+        \\    }
+        \\    if value.object.contains("zero") {
+        \\        switch value.object["zero"] {
+        \\            .number(number) => {
+        \\                if number.spelling != "0" { return 5; }
+        \\            }
+        \\            _ => return 6;
+        \\        }
+        \\    } else {
+        \\        return 7;
+        \\    }
+        \\    const items = json.parse("[null,0]") catch (problem) {
+        \\        return 8;
+        \\    };
+        \\    if 2 < items.array.len() {
+        \\        return 9;
+        \\    }
+        \\    if 0 < items.array.len() {
+        \\        switch items.array[0] {
+        \\            .null => {}
+        \\            _ => return 10;
+        \\        }
+        \\    } else {
+        \\        return 11;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(
+        std.testing.allocator,
+        "std_json_optional_lookup.cy",
+        source,
+        42,
+    );
+}

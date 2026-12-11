@@ -44,19 +44,54 @@ test "std.time typed values, arithmetic, clocks, and sleeping" {
         \\    if minimum_difference.total_nanoseconds() != 0 { return 24; }
         \\    const across = negative_one.minus(minimum) catch (code) { return 24; };
         \\    if across.total_nanoseconds() != 9223372036854775807 { return 24; }
+        \\    var saw_seconds_overflow = false;
         \\    const too_large = Duration.seconds(9_223_372_037) catch (code) {
         \\        if code != TimeError.overflow { return 24; }
-        \\        return 0;
+        \\        saw_seconds_overflow = true;
+        \\        yield Duration.zero();
         \\    };
+        \\    var saw_negate_overflow = false;
         \\    const negated_minimum = minimum.negated() catch (code) {
         \\        if code != TimeError.overflow { return 25; }
-        \\        return 0;
+        \\        saw_negate_overflow = true;
+        \\        yield Duration.zero();
         \\    };
+        \\    var saw_add_overflow = false;
         \\    const added_maximum = maximum.plus(Duration.nanoseconds(1)) catch (code) {
         \\        if code != TimeError.overflow { return 26; }
-        \\        return 0;
+        \\        saw_add_overflow = true;
+        \\        yield Duration.zero();
         \\    };
-        \\    return 27;
+        \\    var saw_micros_overflow = false;
+        \\    const micros_too_large = Duration.microseconds(9_223_372_036_854_776) catch (code) {
+        \\        if code != TimeError.overflow { return 28; }
+        \\        saw_micros_overflow = true;
+        \\        yield Duration.zero();
+        \\    };
+        \\    var saw_millis_overflow = false;
+        \\    const millis_too_large = Duration.milliseconds(9_223_372_036_855) catch (code) {
+        \\        if code != TimeError.overflow { return 28; }
+        \\        saw_millis_overflow = true;
+        \\        yield Duration.zero();
+        \\    };
+        \\    var saw_minutes_overflow = false;
+        \\    const minutes_too_large = Duration.minutes(153_722_868) catch (code) {
+        \\        if code != TimeError.overflow { return 28; }
+        \\        saw_minutes_overflow = true;
+        \\        yield Duration.zero();
+        \\    };
+        \\    var saw_hours_overflow = false;
+        \\    const hours_too_large = Duration.hours(2_562_048) catch (code) {
+        \\        if code != TimeError.overflow { return 28; }
+        \\        saw_hours_overflow = true;
+        \\        yield Duration.zero();
+        \\    };
+        \\    if not saw_seconds_overflow or not saw_negate_overflow or not saw_add_overflow or
+        \\        not saw_micros_overflow or not saw_millis_overflow or
+        \\        not saw_minutes_overflow or not saw_hours_overflow {
+        \\        return 27;
+        \\    }
+        \\    return 0;
         \\}
         \\
         \\fn wall_checks(): i32 {
@@ -72,21 +107,38 @@ test "std.time typed values, arithmetic, clocks, and sleeping" {
         \\    if earlier.unix_seconds() != -1 or earlier.unix_nanoseconds() != 0 { return 39; }
         \\    const invalid = WallTime.unix(0, 1_000_000_000) catch (code) {
         \\        if code != TimeError.invalid_time { return 40; }
-        \\        return 0;
+        \\        yield UNIX_EPOCH;
         \\    };
-        \\    const latest = WallTime.unix(9_223_372_037, 0) catch (code) { return 42; };
+        \\    if invalid.unix_seconds() != 0 { return 40; }
+        \\    const latest = WallTime.unix(9_223_372_036, 854_775_807) catch (code) { return 42; };
         \\    const latest_part = latest.duration_since(UNIX_EPOCH) catch (code) { return 43; };
-        \\    if latest_part.total_nanoseconds() != 9_223_372_036_000_000_001 { return 44; }
+        \\    if latest_part.total_nanoseconds() != 9_223_372_036_854_775_807 { return 44; }
         \\    const epoch = UNIX_EPOCH;
         \\    const reverse_latest = epoch.duration_since(latest) catch (code) { return 45; };
-        \\    if reverse_latest.total_nanoseconds() != -9_223_372_036_000_000_001 { return 46; }
-        \\    const furthest = WallTime.unix(9_223_372_038, 0) catch (code) { return 47; };
+        \\    if reverse_latest.total_nanoseconds() != -9_223_372_036_854_775_807 { return 46; }
+        \\    const furthest = WallTime.unix(9_223_372_037, 0) catch (code) { return 47; };
         \\    const far = furthest.duration_since(UNIX_EPOCH) catch (code) {
         \\        if code != TimeError.overflow { return 48; }
-        \\        return 0;
+        \\        yield Duration.zero();
         \\    };
         \\    if far.total_nanoseconds() != 0 { return 49; }
-        \\    return 41;
+        \\    const maximum_wall = WallTime.unix(9_223_372_036_854_775_807, 0) catch (code) { return 54; };
+        \\    const one_second = Duration.seconds(1) catch (code) { return 55; };
+        \\    var saw_wall_add_overflow = false;
+        \\    const added_wall = maximum_wall.plus(one_second) catch (code) {
+        \\        if code != TimeError.overflow { return 55; }
+        \\        saw_wall_add_overflow = true;
+        \\        yield UNIX_EPOCH;
+        \\    };
+        \\    const minimum_wall = WallTime.unix(-9_223_372_036_854_775_807 - 1, 0) catch (code) { return 56; };
+        \\    var saw_wall_sub_overflow = false;
+        \\    const subtracted_wall = minimum_wall.minus(Duration.nanoseconds(1)) catch (code) {
+        \\        if code != TimeError.overflow { return 57; }
+        \\        saw_wall_sub_overflow = true;
+        \\        yield UNIX_EPOCH;
+        \\    };
+        \\    if not saw_wall_add_overflow or not saw_wall_sub_overflow { return 58; }
+        \\    return 0;
         \\}
         \\
         \\fn instant_checks(): i32!TimeError {

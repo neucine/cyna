@@ -327,6 +327,29 @@ test "install collects recursive local packages once" {
     try std.testing.expectEqualStrings("1.0.0", packages[1].version);
 }
 
+test "install collection frees visited paths once after a missing dependency" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirMakePath(tmp.dir, "app");
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "app/cyna.toml",
+        .data =
+        \\name = "app"
+        \\version = "0.1.0"
+        \\entry = "main.cy"
+        \\
+        \\[dependencies]
+        \\missing = "../missing"
+        ,
+    });
+
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app/cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+
+    try std.testing.expectError(error.FileNotFound, collectInstallPackages(std.testing.allocator, manifest_path));
+}
+
 test "installed package root path uses compiler-owned package layout" {
     const path = try installedPackageRootPath(std.testing.allocator, "/tmp/home", "std", "0.1.0");
     defer std.testing.allocator.free(path);
@@ -757,6 +780,8 @@ test "install writes cyna.lock for resolved dependencies" {
     defer std.testing.allocator.free(lock_source);
 
     try std.testing.expectEqualStrings(
+        \\lock_version = 1
+        \\
         \\[dependency.util]
         \\package = "util"
         \\version = "0.2.0"
@@ -935,12 +960,14 @@ fn collectInstallPackagesRecursive(
     diagnostic_context: diagnostics.Context,
 ) !void {
     const canonical_manifest_path = try compat.cwdRealpathAlloc(allocator, manifest_path);
-    errdefer allocator.free(canonical_manifest_path);
     if (stringListContains(visited.items, canonical_manifest_path)) {
         allocator.free(canonical_manifest_path);
         return;
     }
-    try visited.append(allocator, canonical_manifest_path);
+    visited.append(allocator, canonical_manifest_path) catch |err| {
+        allocator.free(canonical_manifest_path);
+        return err;
+    };
 
     const root_dir = blk: {
         const parent = std.fs.path.dirname(canonical_manifest_path) orelse ".";
@@ -1225,8 +1252,9 @@ pub fn writeProjectLockfile(allocator: std.mem.Allocator, manifest_path: []const
     defer text.deinit(allocator);
     var text_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &text);
 
-    for (dependencies, 0..) |dependency, i| {
-        if (i != 0) try text_writer.writer.writeAll("\n");
+    try text_writer.writer.writeAll("lock_version = 1\n");
+    for (dependencies) |dependency| {
+        try text_writer.writer.writeAll("\n");
         try text_writer.writer.print("[dependency.{s}]\n", .{dependency.dependency_name});
         try text_writer.writer.print("package = \"{s}\"\n", .{dependency.package_name});
         try text_writer.writer.print("version = \"{s}\"\n", .{dependency.version});

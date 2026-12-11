@@ -970,6 +970,7 @@ fn loadLockDependencies(
 
     var pending: ?PendingLockedDependency = null;
     defer if (pending) |*entry| entry.deinit(allocator);
+    var saw_dependency = false;
 
     var line_it = std.mem.tokenizeScalar(u8, source, '\n');
     while (line_it.next()) |raw_line| {
@@ -978,6 +979,7 @@ fn loadLockDependencies(
 
         if (line[0] == '[') {
             if (try parseLockDependencySection(allocator, line)) |dependency_name| {
+                saw_dependency = true;
                 if (pending) |*entry| {
                     try appendLockedDependency(allocator, &entries, entry);
                     entry.deinit(allocator);
@@ -987,6 +989,26 @@ fn loadLockDependencies(
                 try appendLockedDependency(allocator, &entries, entry);
                 entry.deinit(allocator);
                 pending = null;
+            }
+            continue;
+        }
+
+        if (pending == null) {
+            const eq_index = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..eq_index], " \t");
+            if (!std.mem.eql(u8, key, "lock_version")) continue;
+            if (saw_dependency) {
+                try diagnostic_context.emitPath(lock_path, "lock_version must appear before dependency entries");
+                return error.InvalidManifest;
+            }
+            const value = std.mem.trim(u8, line[eq_index + 1 ..], " \t");
+            const version = std.fmt.parseInt(u32, value, 10) catch {
+                try diagnostic_context.emitPath(lock_path, "lock_version must be the integer 1");
+                return error.InvalidManifest;
+            };
+            if (version != 1) {
+                try diagnostic_context.emitPath(lock_path, "unsupported cyna.lock version");
+                return error.InvalidManifest;
             }
             continue;
         }
@@ -1117,17 +1139,13 @@ fn resolveDependencyPackageRootWithHome(
     dependency_version: ?[]const u8,
     diagnostic_context: diagnostics.Context,
 ) ![]const u8 {
+    _ = diagnostic_context;
+
     if (dependency_path) |path| {
         const local_root = try resolvePathAgainstRoot(allocator, manifest_root_dir, path);
         errdefer allocator.free(local_root);
 
         if (pathExists(local_root)) {
-            if (home) |home_dir| {
-                if (try resolveInstalledPackageRootForLocalDependency(allocator, home_dir, local_root, dependency_name, dependency_version, diagnostic_context)) |installed_root| {
-                    allocator.free(local_root);
-                    return installed_root;
-                }
-            }
             return local_root;
         }
 
@@ -1148,35 +1166,6 @@ fn resolveDependencyPackageRootWithHome(
     }
 
     return error.FileNotFound;
-}
-
-fn resolveInstalledPackageRootForLocalDependency(
-    allocator: std.mem.Allocator,
-    home: []const u8,
-    local_root: []const u8,
-    dependency_name: []const u8,
-    dependency_version: ?[]const u8,
-    diagnostic_context: diagnostics.Context,
-) !?[]const u8 {
-    if (dependency_version) |version| {
-        return resolveInstalledPackageRootExact(allocator, home, dependency_name, version);
-    }
-
-    const manifest_path = (try findPackageManifestPath(allocator, local_root)) orelse return null;
-    defer allocator.free(manifest_path);
-
-    var identity = try parsePackageIdentity(allocator, manifest_path, diagnostic_context);
-    defer identity.deinit(allocator);
-    const name = identity.name orelse return null;
-    const version = identity.version orelse return null;
-
-    const installed_root = try installedPackageRootPath(allocator, home, name, version);
-    errdefer allocator.free(installed_root);
-    if (!pathExists(installed_root)) {
-        allocator.free(installed_root);
-        return null;
-    }
-    return installed_root;
 }
 
 fn resolveInstalledPackageRootByDependencyName(allocator: std.mem.Allocator, home: []const u8, dependency_name: []const u8, dependency_version: ?[]const u8) !?[]const u8 {
@@ -1541,11 +1530,12 @@ test "discover package source root reads installed manifest" {
     try std.testing.expect(std.mem.endsWith(u8, source_root, "/util/pkg") or std.mem.endsWith(u8, source_root, "\\util\\pkg"));
 }
 
-test "loader prefers installed package root when local dependency is installed" {
+test "loader prefers existing local path over installed exact-version package" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     try compat.dirMakePath(tmp.dir, "home/.cyna/packages/util/0.1.0/src");
+    try compat.dirMakePath(tmp.dir, "app");
     try compat.dirMakePath(tmp.dir, "util/src");
     try compat.dirWriteFile(tmp.dir, .{
         .sub_path = "util/cyna.toml",
@@ -1566,13 +1556,14 @@ test "loader prefers installed package root when local dependency is installed" 
 
     const home = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "home");
     defer std.testing.allocator.free(home);
-    const local_root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "util");
-    defer std.testing.allocator.free(local_root);
+    const app_root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app");
+    defer std.testing.allocator.free(app_root);
 
-    const installed_root = (try resolveInstalledPackageRootForLocalDependency(std.testing.allocator, home, local_root, "util", null, diagnostics.Context.discarded())).?;
-    defer std.testing.allocator.free(installed_root);
+    const resolved = try resolveDependencyPackageRootWithHome(std.testing.allocator, home, app_root, "util", "../util", "0.1.0", diagnostics.Context.discarded());
+    defer std.testing.allocator.free(resolved);
 
-    try std.testing.expect(std.mem.endsWith(u8, installed_root, "/home/.cyna/packages/util/0.1.0") or std.mem.endsWith(u8, installed_root, "\\home\\.cyna\\packages\\util\\0.1.0"));
+    try std.testing.expect(std.mem.endsWith(u8, resolved, "/util") or std.mem.endsWith(u8, resolved, "\\util"));
+    try std.testing.expect(std.mem.indexOf(u8, resolved, ".cyna") == null);
 }
 
 test "loader falls back to uniquely installed package when local dependency path is missing" {
@@ -1755,6 +1746,8 @@ test "loader resolves registry dependency through cyna.lock" {
     try compat.dirWriteFile(tmp.dir, .{
         .sub_path = "app/cyna.lock",
         .data =
+        \\lock_version = 1
+        \\
         \\[dependency.util]
         \\package = "util"
         \\version = "0.2.0"
@@ -1785,6 +1778,35 @@ test "loader resolves registry dependency through cyna.lock" {
     try std.testing.expectEqualStrings("util", deps[0].name);
     try std.testing.expect(std.mem.endsWith(u8, deps[0].root_dir, "/home/.cyna/packages/util/0.2.0") or std.mem.endsWith(u8, deps[0].root_dir, "\\home\\.cyna\\packages\\util\\0.2.0"));
     try std.testing.expect(std.mem.endsWith(u8, deps[0].source_root, "/home/.cyna/packages/util/0.2.0/src") or std.mem.endsWith(u8, deps[0].source_root, "\\home\\.cyna\\packages\\util\\0.2.0\\src"));
+}
+
+test "loader rejects an unsupported cyna.lock schema version" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirMakePath(tmp.dir, "app");
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "app/cyna.lock",
+        .data =
+        \\lock_version = 2
+        \\
+        \\[dependency.util]
+        \\package = "util"
+        \\version = "0.2.0"
+        ,
+    });
+
+    const app_root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app");
+    defer std.testing.allocator.free(app_root);
+    var captured: std.ArrayListUnmanaged(u8) = .empty;
+    defer captured.deinit(std.testing.allocator);
+    const diagnostic_context = diagnostics.Context.capturing(std.testing.allocator, &captured);
+
+    try std.testing.expectError(
+        error.InvalidManifest,
+        loadLockDependencies(std.testing.allocator, app_root, diagnostic_context),
+    );
+    try std.testing.expect(std.mem.indexOf(u8, captured.items, "unsupported cyna.lock version") != null);
 }
 
 test "loader rejects registry dependency without matching cyna.lock" {

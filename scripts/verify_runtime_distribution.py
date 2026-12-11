@@ -92,10 +92,12 @@ def main() -> None:
     (library / "cyna.toml").write_text('name = "taskprobe"\ntype = "staticlib"\nentry = "lib.cy"\n')
     (library / "lib.cy").write_text('''import { TaskGroup } from std.thread;
 export c("probe") fn probe(): c_int {
-    switch TaskGroup.init(1 as u32) {
-    case .ok(group) { group.finish(); return 42; }
-    case .err(problem) { const ignored = problem; return 1; }
-    }
+    const group = TaskGroup.init(1 as u32) catch (problem) {
+        const ignored = problem;
+        return 1;
+    };
+    group.finish();
+    return 42;
 }
 ''')
     archive = library / "libtaskprobe.a"

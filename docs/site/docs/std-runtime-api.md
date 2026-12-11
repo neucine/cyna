@@ -12,6 +12,9 @@ handle types are excluded.
 For a complete signature list generated directly from the bundled sources, see
 the [generated standard library API](std-api.md).
 
+For the file, wire, C ABI, and register layouts that sit behind these APIs, see
+[persisted formats and ABI layouts](formats.md).
+
 Use the table below when you know the job but not the module. If you already
 know the module, open it from the API Reference sidebar.
 
@@ -99,6 +102,8 @@ matters.
 
 - [Runtime and standard library](runtime.md) explains the two-layer linking
   model and C interop.
+- [Persisted formats and ABI layouts](formats.md) describes manifests,
+  lockfiles, caches, C layouts, wire data, and register maps.
 - [Language spec](spec.md) defines imports, ownership, and ABI rules.
 - [Concurrency](concurrency.md) defines thread, task, and synchronization
   execution boundaries.
