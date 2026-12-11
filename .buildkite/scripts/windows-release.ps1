@@ -169,7 +169,7 @@ $readSource = Join-Path (Get-Location) 'dist\windows-smoke-read.cy'
 Set-Content -Path $readSource -Encoding Ascii -Value @'
 import std.fs;
 fn main(): i32 {
-    const value = fs.read_file("dist/windows-smoke-input.txt") catch (code) { return 1; };
+    const value = fs.read<string>("dist/windows-smoke-input.txt") catch (code) { return 1; };
     if value == "ok" { return 42; }
     return 2;
 }
