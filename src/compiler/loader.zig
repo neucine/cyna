@@ -970,6 +970,7 @@ fn loadLockDependencies(
 
     var pending: ?PendingLockedDependency = null;
     defer if (pending) |*entry| entry.deinit(allocator);
+    var saw_dependency = false;
 
     var line_it = std.mem.tokenizeScalar(u8, source, '\n');
     while (line_it.next()) |raw_line| {
@@ -978,6 +979,7 @@ fn loadLockDependencies(
 
         if (line[0] == '[') {
             if (try parseLockDependencySection(allocator, line)) |dependency_name| {
+                saw_dependency = true;
                 if (pending) |*entry| {
                     try appendLockedDependency(allocator, &entries, entry);
                     entry.deinit(allocator);
@@ -987,6 +989,26 @@ fn loadLockDependencies(
                 try appendLockedDependency(allocator, &entries, entry);
                 entry.deinit(allocator);
                 pending = null;
+            }
+            continue;
+        }
+
+        if (pending == null) {
+            const eq_index = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..eq_index], " \t");
+            if (!std.mem.eql(u8, key, "lock_version")) continue;
+            if (saw_dependency) {
+                try diagnostic_context.emitPath(lock_path, "lock_version must appear before dependency entries");
+                return error.InvalidManifest;
+            }
+            const value = std.mem.trim(u8, line[eq_index + 1 ..], " \t");
+            const version = std.fmt.parseInt(u32, value, 10) catch {
+                try diagnostic_context.emitPath(lock_path, "lock_version must be the integer 1");
+                return error.InvalidManifest;
+            };
+            if (version != 1) {
+                try diagnostic_context.emitPath(lock_path, "unsupported cyna.lock version");
+                return error.InvalidManifest;
             }
             continue;
         }
@@ -1724,6 +1746,8 @@ test "loader resolves registry dependency through cyna.lock" {
     try compat.dirWriteFile(tmp.dir, .{
         .sub_path = "app/cyna.lock",
         .data =
+        \\lock_version = 1
+        \\
         \\[dependency.util]
         \\package = "util"
         \\version = "0.2.0"
@@ -1754,6 +1778,35 @@ test "loader resolves registry dependency through cyna.lock" {
     try std.testing.expectEqualStrings("util", deps[0].name);
     try std.testing.expect(std.mem.endsWith(u8, deps[0].root_dir, "/home/.cyna/packages/util/0.2.0") or std.mem.endsWith(u8, deps[0].root_dir, "\\home\\.cyna\\packages\\util\\0.2.0"));
     try std.testing.expect(std.mem.endsWith(u8, deps[0].source_root, "/home/.cyna/packages/util/0.2.0/src") or std.mem.endsWith(u8, deps[0].source_root, "\\home\\.cyna\\packages\\util\\0.2.0\\src"));
+}
+
+test "loader rejects an unsupported cyna.lock schema version" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirMakePath(tmp.dir, "app");
+    try compat.dirWriteFile(tmp.dir, .{
+        .sub_path = "app/cyna.lock",
+        .data =
+        \\lock_version = 2
+        \\
+        \\[dependency.util]
+        \\package = "util"
+        \\version = "0.2.0"
+        ,
+    });
+
+    const app_root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "app");
+    defer std.testing.allocator.free(app_root);
+    var captured: std.ArrayListUnmanaged(u8) = .empty;
+    defer captured.deinit(std.testing.allocator);
+    const diagnostic_context = diagnostics.Context.capturing(std.testing.allocator, &captured);
+
+    try std.testing.expectError(
+        error.InvalidManifest,
+        loadLockDependencies(std.testing.allocator, app_root, diagnostic_context),
+    );
+    try std.testing.expect(std.mem.indexOf(u8, captured.items, "unsupported cyna.lock version") != null);
 }
 
 test "loader rejects registry dependency without matching cyna.lock" {

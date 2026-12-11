@@ -434,6 +434,7 @@ const NamedBuildConfig = struct {
 };
 
 const Manifest = struct {
+    manifest_version: u32 = 1,
     name: ?[]const u8 = null,
     src: ?[]const u8 = null,
     output_kind: OutputKind = .exe,
@@ -1267,6 +1268,18 @@ fn getOrCreateNamedBuild(allocator: std.mem.Allocator, manifest: *Manifest, name
 }
 
 fn assignRootKey(diagnostic_context: *diagnostics.Context, allocator: std.mem.Allocator, manifest_path: []const u8, manifest: *Manifest, key: []const u8, value: []const u8, line_no: usize) !void {
+    if (std.mem.eql(u8, key, "manifest_version")) {
+        const version = std.fmt.parseInt(u32, value, 10) catch {
+            try printManifestError(diagnostic_context, manifest_path, line_no, "manifest_version must be the integer 1");
+            return error.InvalidManifest;
+        };
+        if (version != 1) {
+            try printManifestError(diagnostic_context, manifest_path, line_no, "unsupported manifest_version");
+            return error.InvalidManifest;
+        }
+        manifest.manifest_version = version;
+        return;
+    }
     if (std.mem.eql(u8, key, "name")) {
         try replaceOptionalString(allocator, &manifest.name, try parseStringValue(diagnostic_context, allocator, manifest_path, value, line_no));
         return;
@@ -2425,6 +2438,40 @@ test "manifest dependencies section is accepted by build parser" {
     defer target.deinit(std.testing.allocator);
 
     try std.testing.expectEqualStrings("app", target.name);
+}
+
+test "manifest schema version accepts one and rejects unsupported values" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/main.cy", .data = "fn main(): i32 { return 0; }\n" });
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data =
+        \\manifest_version = 1
+        \\name = "app"
+        \\entry = "src/main.cy"
+        \\
+    });
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+    var accepted = try resolveBuildTarget(std.testing.allocator, manifest_path);
+    defer accepted.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("app", accepted.name);
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data =
+        \\manifest_version = 2
+        \\name = "app"
+        \\entry = "src/main.cy"
+        \\
+    });
+    var captured: std.ArrayListUnmanaged(u8) = .empty;
+    defer captured.deinit(std.testing.allocator);
+    var diagnostic_context = diagnostics.Context.capturing(std.testing.allocator, &captured);
+    try std.testing.expectError(
+        error.InvalidManifest,
+        resolveBuildTargetForConfigWithDiagnostics(std.testing.allocator, manifest_path, null, &diagnostic_context),
+    );
+    try std.testing.expect(std.mem.indexOf(u8, captured.items, "unsupported manifest_version") != null);
 }
 
 test "dependency C sources resolve from a module package without an entry" {

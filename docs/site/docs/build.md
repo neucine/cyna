@@ -338,6 +338,7 @@ flags = []
 
 Current root keys:
 
+- `manifest_version`
 - `name`
 - `version`
 - `src`

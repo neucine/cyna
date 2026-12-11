@@ -31,6 +31,7 @@ DOC_PAGES = {
     "TOOLCHAIN": "toolchain",
     "GLOSSARY": "glossary",
     "FORMATS": "formats",
+    "MIGRATION_0_X_TO_1_0": "migration-0-x-to-1-0",
 }
 
 API_PAGES = {

@@ -74,11 +74,12 @@ include_paths = []
 flags = []
 ```
 
-Root keys are `name`, `version`, `src`, `type`, and `entry`. `type` accepts
-`exe`, `staticlib`, and `sharedlib`. `[build]` keys are `target`, `cpu`, `opt`,
-`emit`, and `leak_check`. `[link]` keys are `libs`, `search_paths`, `script`,
-and `entry_symbol`. `[c]` and `[asm]` each accept `sources`, `include_paths`,
-and `flags`.
+Root keys are `manifest_version`, `name`, `version`, `src`, `type`, and
+`entry`. `manifest_version` is optional and defaults to `1`; another version
+is rejected. `type` accepts `exe`, `staticlib`, and `sharedlib`. `[build]`
+keys are `target`, `cpu`, `opt`, `emit`, and `leak_check`. `[link]` keys are
+`libs`, `search_paths`, `script`, and `entry_symbol`. `[c]` and `[asm]` each
+accept `sources`, `include_paths`, and `flags`.
 
 Dependencies accept a quoted local path, or an inline table with `path`,
 `version`, `registry`, and `url` fields. `version` is compared as an exact
@@ -111,6 +112,8 @@ explicit import. An installed package is copied under
 parsed line by line and has one section per dependency:
 
 ```toml
+lock_version = 1
+
 [dependency.hal_st_stm32_u575]
 package = "hal_st_stm32_u575"
 version = "0.1.9"
@@ -121,6 +124,10 @@ required. `package` defaults to the dependency key when a section omits it, but
 the writer always emits it. `registry` and `url` are written only when the
 dependency uses that source. Blank lines and lines beginning with `#` are
 ignored.
+
+`lock_version = 1` is required in newly written files. A lock without the
+header is read as schema 1 and is rewritten by the next install. Another
+version is rejected.
 
 For registry and URL dependencies, the loader requires a matching lock entry.
 The manifest version, registry, and URL must match the locked values, and the
