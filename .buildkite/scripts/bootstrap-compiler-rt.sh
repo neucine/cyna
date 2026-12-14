@@ -49,22 +49,28 @@ targets=(
   riscv64-none-elf
   riscv32-none-elf
   arm-none-eabi
-  thumbv7em-none-eabi
 )
 target_args=()
 for target in "${targets[@]}"; do
   target_args+=(--target "$target")
 done
 
-python3 scripts/build_compiler_rt_builtins.py \
-  --llvm-project "$source_root" \
-  --output-dir "$dest" \
-  --build-dir ".zig-cache/compiler-rt-$bundle" \
-  --clang "$(command -v clang)" \
-  --llvm-ar "$(command -v llvm-ar)" \
-  --llvm-ranlib "$(command -v llvm-ranlib)" \
+common_args=(
+  --llvm-project "$source_root"
+  --output-dir "$dest"
+  --build-dir ".zig-cache/compiler-rt-$bundle"
+  --clang "$(command -v clang)"
+  --llvm-ar "$(command -v llvm-ar)"
+  --llvm-ranlib "$(command -v llvm-ranlib)"
+)
+
+python3 scripts/build_compiler_rt_builtins.py "${common_args[@]}" \
   --target-flags arm-none-eabi=-march=armv7-a \
-  --target-flags thumbv7em-none-eabi=-mcpu=cortex-m4 \
   "${target_args[@]}"
+
+python3 scripts/build_compiler_rt_builtins.py "${common_args[@]}" \
+  --build-target arm-none-eabi \
+  --target thumbv7em-none-eabi \
+  --target-flags thumbv7em-none-eabi=-mcpu=cortex-m4
 
 echo "built compiler-rt: $dest"
