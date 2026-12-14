@@ -92,5 +92,43 @@ class HomepageVersionTests(unittest.TestCase):
         self.assertFalse(release_distribution.homepage_mentions_version(homepage, "0.5.4"))
 
 
+class SiteReleaseVerificationTests(unittest.TestCase):
+    @patch.object(release_distribution.time, "sleep")
+    @patch.object(release_distribution.time, "monotonic", side_effect=[0, 0])
+    @patch.object(release_distribution, "fetch_site_text")
+    def test_retries_until_all_site_assets_match(self, fetch_site_text, monotonic, sleep):
+        fetch_site_text.side_effect = [
+            "<span>Cyna 0.5.3</span>",
+            'CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.5.3}"',
+            "else { '0.5.3' })",
+            "<span>Cyna 0.5.4</span>",
+            'CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.5.4}"',
+            "else { '0.5.4' })",
+        ]
+        release_distribution.verify_site_release("0.5.4", timeout=120, poll_interval=3)
+        self.assertEqual(fetch_site_text.call_count, 6)
+        sleep.assert_called_once_with(3)
+
+    def test_accepts_matching_site_assets(self):
+        self.assertEqual(
+            release_distribution.site_release_mismatches(
+                "0.5.4",
+                "<span>Cyna 0.5.4</span>",
+                'CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.5.4}"',
+                "else { '0.5.4' })",
+            ),
+            [],
+        )
+
+    def test_reports_each_stale_site_asset(self):
+        mismatches = release_distribution.site_release_mismatches(
+            "0.5.4",
+            "<span>Cyna 0.5.3</span>",
+            'CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.5.3}"',
+            "else { '0.5.3' })",
+        )
+        self.assertEqual(len(mismatches), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

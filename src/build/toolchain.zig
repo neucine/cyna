@@ -804,6 +804,16 @@ fn probeDistributionWithPreference(
     target_support: build_model.TargetSupportSpec,
     provisioned_bin_dir: ?[]const u8,
 ) !DistributionProbe {
+    const llvm_major = build_model.toolchainBundleMajorVersion(llvm_bundle);
+    const linux_clang = try std.fmt.allocPrint(allocator, "/usr/lib/llvm-{s}/bin/clang", .{llvm_major});
+    defer allocator.free(linux_clang);
+    const linux_ar = try std.fmt.allocPrint(allocator, "/usr/lib/llvm-{s}/bin/llvm-ar", .{llvm_major});
+    defer allocator.free(linux_ar);
+    const linux_lld = try std.fmt.allocPrint(allocator, "/usr/lib/llvm-{s}/bin/ld.lld", .{llvm_major});
+    defer allocator.free(linux_lld);
+    const linux_objcopy = try std.fmt.allocPrint(allocator, "/usr/lib/llvm-{s}/bin/llvm-objcopy", .{llvm_major});
+    defer allocator.free(linux_objcopy);
+
     return switch (spec.toolchain_family) {
         .llvm => .{
             .llvm_bundle = llvm_bundle,
@@ -813,15 +823,13 @@ fn probeDistributionWithPreference(
             .cc = try findLlvmTool(allocator, provisioned_bin_dir, "clang", &.{
                 "/opt/homebrew/opt/llvm/bin/clang",
                 "/usr/local/opt/llvm/bin/clang",
-                "/usr/lib/llvm-23/bin/clang",
-                "/usr/lib/llvm-22/bin/clang",
+                linux_clang,
                 "/usr/bin/clang",
             }, null),
             .ar = try findLlvmTool(allocator, provisioned_bin_dir, "llvm-ar", &.{
                 "/opt/homebrew/opt/llvm/bin/llvm-ar",
                 "/usr/local/opt/llvm/bin/llvm-ar",
-                "/usr/lib/llvm-23/bin/llvm-ar",
-                "/usr/lib/llvm-22/bin/llvm-ar",
+                linux_ar,
                 "/usr/bin/llvm-ar",
                 "/usr/bin/ar",
             }, "ar"),
@@ -830,15 +838,13 @@ fn probeDistributionWithPreference(
                 "/usr/local/opt/lld/bin/ld.lld",
                 "/opt/homebrew/bin/ld.lld",
                 "/usr/local/bin/ld.lld",
-                "/usr/lib/llvm-23/bin/ld.lld",
-                "/usr/lib/llvm-22/bin/ld.lld",
+                linux_lld,
                 "/usr/bin/ld.lld",
             }, "ld.lld"),
             .objcopy = try findLlvmTool(allocator, provisioned_bin_dir, "llvm-objcopy", &.{
                 "/opt/homebrew/opt/llvm/bin/llvm-objcopy",
                 "/usr/local/opt/llvm/bin/llvm-objcopy",
-                "/usr/lib/llvm-23/bin/llvm-objcopy",
-                "/usr/lib/llvm-22/bin/llvm-objcopy",
+                linux_objcopy,
                 "/usr/bin/llvm-objcopy",
                 "/usr/bin/objcopy",
             }, "objcopy"),
@@ -2112,7 +2118,7 @@ fn findLlvmTool(
             if (try findBundledTool(allocator, bin_dir, name)) |tool| return tool;
         }
     }
-    return findSystemTool(allocator, absolute_candidates, primary_name, fallback_name);
+    return try findSystemTool(allocator, absolute_candidates, primary_name, fallback_name);
 }
 
 fn findBundledTool(allocator: std.mem.Allocator, bin_dir: []const u8, name: []const u8) !?ResolvedExecutable {
@@ -2136,10 +2142,13 @@ fn findSystemTool(
     absolute_candidates: []const []const u8,
     primary_name: []const u8,
     fallback_name: ?[]const u8,
-) ?ResolvedExecutable {
+) !?ResolvedExecutable {
     for (absolute_candidates) |candidate| {
         if (std.fs.path.isAbsolute(candidate)) {
-            if (compat.access(candidate, .{})) |_| return .{ .path = candidate, .source = .system } else |_| {}
+            if (compat.access(candidate, .{})) |_| {
+                const path = try allocator.dupe(u8, candidate);
+                return .{ .path = path, .owned = true, .source = .system };
+            } else |_| {}
             continue;
         }
     }

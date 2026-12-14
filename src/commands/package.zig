@@ -732,18 +732,21 @@ const TestHomeGuard = struct {
 
 fn installTestDistribution(allocator: std.mem.Allocator, home: []const u8, target_id: []const u8) !void {
     const bundle = try build_model.supportedLlvmToolBundle(null);
+    const llvm_major = build_model.toolchainBundleMajorVersion(bundle);
+    const linux_clang = try std.fmt.allocPrint(allocator, "/usr/lib/llvm-{s}/bin/clang", .{llvm_major});
+    defer allocator.free(linux_clang);
+    const linux_ar = try std.fmt.allocPrint(allocator, "/usr/lib/llvm-{s}/bin/llvm-ar", .{llvm_major});
+    defer allocator.free(linux_ar);
     const clang_source = pickFirstExistingAbsolutePath(&.{
         "/opt/homebrew/opt/llvm/bin/clang",
         "/usr/local/opt/llvm/bin/clang",
-        "/usr/lib/llvm-23/bin/clang",
-        "/usr/lib/llvm-22/bin/clang",
+        linux_clang,
         "/usr/bin/clang",
     }) orelse return error.FileNotFound;
     const ar_source = pickFirstExistingAbsolutePath(&.{
         "/opt/homebrew/opt/llvm/bin/llvm-ar",
         "/usr/local/opt/llvm/bin/llvm-ar",
-        "/usr/lib/llvm-23/bin/llvm-ar",
-        "/usr/lib/llvm-22/bin/llvm-ar",
+        linux_ar,
         "/usr/bin/llvm-ar",
     }) orelse return error.FileNotFound;
     const version_root = try std.fs.path.join(allocator, &.{ home, ".cyna", build_model.cyna_version });
