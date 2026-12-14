@@ -380,10 +380,15 @@ test "LLVM marks the internal return slot noalias" {
         \\}
     ;
 
-    const text = try lowerLlvmText(std.testing.allocator, "llvm_sret_noalias.cy", source);
+    const text = try lowerLlvmTextWithTarget(std.testing.allocator, "llvm_sret_noalias.cy", source, "aarch64-unknown-linux-gnu");
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "ptr noalias sret(") != null);
+
+    const x86_text = try lowerLlvmTextWithTarget(std.testing.allocator, "llvm_sret_noalias_x86_64.cy", source, "x86_64-unknown-linux-gnu");
+    defer std.testing.allocator.free(x86_text);
+
+    try std.testing.expect(std.mem.indexOf(u8, x86_text, "ptr sret(") == null);
 }
 
 test "LLVM emits loop vectorization metadata on request" {
@@ -2886,7 +2891,8 @@ test "partitioned COFF descriptor helpers use COMDAT groups" {
     try std.testing.expect(std.mem.indexOf(u8, text, "$cyna_copy_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "$cyna_drop_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, " = comdat any") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ") comdat") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, " comdat") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ") comdat alwaysinline") == null);
 }
 
 test "LLVM declares list clone for generated aggregate helpers" {

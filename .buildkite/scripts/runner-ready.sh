@@ -47,13 +47,24 @@ if version:
     match = re.search(r'CYNA_RELEASE_VERSION="\$\{CYNA_RELEASE_VERSION:-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)\}"', install)
     assert match and match.group(1) == version, "installer version does not match release version"
 PY
-test "$(zig version)" = 0.17.0
-test "$(basename "$(clang -print-resource-dir)")" = "$llvm_major"
+zig_version="$(zig version)"
+if [ "$zig_version" != 0.17.0 ]; then
+  echo "Expected zig 0.17.0, found $zig_version" >&2
+  exit 1
+fi
+clang_resource_version="$(basename "$(clang -print-resource-dir)")"
+if [ "$clang_resource_version" != "$llvm_major" ]; then
+  echo "clang resource directory version $clang_resource_version does not match LLVM $llvm_major" >&2
+  exit 1
+fi
 for tool in python3 zig clang llvm-ar llvm-objcopy ld.lld node cc ar; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 
-: "${PRIVATE_REPO_READ_TOKEN:?PRIVATE_REPO_READ_TOKEN is required}"
+if [ -z "${PRIVATE_REPO_READ_TOKEN:-}" ]; then
+  echo "PRIVATE_REPO_READ_TOKEN is empty or unset" >&2
+  exit 1
+fi
 askpass="$tmp/askpass"
 cat > "$askpass" <<'EOF'
 #!/usr/bin/env sh
