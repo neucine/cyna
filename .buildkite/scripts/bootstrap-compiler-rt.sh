@@ -10,7 +10,11 @@ cd "$root"
 bundle="$(python3 -c 'import re, pathlib; print(re.search(r"\.id = \"llvm\",\s*\.version = \"([^\"]+)\"", pathlib.Path("src/build/model.zig").read_text(), re.S).group(1))')"
 dest="dist/compiler-rt/llvm-$bundle"
 
-builtins_count="$(find "$dest" -name libclang_rt.builtins.a 2>/dev/null | wc -l | tr -d ' ')"
+if [ -d "$dest" ]; then
+  builtins_count="$(find "$dest" -name libclang_rt.builtins.a | wc -l | tr -d ' ')"
+else
+  builtins_count=0
+fi
 if [ "$builtins_count" -ge 6 ]; then
   echo "compiler-rt already present: $dest"
   exit 0
