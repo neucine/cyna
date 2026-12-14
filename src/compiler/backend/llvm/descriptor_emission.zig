@@ -263,7 +263,7 @@ fn emitDescriptorCopyHelper(
     body_buf = body_writer.toArrayList();
     const always_inline = force_inline and descriptorHelperBodyIsCompact(body_buf.items);
     if (partitioned and coff_comdat) try writer.print("${s} = comdat any\n", .{copy_name});
-    try writer.print("define{s} void @{s}(ptr %dst, ptr %src, ptr %desc){s}{s} {{\n", .{ if (partitioned) " linkonce_odr" else "", copy_name, if (partitioned and coff_comdat) " comdat" else "", if (always_inline) " alwaysinline" else "" });
+    try writer.print("define{s} void @{s}(ptr %dst, ptr %src, ptr %desc){s}{s} {{\n", .{ if (partitioned) " linkonce_odr" else "", copy_name, if (always_inline) " alwaysinline" else "", if (partitioned and coff_comdat) " comdat" else "" });
     try writer.writeAll("entry:\n");
     try writer.writeAll(body_buf.items);
     try writer.writeAll("  ret void\n}\n");
@@ -286,7 +286,7 @@ fn emitDescriptorDropHelper(
     body_buf = body_writer.toArrayList();
     const always_inline = force_inline and descriptorHelperBodyIsCompact(body_buf.items);
     if (partitioned and coff_comdat) try writer.print("${s} = comdat any\n", .{drop_name});
-    try writer.print("define{s} void @{s}(ptr %value, ptr %desc){s}{s} {{\n", .{ if (partitioned) " linkonce_odr" else "", drop_name, if (partitioned and coff_comdat) " comdat" else "", if (always_inline) " alwaysinline" else "" });
+    try writer.print("define{s} void @{s}(ptr %value, ptr %desc){s}{s} {{\n", .{ if (partitioned) " linkonce_odr" else "", drop_name, if (always_inline) " alwaysinline" else "", if (partitioned and coff_comdat) " comdat" else "" });
     try writer.writeAll("entry:\n");
     try writer.writeAll(body_buf.items);
     try writer.writeAll("  ret void\n}\n");

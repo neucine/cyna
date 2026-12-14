@@ -2886,7 +2886,8 @@ test "partitioned COFF descriptor helpers use COMDAT groups" {
     try std.testing.expect(std.mem.indexOf(u8, text, "$cyna_copy_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "$cyna_drop_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, " = comdat any") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ") comdat") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, " comdat") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ") comdat alwaysinline") == null);
 }
 
 test "LLVM declares list clone for generated aggregate helpers" {
