@@ -7,6 +7,14 @@ pub fn lowerLlvmText(allocator: std.mem.Allocator, path: []const u8, source: []c
     return test_exec.emitLlvmSource(allocator, path, source);
 }
 
+pub fn lowerFactsText(allocator: std.mem.Allocator, path: []const u8, source: []const u8) ![]u8 {
+    return test_exec.emitFactsSource(allocator, path, source);
+}
+
+pub fn optimizeLlvmText(allocator: std.mem.Allocator, llvm_ir: []const u8) ![]u8 {
+    return test_exec.optimizeLlvmText(allocator, llvm_ir);
+}
+
 pub fn lowerLlvmTextWithTarget(
     allocator: std.mem.Allocator,
     path: []const u8,

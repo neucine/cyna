@@ -40,6 +40,19 @@ def builtins_output_path(args: argparse.Namespace, target: str) -> Path:
     return args.output_dir / clang_builtins_destination(args.clang, target).relative_to(toolchain_root)
 
 
+def target_flags(args: argparse.Namespace) -> dict[str, str]:
+    flags: dict[str, str] = {}
+    for value in args.target_flags:
+        if "=" not in value:
+            raise SystemExit("--target-flags entries must use TARGET=FLAGS")
+        target, extra = value.split("=", 1)
+        target = target.strip()
+        if not target:
+            raise SystemExit("--target-flags target must not be empty")
+        flags[target] = extra.strip()
+    return flags
+
+
 def build_target(args: argparse.Namespace, target: str) -> Path:
     dest = builtins_output_path(args, target)
     if dest.exists() and not args.clean and not args.force:
@@ -57,8 +70,10 @@ def build_target(args: argparse.Namespace, target: str) -> Path:
         shutil.rmtree(install_dir)
     install_dir.mkdir(parents=True, exist_ok=True)
 
-    c_flags = f"--target={build_target} -ffreestanding -fno-builtin"
-    asm_flags = f"--target={build_target} -ffreestanding"
+    extra_flags = target_flags(args).get(target, "")
+    prefix = f"--target={build_target} {extra_flags}".rstrip()
+    c_flags = f"{prefix} -ffreestanding -fno-builtin"
+    asm_flags = f"{prefix} -ffreestanding"
     if args.target_cpu:
         c_flags = f"--target={build_target} -mcpu={args.target_cpu} -ffreestanding -fno-builtin"
         asm_flags = f"--target={build_target} -mcpu={args.target_cpu} -ffreestanding"
@@ -122,6 +137,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--generator", default="Ninja")
     parser.add_argument("--target-cpu", help="optional -mcpu value for all requested targets")
+    parser.add_argument(
+        "--target-flags",
+        action="append",
+        default=[],
+        metavar="TARGET=FLAGS",
+        help="extra compiler flags for one target, for example arm-none-eabi=-march=armv7-a; may be repeated",
+    )
     parser.add_argument("--clean", action="store_true", help="remove existing per-target build/install dirs first")
     parser.add_argument("--force", action="store_true", help="rebuild even when the staged archive already exists")
     return parser.parse_args()

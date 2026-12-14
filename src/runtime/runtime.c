@@ -103,6 +103,10 @@ static void cyna_libc_free(void *ctx, void *ptr) {
 static CynaTrackedAlloc *cyna_tracked_allocs = NULL;
 static int64_t cyna_tracked_alloc_count = 0;
 static size_t cyna_tracked_alloc_bytes = 0;
+static int64_t cyna_total_alloc_count = 0;
+static size_t cyna_total_alloc_bytes = 0;
+static int64_t cyna_total_free_count = 0;
+static size_t cyna_total_free_bytes = 0;
 static CynaFreedAlloc cyna_freed_allocs[256];
 static size_t cyna_freed_alloc_next = 0;
 static int cyna_memory_diagnostics_enabled = -1;
@@ -145,8 +149,11 @@ static int cyna_rt_memory_diagnostics_enabled(void) {
     return 1;
 #else
     if (cyna_memory_diagnostics_enabled < 0) {
-        const char *value = getenv("CYNA_LEAK_DIAGNOSTICS");
-        cyna_memory_diagnostics_enabled = (value != NULL && value[0] != '\0' && value[0] != '0') ? 1 : 0;
+        const char *leak_value = getenv("CYNA_LEAK_DIAGNOSTICS");
+        const char *stats_value = getenv("CYNA_ALLOC_STATS");
+        const int leak_enabled = leak_value != NULL && leak_value[0] != '\0' && leak_value[0] != '0';
+        const int stats_enabled = stats_value != NULL && stats_value[0] != '\0' && stats_value[0] != '0';
+        cyna_memory_diagnostics_enabled = (leak_enabled || stats_enabled) ? 1 : 0;
     }
     return cyna_memory_diagnostics_enabled;
 #endif
@@ -194,6 +201,26 @@ void cyna_rt_assertion_fail(void) {
     cyna_rt_writer_write("cyna assertion failed\n", 22);
 #else
     fputs("cyna assertion failed\n", stderr);
+    fflush(stderr);
+#endif
+    cyna_rt_language_fail();
+}
+
+void cyna_rt_overflow_fail(void) {
+#ifdef CYNA_FREESTANDING
+    cyna_rt_writer_write("cyna integer overflow\n", 22);
+#else
+    fputs("cyna integer overflow\n", stderr);
+    fflush(stderr);
+#endif
+    cyna_rt_language_fail();
+}
+
+void cyna_rt_division_by_zero_fail(void) {
+#ifdef CYNA_FREESTANDING
+    cyna_rt_writer_write("cyna integer division by zero\n", 30);
+#else
+    fputs("cyna integer division by zero\n", stderr);
     fflush(stderr);
 #endif
     cyna_rt_language_fail();
@@ -622,6 +649,8 @@ static void cyna_track_alloc_add(void *ptr, void *raw_ptr, size_t size, const ch
     cyna_tracked_allocs = entry;
     cyna_tracked_alloc_count += 1;
     cyna_tracked_alloc_bytes += size;
+    cyna_total_alloc_count += 1;
+    cyna_total_alloc_bytes += size;
 }
 
 static CynaTrackedAlloc *cyna_track_alloc_find(void *ptr, CynaTrackedAlloc **prev_out) {
@@ -654,6 +683,8 @@ static void cyna_track_alloc_remove(void *ptr) {
     }
     cyna_tracked_alloc_count -= 1;
     cyna_tracked_alloc_bytes -= entry->size;
+    cyna_total_free_count += 1;
+    cyna_total_free_bytes += entry->size;
     cyna_root_free(entry);
 }
 
@@ -680,6 +711,8 @@ static void *cyna_try_malloc_site(size_t size, const char *site_file, int64_t si
     cyna_tracked_allocs = entry;
     cyna_tracked_alloc_count += 1;
     cyna_tracked_alloc_bytes += size;
+    cyna_total_alloc_count += 1;
+    cyna_total_alloc_bytes += size;
     return ptr;
 }
 
@@ -730,6 +763,8 @@ static void *cyna_xrealloc_site(void *ptr, size_t size, const char *site_file, i
     entry->site_line = site_line;
     entry->site_kind = site_kind;
     entry->caller = caller;
+    cyna_total_alloc_count += 1;
+    cyna_total_alloc_bytes += size;
     cyna_tracked_alloc_bytes += size;
     return out;
 }
@@ -775,6 +810,31 @@ int64_t cyna_rt_live_allocation_count(void) {
     if (!cyna_rt_memory_diagnostics_enabled()) return 0;
     return cyna_tracked_alloc_count;
 }
+
+static void cyna_rt_print_alloc_stats(void) {
+#ifndef CYNA_FREESTANDING
+    const char *value = getenv("CYNA_ALLOC_STATS");
+    if (value == NULL || value[0] == '\0' || value[0] == '0') return;
+    fprintf(stderr,
+        "cyna-alloc-stats allocations=%lld bytes=%zu frees=%lld freed_bytes=%zu live=%lld live_bytes=%zu\n",
+        (long long)cyna_total_alloc_count,
+        cyna_total_alloc_bytes,
+        (long long)cyna_total_free_count,
+        cyna_total_free_bytes,
+        (long long)cyna_tracked_alloc_count,
+        cyna_tracked_alloc_bytes);
+    fflush(stderr);
+#endif
+}
+
+#ifndef CYNA_FREESTANDING
+__attribute__((constructor))
+static void cyna_rt_register_alloc_stats(void) {
+    const char *value = getenv("CYNA_ALLOC_STATS");
+    if (value == NULL || value[0] == '\0' || value[0] == '0') return;
+    atexit(cyna_rt_print_alloc_stats);
+}
+#endif
 
 #ifndef CYNA_FREESTANDING
 static int cyna_leak_site_matches(const CynaLeakSummary *summary, const CynaTrackedAlloc *entry) {

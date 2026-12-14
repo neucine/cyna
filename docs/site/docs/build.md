@@ -316,6 +316,9 @@ util = { path = "../util", version = "0.2.0" }
 target = "native"
 cpu = ""
 opt = "debug"
+cross_module = "auto"
+features = []
+vectorize = false
 emit = []
 leak_check = false
 
@@ -358,6 +361,9 @@ Current `[build]` keys:
 - `target`
 - `cpu`
 - `opt`
+- `cross_module`
+- `features`
+- `vectorize`
 - `emit`
 - `leak_check`
 
@@ -428,11 +434,55 @@ Current supported targets:
 Current notes:
 
 - `build.target` accepts `native` or one of the compiler-supported target triples
-- `build.cpu` is forwarded to the toolchain
+- `build.cpu` is forwarded to the toolchain; `native` selects the host CPU
+- `build.features` lists compile-time target features such as `"+avx2"`. Each
+  entry must start with `+`. Features are passed to the compiler backend for
+  code generation and are not forwarded to the linker
 - `arm-none-eabi` defaults to the ARM1176JZF-S ARMv6 baseline so the runtime's
   pointer-sized atomic reference counts remain lock-free; an explicit
   `build.cpu` overrides it and must provide ARMv6-compatible atomic primitives
-- `build.opt` supports `debug` and `release`
+- `build.opt` supports `debug`, `release`, and `release-fast`. `release` maps
+  to `-O2` and `release-fast` maps to `-O3`
+- `build.cross_module` names the goal, not the mechanism. It accepts `"auto"`,
+  `"off"`, `"single"`, or `"lto"`. `"auto"` keeps debug builds partitioned and
+  emits host release executables as one LLVM module. Libraries use LTO when the
+  selected toolchain provides a matching `libLTO.dylib`. Whole-program emission
+  is preferred for executables because it needs no extra shared LTO library and
+  measured faster than LTO on the List case. The compiler marks internal
+  functions with a single call site `alwaysinline`, so combining the modules
+  lets hot container operations inline into their caller. `"auto"` only chooses
+  a cross-module mechanism for the host target; a cross-target build stays
+  partitioned unless `"single"` or `"lto"` is requested explicitly.
+  `"single"` forces whole-program emission (executables only). `"lto"` forces
+  ThinLTO (hosted macOS executables with a matching `libLTO.dylib`).
+  `"off"` keeps one object per source module. The old
+  `build.lto` and `build.single_module` booleans still parse as aliases but are
+  deprecated. Whole-program emission compiles one LLVM module, so a large cold
+  build can be slower than `"off"` even though the binary is smaller. On a
+  release executable importing the `tensor` package graph, `"auto"` was about
+  1.6x slower to build cold but almost equal on an incremental rebuild. Use
+  `"off"` when cold build time matters more than the cross-module runtime gain.
+  With a digest-verified local beta `libLTO.dylib`, ThinLTO built that graph
+  about 1.4x faster than `"auto"` cold and linked to about 39% of its size.
+  A 64x64 matmul session workload ran within a few percent of `"off"` and
+  `"auto"`. On the same beta, the List lifecycle case was 0.408 ns/op versus
+  0.429 for whole-program emission and 0.340 for Rust, so ThinLTO fixed the
+  earlier full-LTO regression there. The trade-off is indexed scan loops:
+  `bounds_scan` measured 0.277 ns/op under ThinLTO versus 0.100 for
+  whole-program emission, and `dense_view_scan` showed the same gap. The cause
+  is the ThinLTO backend missing the four-way unrolling that the normal
+  `-O2` pipeline applies to the inlined loop. `"auto"` therefore keeps
+  whole-program emission for executables. Use `"lto"` when binary size, link
+  size, or a library target matters more than a scan-heavy hot loop, and
+  recheck the relevant benchmark before relying on it.
+- `build.vectorize = true` attaches `llvm.loop.vectorize.enable` metadata to
+  detected loops that do not contain floating-point arithmetic, plus
+  `llvm.loop.vectorize.predicate.enable` so loops with bounds-check exits can
+  still vectorize. Floating-point loops are left to the normal vectorizer
+  safety checks because forcing a reduction can reassociate its adds and
+  change the result. The option is off by default because forcing the
+  vectorizer can raise compile time and code size. `cyna build --vectorize`
+  enables it for a single build
 - supported targets are compiler-defined, not discovered from external manifest data
 
 ## Emit Rules

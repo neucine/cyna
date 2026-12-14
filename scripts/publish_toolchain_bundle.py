@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 from clang_resources import stage_clang_resource_headers, resource_header_manifest
+from macho_relocation import relocate_darwin_bundle, verify_darwin_bundle
 
 
 def sha256_hex(path: Path) -> str:
@@ -107,17 +108,19 @@ def stage_compiler_rt_builtins(stage_root: Path, builtins: list[tuple[str, Path]
     return ",".join(relative_paths), ",".join(hashes)
 
 
-def copy_lld_runtime_deps(ld_lld: Path, stage_root: Path) -> list[Path]:
+def copy_lld_runtime_deps(ld_lld: Path, stage_root: Path) -> list[tuple[Path, Path]]:
     lld_lib_dir = ld_lld.parent.parent / "lib"
     if not lld_lib_dir.exists():
         return []
 
-    copied: list[Path] = []
+    copied: list[tuple[Path, Path]] = []
     for pattern in ("liblld*.dylib", "liblld*.so", "liblld*.so.*"):
         for src in sorted(lld_lib_dir.glob(pattern)):
+            if src.is_symlink():
+                continue
             dst = stage_root / "lib" / src.name
             copy_file(src, dst)
-            copied.append(dst)
+            copied.append((src, dst))
     return copied
 
 
@@ -127,8 +130,11 @@ def render_manifest(
     archiver_hash: str,
     linker_hash: Optional[str],
     objcopy_hash: Optional[str],
+    libllvm_name: Optional[str],
     libllvm_hash: Optional[str],
+    libclang_cpp_name: Optional[str],
     libclang_cpp_hash: Optional[str],
+    liblto_hash: Optional[str],
     compiler_rt_builtins: str,
     compiler_rt_builtins_hashes: str,
 ) -> str:
@@ -155,17 +161,20 @@ def render_manifest(
         lines.append('objcopy = ""')
         lines.append('objcopy_sha256 = ""')
     if libllvm_hash is not None:
-        lines.append('libllvm = "lib/libLLVM.dylib"')
+        lines.append(f'libllvm = "lib/{libllvm_name}"')
         lines.append(f'libllvm_sha256 = "{libllvm_hash}"')
     else:
         lines.append('libllvm = ""')
         lines.append('libllvm_sha256 = ""')
     if libclang_cpp_hash is not None:
-        lines.append('libclang_cpp = "lib/libclang-cpp.dylib"')
+        lines.append(f'libclang_cpp = "lib/{libclang_cpp_name}"')
         lines.append(f'libclang_cpp_sha256 = "{libclang_cpp_hash}"')
     else:
         lines.append('libclang_cpp = ""')
         lines.append('libclang_cpp_sha256 = ""')
+    if liblto_hash is not None:
+        lines.append('liblto = "lib/libLTO.dylib"')
+        lines.append(f'liblto_sha256 = "{liblto_hash}"')
     lines.append(f'compiler_rt_builtins = "{compiler_rt_builtins}"')
     lines.append(f'compiler_rt_builtins_sha256 = "{compiler_rt_builtins_hashes}"')
     lines.append('provisioned_from = "artifact"')
@@ -239,7 +248,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--kind", choices=["llvm", "target-support"], default="llvm")
     parser.add_argument("--bundle-id", help="bundle id, for example llvm")
-    parser.add_argument("--bundle-version", help="bundle version, for example 22.1.2")
+    parser.add_argument("--bundle-version", help="bundle version, for example 23.1.7")
     parser.add_argument("--host-tag", help="host triple, for example aarch64-apple-darwin")
     parser.add_argument("--family", default="llvm", help="toolchain family, defaults to llvm")
     parser.add_argument("--clang", help="path to clang executable")
@@ -248,6 +257,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--llvm-objcopy", help="path to llvm-objcopy or objcopy executable")
     parser.add_argument("--libllvm", help="path to libLLVM.dylib")
     parser.add_argument("--libclang-cpp", help="path to libclang-cpp.dylib")
+    parser.add_argument("--liblto", help="path to libLTO.dylib for Darwin LTO links")
     parser.add_argument(
         "--compiler-rt-builtins",
         action="append",
@@ -301,7 +311,8 @@ def main() -> int:
         llvm_objcopy = Path(args.llvm_objcopy).resolve() if args.llvm_objcopy else None
         libllvm = Path(args.libllvm).resolve() if args.libllvm else None
         libclang_cpp = Path(args.libclang_cpp).resolve() if args.libclang_cpp else None
-        for path in [clang, llvm_ar, ld_lld, llvm_objcopy, libllvm, libclang_cpp]:
+        liblto = Path(args.liblto).resolve() if args.liblto else None
+        for path in [clang, llvm_ar, ld_lld, llvm_objcopy, libllvm, libclang_cpp, liblto]:
             if path is None:
                 continue
             if not path.exists():
@@ -323,25 +334,62 @@ def main() -> int:
     stage_root.mkdir(parents=True, exist_ok=True)
 
     if args.kind == "llvm":
-        resource_headers = stage_clang_resource_headers(clang, stage_root)
         (stage_root / "bin").mkdir(parents=True, exist_ok=True)
-        compiler_hash = copy_tool(clang, stage_root / "bin" / "clang")
-        archiver_hash = copy_tool(llvm_ar, stage_root / "bin" / "llvm-ar")
-        linker_hash = None
-        objcopy_hash = None
-        libllvm_hash = None
-        libclang_cpp_hash = None
+        compiler_path = stage_root / "bin" / "clang"
+        archiver_path = stage_root / "bin" / "llvm-ar"
+        copy_tool(clang, compiler_path)
+        copy_tool(llvm_ar, archiver_path)
+        linker_path = None
+        objcopy_path = None
+        libllvm_path = None
+        libclang_cpp_path = None
+        liblto_path = None
         compiler_rt_builtins_paths = ""
         compiler_rt_builtins_hashes = ""
+        lld_deps: list[tuple[Path, Path]] = []
         if ld_lld is not None:
-            linker_hash = copy_tool(ld_lld, stage_root / "bin" / "ld.lld")
-            copy_lld_runtime_deps(ld_lld, stage_root)
+            linker_path = stage_root / "bin" / "ld.lld"
+            copy_tool(ld_lld, linker_path)
+            lld_deps = copy_lld_runtime_deps(ld_lld, stage_root)
         if llvm_objcopy is not None:
-            objcopy_hash = copy_tool(llvm_objcopy, stage_root / "bin" / "llvm-objcopy")
+            objcopy_path = stage_root / "bin" / "llvm-objcopy"
+            copy_tool(llvm_objcopy, objcopy_path)
         if libllvm is not None:
-            libllvm_hash = copy_file(libllvm, stage_root / "lib" / "libLLVM.dylib")
+            libllvm_path = stage_root / "lib" / libllvm.name
+            copy_file(libllvm, libllvm_path)
         if libclang_cpp is not None:
-            libclang_cpp_hash = copy_file(libclang_cpp, stage_root / "lib" / "libclang-cpp.dylib")
+            libclang_cpp_path = stage_root / "lib" / libclang_cpp.name
+            copy_file(libclang_cpp, libclang_cpp_path)
+        if liblto is not None:
+            liblto_path = stage_root / "lib" / "libLTO.dylib"
+            copy_file(liblto, liblto_path)
+        resource_headers = stage_clang_resource_headers(clang, stage_root)
+        if args.host_tag.endswith("-apple-darwin"):
+            seeds: dict[Path, Path] = {
+                clang: compiler_path,
+                llvm_ar: archiver_path,
+            }
+            if linker_path is not None:
+                seeds[ld_lld] = linker_path
+            if objcopy_path is not None:
+                seeds[llvm_objcopy] = objcopy_path
+            if libllvm_path is not None:
+                seeds[libllvm] = libllvm_path
+            if libclang_cpp_path is not None:
+                seeds[libclang_cpp] = libclang_cpp_path
+            if liblto_path is not None:
+                seeds[liblto] = liblto_path
+            seeds.update(lld_deps)
+            relocate_darwin_bundle(stage_root, seeds)
+            verify_darwin_bundle(stage_root)
+
+        compiler_hash = sha256_hex(compiler_path)
+        archiver_hash = sha256_hex(archiver_path)
+        linker_hash = sha256_hex(linker_path) if linker_path is not None else None
+        objcopy_hash = sha256_hex(objcopy_path) if objcopy_path is not None else None
+        libllvm_hash = sha256_hex(libllvm_path) if libllvm_path is not None else None
+        libclang_cpp_hash = sha256_hex(libclang_cpp_path) if libclang_cpp_path is not None else None
+        liblto_hash = sha256_hex(liblto_path) if liblto_path is not None else None
         compiler_rt_builtins = collect_compiler_rt_builtins(args, clang)
         if compiler_rt_builtins:
             compiler_rt_builtins_paths, compiler_rt_builtins_hashes = stage_compiler_rt_builtins(stage_root, compiler_rt_builtins)
@@ -351,8 +399,11 @@ def main() -> int:
             archiver_hash,
             linker_hash,
             objcopy_hash,
+            libllvm_path.name if libllvm_path is not None else None,
             libllvm_hash,
+            libclang_cpp_path.name if libclang_cpp_path is not None else None,
             libclang_cpp_hash,
+            liblto_hash,
             compiler_rt_builtins_paths,
             compiler_rt_builtins_hashes,
         )

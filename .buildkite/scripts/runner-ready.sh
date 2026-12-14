@@ -14,7 +14,12 @@ trap 'rm -rf "$tmp"' EXIT
 case "$platform:$(uname -s)" in
   macos:Darwin)
     export PATH="/opt/homebrew/bin:$PATH"
-    export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix llvm@22)/bin:$(brew --prefix lld@22)/bin:$PATH"
+    llvm_major="$(python3 .buildkite/scripts/current-llvm-version.py | cut -d. -f1)"
+    llvm_prefix="$(brew --prefix "llvm@$llvm_major" 2>/dev/null || true)"
+    if [ ! -x "$llvm_prefix/bin/clang" ]; then llvm_prefix="$(brew --prefix llvm)"; fi
+    lld_prefix="$(brew --prefix "lld@$llvm_major" 2>/dev/null || true)"
+    if [ ! -x "$lld_prefix/bin/ld.lld" ]; then lld_prefix="$(brew --prefix lld)"; fi
+    export PATH="$(brew --prefix python@3.13)/libexec/bin:$llvm_prefix/bin:$lld_prefix/bin:$PATH"
     for node_bin in "$HOME"/.nvm/versions/node/*/bin; do
       if [ -x "$node_bin/node" ]; then
         export PATH="$node_bin:$PATH"
@@ -23,7 +28,8 @@ case "$platform:$(uname -s)" in
     done
     ;;
   linux:Linux)
-    export PATH="/opt/neucine-release-tools/zig-0.17.0:/usr/lib/llvm-22/bin:$PATH"
+    llvm_major="$(python3 .buildkite/scripts/current-llvm-version.py | cut -d. -f1)"
+    export PATH="/opt/neucine-release-tools/zig-0.17.0:/usr/lib/llvm-$llvm_major/bin:/usr/lib/llvm-23/bin:/usr/lib/llvm-22/bin:$PATH"
     ;;
   *) echo "Wrong host for $platform" >&2; exit 1 ;;
 esac
@@ -42,7 +48,7 @@ if version:
     assert match and match.group(1) == version, "installer version does not match release version"
 PY
 test "$(zig version)" = 0.17.0
-test "$(basename "$(clang -print-resource-dir)")" = 22
+test "$(basename "$(clang -print-resource-dir)")" = "$llvm_major"
 for tool in python3 zig clang llvm-ar llvm-objcopy ld.lld node cc ar; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done

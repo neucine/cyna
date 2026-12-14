@@ -16,6 +16,39 @@ test "discard binding evaluates values and drops owned results" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "discard_binding", "native_discard_binding.cy", source, 42);
 }
 
+test "optional plain dense clone preserves payloads" {
+    const source =
+        \\fn main(): i32 {
+        \\    var slots: [:]?i32 = [none, 5, 7];
+        \\    const copied = slots.clone();
+        \\    var sum: i32 = 0;
+        \\    var index: usize = 0;
+        \\    while index < copied.len() {
+        \\        if copied[index] is value { sum = sum + value; }
+        \\        index = index + 1;
+        \\    }
+        \\    if sum != 12 { return 1; }
+        \\    return 0;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "optional_plain_clone", "native_optional_plain_clone.cy", source, 0);
+}
+
+test "optional owned dense clone preserves shared payloads" {
+    const source =
+        \\fn main(): i32 {
+        \\    var slots: [:]?string = [none, "Ada".clone(), "Bob".clone()];
+        \\    const copied = slots.clone();
+        \\    if copied.len() != 3 { return 1; }
+        \\    if copied[1] is value {
+        \\        if value == "Ada" { return 0; }
+        \\    }
+        \\    return 2;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "optional_owned_clone", "native_optional_owned_clone.cy", source, 0);
+}
+
 test "native language failures report assertion bounds and capacity" {
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
@@ -64,6 +97,108 @@ test "dense push grows past literal capacity" {
         \\}
     ;
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "dense_push_grows_past_literal_capacity", "native_dense_push_grows_past_literal_capacity.cy", source, 42);
+}
+
+test "dense capacity reflects growth and List capacity stays exact" {
+    const source =
+        \\fn main(): i32 {
+        \\    var rows: [:]i32 = [1, 2, 3, 4, 5];
+        \\    if rows.capacity() < rows.len() { return 1; }
+        \\    var index: i32 = 0;
+        \\    while index < 100 {
+        \\        rows.push(index);
+        \\        index = index + 1;
+        \\    }
+        \\    if rows.len() != 105 { return 2; }
+        \\    if rows.capacity() < rows.len() { return 3; }
+        \\
+        \\    var xs: List<i32> = list<i32>();
+        \\    index = 0;
+        \\    while index < 50 {
+        \\        xs.push(index);
+        \\        index = index + 1;
+        \\    }
+        \\    if xs.capacity != xs.storage.capacity() { return 4; }
+        \\    if xs.capacity < xs.len() { return 5; }
+        \\    if xs.len() != 50 { return 6; }
+        \\    xs.reserve(200);
+        \\    if xs.capacity != xs.storage.capacity() { return 7; }
+        \\    if xs.capacity < 200 { return 8; }
+        \\    if xs.len() != 50 { return 9; }
+        \\    return 42;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "dense_capacity_growth", "native_dense_capacity_growth.cy", source, 42);
+}
+
+test "dense push consumes owned temporary and named value" {
+    const source =
+        \\fn main(): i32 {
+        \\    var source: [:]i32 = [7];
+        \\    var snapshots: [:][:]i32 = [];
+        \\    snapshots.push(source.clone());
+        \\    const named = source.clone();
+        \\    snapshots.push(named);
+        \\    return snapshots[0][0] + snapshots[1][0];
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "dense_owned_push", "native_dense_owned_push.cy", source, 14);
+}
+
+test "dense push converts a record to an optional element" {
+    const source =
+        \\struct Packet { value: i32; }
+        \\fn main(): i32 {
+        \\    var rows: [:]?Packet = [];
+        \\    rows.push(Packet { value: 7 });
+        \\    if rows[0] is value { return value.value - 7; }
+        \\    return 1;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "dense_optional_push", "native_dense_optional_push.cy", source, 0);
+}
+
+test "dense push converts an owned record to an optional element" {
+    const source =
+        \\struct Packet { values: List<i32>; }
+        \\fn main(): i32 {
+        \\    var rows: [:]?Packet = [];
+        \\    rows.push(Packet { values: [1, 2, 3] });
+        \\    if rows[0] is value {
+        \\        if value.values.len() == 3 { return 0; }
+        \\    }
+        \\    return 1;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "dense_optional_owned_push", "native_dense_optional_owned_push.cy", source, 0);
+}
+
+test "sparse insert consumes owned temporary" {
+    const source =
+        \\fn main(): i32 {
+        \\    var source: [:]i32 = [7];
+        \\    var slots: [;][:]i32 = [; 2];
+        \\    slots.insert(0, source.clone());
+        \\    if slots[0] is value { return value[0]; }
+        \\    return 0;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "sparse_owned_insert", "native_sparse_owned_insert.cy", source, 7);
+}
+
+test "sparse insert converts a record to an optional element" {
+    const source =
+        \\struct Packet { value: i32; }
+        \\fn main(): i32 {
+        \\    var slots: [;]?Packet = [; 1];
+        \\    slots.insert(0, Packet { value: 7 });
+        \\    if slots[0] is inner {
+        \\        if inner is value { return value.value - 7; }
+        \\    }
+        \\    return 1;
+        \\}
+    ;
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "sparse_optional_insert", "native_sparse_optional_insert.cy", source, 0);
 }
 
 test "dense and sparse storage runtime behaviors work" {

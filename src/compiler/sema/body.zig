@@ -10725,6 +10725,18 @@ pub fn Owner(comptime host: anytype) type {
                     return result;
                 }
             }
+            if (builtin_method_id == .sequence_capacity) {
+                if (type_resolution.typeBuiltinCapacityMethod(typeConstructionContext(context), object.type_id)) |method_builtin| {
+                    try expectNoExplicitMethodTypeArgs(context, path, call);
+                    if (call.args.len != 0) {
+                        try context.diagnostic_context.emitToken(path, call.method_token, "{s}.capacity expects no arguments", .{method_builtin.owner_name});
+                        return SemaError.SemanticFailed;
+                    }
+                    owns_object_expr = false;
+                    out.* = .{ .sequence_capacity = object.expr };
+                    return withBuiltinMethod(makeTypedExprFromId(out, try canonicalIntegerTypeId(context, "usize")), .sequence_capacity);
+                }
+            }
             if (builtin_method_id == .sequence_clear or builtin_method_id == .sparse_clear) {
                 if (type_resolution.typeBuiltinClearMethod(typeConstructionContext(context), object.type_id)) |method_builtin| {
                     try expectNoExplicitMethodTypeArgs(context, path, call);

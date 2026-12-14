@@ -5,7 +5,7 @@ pub const usage =
     \\  fmt      format sources and simplify redundant construction types [--check]
     \\  doc      render public API documentation as Markdown
     \\  check    run semantic analysis
-    \\  build    compile a file or project; optional emits: --emit-tok --emit-ast --emit-sir --emit-lir --emit-ll --emit-c-header --emit-asm-include --emit-obj --emit-elf --emit-bin --emit-hex [--verbose] [--timings] [--jobs <count>] --output <path>
+    \\  build    compile a file or project; optional emits: --emit-tok --emit-ast --emit-sir --emit-lir --emit-facts --emit-ll --emit-c-header --emit-asm-include --emit-obj --emit-elf --emit-bin --emit-hex [--verbose] [--timings] [--jobs <count>] --output <path>
     \\  install  prepare the Cyna distribution and resolve local manifest dependencies
     \\  run      build and execute a file or project
     \\  test     discover and run independent *.test.cy test roots
@@ -26,6 +26,7 @@ pub const build_usage =
     \\  --emit-ast              emit an AST declaration summary
     \\  --emit-sir              emit semantic IR text
     \\  --emit-lir              emit lowered IR text
+    \\  --emit-facts            emit carried optimization facts
     \\  --emit-ll, --emit-llvm  emit LLVM IR
     \\  --emit-c-header         emit a C header for exported C declarations
     \\  --emit-asm-include      emit assembler include definitions
@@ -33,6 +34,8 @@ pub const build_usage =
     \\  --emit-elf              emit an ELF image
     \\  --emit-bin              emit a raw binary image
     \\  --emit-hex              emit an Intel HEX image
+    \\  --vectorize             attach loop vectorization hints to the LLVM IR
+    \\  --cross-module <mode>   auto, off, single, or lto for release builds
     \\  --verbose               print detailed build progress and external tool commands
     \\  --jobs <count>          compile modules and LLVM objects with up to count workers
     \\  --timings               print structured compilation phase timings

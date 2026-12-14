@@ -96,9 +96,18 @@ pub fn lowerParams(self: anytype, params: []const sir.Param) LowerError![]lir.Pa
         dst.* = .{
             .name = param.name,
             .ty = try lowerParamType(self, param),
+            .read_only = try paramIsConstRef(self, param),
         };
     }
     return out;
+}
+
+fn paramIsConstRef(self: anytype, param: sir.Param) LowerError!bool {
+    const node = try self.mb.canonicalTypeNode(param.type_id);
+    return switch (node.*) {
+        .ref_ => |ref_type| ref_type.is_const,
+        else => false,
+    };
 }
 
 pub fn lowerParamType(self: anytype, param: sir.Param) LowerError!lir.TypeId {
@@ -437,8 +446,20 @@ pub fn lowerOptionalIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
         return;
     }
 
-    const opt_v = try self.lowerExpr(if_stmt.condition);
-    const opt_ty = try @TypeOf(self.*).lowerExprType(self, if_stmt.condition);
+    var opt_v = try self.lowerExpr(if_stmt.condition);
+    var opt_ty = try @TypeOf(self.*).lowerExprType(self, if_stmt.condition);
+    // A borrowed optional subject arrives as a pointer to the optional storage.
+    // Read the snapshot once so tag and payload extraction see an aggregate.
+    switch (self.mb.types.items[opt_ty]) {
+        .pointer => |pointee| switch (self.mb.types.items[pointee]) {
+            .optional => {
+                opt_ty = pointee;
+                opt_v = try self.emit(.{ .load = opt_v }, pointee);
+            },
+            else => {},
+        },
+        else => {},
+    }
     const drop_opt_value = if (try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, if_stmt.condition) and try @TypeOf(self.*).typeNeedsDrop(self, opt_ty))
         opt_v
     else

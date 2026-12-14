@@ -3288,6 +3288,10 @@ Invariant:
 [init_len, capacity) uninitialized
 ```
 
+`var.len()` reports the initialized prefix length and `var.capacity()` reports
+the allocated slot count. Appending grows capacity as needed, so the two values
+can differ.
+
 Dense storage is for code that needs direct control over owned element storage
 shape without introducing empty-slot semantics.
 

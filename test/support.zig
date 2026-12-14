@@ -5,6 +5,7 @@ const runtime_inventory = @import("cyna").runtime_inventory;
 const toolchain_support = @import("cyna").toolchain_support;
 const compiler = @import("cyna").compiler;
 const emitter = compiler.emitter;
+const llvm_backend = @import("cyna").llvm_backend;
 const lexer = compiler.lexer;
 const loader = compiler.loader;
 const lower = compiler.lower;
@@ -282,6 +283,30 @@ pub fn emitLlvmSource(allocator: std.mem.Allocator, path: []const u8, source: []
     return emitLlvmSourceWithTarget(allocator, path, source, null);
 }
 
+pub fn emitFactsSource(allocator: std.mem.Allocator, path: []const u8, source: []const u8) ![]u8 {
+    var loaded = try loadSourceProgram(allocator, path, source);
+    defer loaded.deinit(allocator);
+
+    const debug_source_map = try buildDebugSourceMap(allocator, loaded.loaded.module_names, loaded.loaded.source_paths);
+    defer allocator.free(debug_source_map);
+
+    const module = try sema.buildSirWithOptions(allocator, loaded.root_path, loaded.loaded.program, .{});
+    defer module.deinit(allocator);
+
+    const lir_module = try lower.lowerModuleWithOptions(allocator, module, .{
+        .debug_source_map = debug_source_map,
+        .fallback_source_path = loaded.root_path,
+    });
+    defer lir_module.deinit(allocator);
+
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var out_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &out);
+    try llvm_backend.dumpFacts(allocator, &out_writer.writer, lir_module, null);
+    out = out_writer.toArrayList();
+    return out.toOwnedSlice(allocator);
+}
+
 pub fn emitLlvmSourceWithTarget(allocator: std.mem.Allocator, path: []const u8, source: []const u8, target: ?[]const u8) ![]u8 {
     return emitLlvmSourceWithOptions(allocator, path, source, target, .{});
 }
@@ -306,6 +331,35 @@ pub fn emitLlvmSourceWithOptions(allocator: std.mem.Allocator, path: []const u8,
     defer lir_module.deinit(allocator);
 
     return emitter.emitModuleWithOptions(allocator, lir_module, emit_options);
+}
+
+/// Optimize emitted LLVM IR with clang and return the optimized textual IR.
+/// This proves what LLVM inferred after Cyna handed over its explicit facts.
+pub fn optimizeLlvmText(allocator: std.mem.Allocator, llvm_ir: []const u8) ![]u8 {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const tmp_root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(tmp_root);
+    const input_path = try std.fs.path.join(allocator, &.{ tmp_root, "input.ll" });
+    defer allocator.free(input_path);
+    const output_path = try std.fs.path.join(allocator, &.{ tmp_root, "output.ll" });
+    defer allocator.free(output_path);
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "input.ll", .data = llvm_ir });
+
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const clang = try clangExecutable(scratch.allocator());
+    const result = try compat.runProcess(scratch.allocator(), .{
+        .argv = &.{ clang, "-O2", "-S", "-emit-llvm", "-x", "ir", input_path, "-o", output_path },
+    });
+    if (result.term.exited != 0 and result.stderr.len != 0) {
+        std.debug.print("{s}", .{result.stderr});
+    }
+    try std.testing.expectEqual(@as(u8, 0), result.term.exited);
+
+    return compat.readFileAlloc(allocator, output_path, 1 << 24);
 }
 
 pub fn artifactDepsForSource(allocator: std.mem.Allocator, path: []const u8, source: []const u8) !backend_support.ArtifactDeps {

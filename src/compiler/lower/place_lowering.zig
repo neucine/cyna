@@ -1,6 +1,7 @@
 const std = @import("std");
 const sir = @import("../sema/sir.zig");
 const identity = @import("../sema/identity.zig");
+const runtime_symbols = @import("../../runtime/symbols.zig");
 const lir = @import("lir.zig");
 const errors = @import("errors.zig");
 const LowerError = errors.Error;
@@ -203,18 +204,66 @@ pub fn lowerIndexFromPointerValue(self: anytype, ptr_value: lir.ValueId, contain
     const elem_ptr = switch (self.mb.types.items[container_ty]) {
         .slice => blk: {
             const slice_value = try self.emit(.{ .load = ptr_value }, container_ty);
+            const len_value = try self.emit(.{ .extract_slice_len = slice_value }, self.mb.i64_type);
+            try emitIndexBoundsCheck(self, index_value, len_value);
             const base_ptr = try self.emit(.{ .extract_slice_ptr = slice_value }, elem_ptr_ty);
             break :blk try self.emit(.{ .index_ptr = .{
                 .ptr = base_ptr,
                 .index = index_value,
             } }, elem_ptr_ty);
         },
-        else => try self.emit(.{ .index_ptr = .{
-            .ptr = ptr_value,
-            .index = index_value,
-        } }, elem_ptr_ty),
+        .array => |array_ty| blk: {
+            const len_value = try self.emit(.{ .const_int = @intCast(array_ty.len) }, self.mb.i64_type);
+            try emitIndexBoundsCheck(self, index_value, len_value);
+            break :blk try self.emit(.{ .index_ptr = .{
+                .ptr = ptr_value,
+                .index = index_value,
+            } }, elem_ptr_ty);
+        },
+        else => return error.LowerInvariantViolation,
     };
     return self.emit(.{ .load = elem_ptr }, elem_ty);
+}
+
+/// Guard a user-visible array or slice index. Internal element walks whose
+/// bounds are already established by their loop use `index_ptr` directly and
+/// do not pass through this helper.
+fn emitIndexBoundsCheck(
+    self: anytype,
+    index_value: lir.ValueId,
+    len_value: lir.ValueId,
+) LowerError!void {
+    const zero = try self.emit(.{ .const_int = 0 }, self.mb.i64_type);
+    const negative = try self.emit(.{ .int_cmp = .{
+        .op = .lt,
+        .lhs = index_value,
+        .rhs = zero,
+    } }, self.mb.bool_type);
+    const too_high = try self.emit(.{ .int_cmp = .{
+        .op = .ge,
+        .lhs = index_value,
+        .rhs = len_value,
+    } }, self.mb.bool_type);
+    const out_of_bounds = try @TypeOf(self.*).emitBoolOr(self, negative, too_high);
+
+    const fail_block = try self.beginBlock("index_bounds_fail");
+    const ok_block = try self.beginBlock("index_bounds_ok");
+    try self.endBlock(.{ .cond_br = .{
+        .condition = out_of_bounds,
+        .then_block = fail_block,
+        .else_block = ok_block,
+    } });
+
+    self.current_block = fail_block;
+    _ = try @TypeOf(self.*).emitRuntimeCall(
+        self,
+        runtime_symbols.name(.bounds_fail),
+        &.{ index_value, len_value },
+        self.mb.void_type,
+    );
+    try self.endBlock(.{ .@"unreachable" = {} });
+
+    self.current_block = ok_block;
 }
 
 pub fn lowerSparseIndexFromPointer(
@@ -568,6 +617,8 @@ pub fn lowerIndexPlacePointer(
     return switch (self.mb.types.items[base.ty]) {
         .array => |array_ty| blk: {
             const ptr_ty = try self.mb.appendType(.{ .pointer = array_ty.elem });
+            const len_value = try self.emit(.{ .const_int = @intCast(array_ty.len) }, self.mb.i64_type);
+            try emitIndexBoundsCheck(self, index_value, len_value);
             break :blk .{
                 .ptr_value = try self.emit(.{ .index_ptr = .{
                     .ptr = base.ptr_value,
@@ -579,6 +630,8 @@ pub fn lowerIndexPlacePointer(
         .slice => |item_ty| blk: {
             const ptr_ty = try self.mb.appendType(.{ .pointer = item_ty });
             const slice_value = try self.emit(.{ .load = base.ptr_value }, base.ty);
+            const len_value = try self.emit(.{ .extract_slice_len = slice_value }, self.mb.i64_type);
+            try emitIndexBoundsCheck(self, index_value, len_value);
             const base_ptr = try self.emit(.{ .extract_slice_ptr = slice_value }, ptr_ty);
             break :blk .{
                 .ptr_value = try self.emit(.{ .index_ptr = .{

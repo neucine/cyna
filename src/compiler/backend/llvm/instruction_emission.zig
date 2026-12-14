@@ -24,6 +24,12 @@ fn emitTrackedAllocCall(writer: anytype, dest_id: u32, size_ref: []const u8, lin
     });
 }
 
+fn emitTrackedReallocCall(writer: anytype, dest_id: u32, ptr_id: u32, size_ref: []const u8, line: u32, kind_global: []const u8) Error!void {
+    try writer.print("  %v{} = call ptr @cyna_rt_tracked_realloc_site(ptr %v{}, i64 {s}, ptr @{s}, i64 {}, ptr @{s})\n", .{
+        dest_id, ptr_id, size_ref, allocation_site_file_global, line, kind_global,
+    });
+}
+
 fn findFunctionByAbiName(module: lir.Module, name: []const u8) ?lir.Function {
     for (module.functions) |function| {
         if (function.abi_name) |abi_name| {
@@ -321,9 +327,25 @@ fn emitSparsePayloadPtr(writer: anytype, allocator: std.mem.Allocator, module: l
     try writer.writeByte('\n');
 }
 
+fn emitArithmeticTrap(writer: anytype, inst_id: u32, condition: u32, suffix: []const u8, fail_symbol: []const u8) Error!void {
+    try writer.print("  br i1 %v{}, label %arith_{s}_{}, label %arith_{s}_ok_{}\n", .{
+        condition,
+        suffix,
+        inst_id,
+        suffix,
+        inst_id,
+    });
+    try writer.print("arith_{s}_{}:\n", .{ suffix, inst_id });
+    try writer.print("  call void @{s}()\n", .{fail_symbol});
+    try writer.writeAll("  unreachable\n");
+    try writer.print("arith_{s}_ok_{}:\n", .{ suffix, inst_id });
+}
+
 fn emitDensePushMutation(writer: anytype, allocator: std.mem.Allocator, module: lir.Module, info: []const common.ValueInfo, next_temp_id: *u32, value: lir.TernaryValue, comptime move: bool) Error!void {
     const elem_ty = try types.llvmPointeeType(allocator, module, info, value.b);
     defer allocator.free(elem_ty);
+    const element_type = info[value.b].pointee orelse return error.BackendInvariantViolation;
+    const plain_copy = lir.typeHasPlainCopy(module, element_type);
     const before_id = nextTempId(next_temp_id);
     const before_len_id = nextTempId(next_temp_id);
     const len_overflow_id = nextTempId(next_temp_id);
@@ -344,32 +366,22 @@ fn emitDensePushMutation(writer: anytype, allocator: std.mem.Allocator, module: 
     const data_id = nextTempId(next_temp_id);
     const len_id = nextTempId(next_temp_id);
     const cap_id = nextTempId(next_temp_id);
-    const oob_id = nextTempId(next_temp_id);
     const slot_id = nextTempId(next_temp_id);
-    const copy_slot_id = if (move) 0 else nextTempId(next_temp_id);
-    const copy_fn_id = if (move) 0 else nextTempId(next_temp_id);
+    const copy_slot_id = if (move or plain_copy) 0 else nextTempId(next_temp_id);
+    const copy_fn_id = if (move or plain_copy) 0 else nextTempId(next_temp_id);
     const len_inc_id = nextTempId(next_temp_id);
     const cv0_id = nextTempId(next_temp_id);
     const cv1_id = nextTempId(next_temp_id);
-    const fail_label = try std.fmt.allocPrint(allocator, "dense_push_fail_{}", .{carrier_id});
-    defer allocator.free(fail_label);
-    const ok_label = try std.fmt.allocPrint(allocator, "dense_push_ok_{}", .{carrier_id});
-    defer allocator.free(ok_label);
-
     try writer.print("  %v{} = load {s}, ptr ", .{ carrier_id, dense_carrier_llvm_type });
     try common.writeValueRef(writer, module, info, value.a);
     try writer.writeByte('\n');
     try writer.print("  %v{} = extractvalue {s} %v{}, 0\n", .{ data_id, dense_carrier_llvm_type, carrier_id });
     try writer.print("  %v{} = extractvalue {s} %v{}, 1\n", .{ len_id, dense_carrier_llvm_type, carrier_id });
     try writer.print("  %v{} = extractvalue {s} %v{}, 2\n", .{ cap_id, dense_carrier_llvm_type, carrier_id });
-    try writer.print("  %v{} = icmp sge i64 %v{}, %v{}\n", .{ oob_id, len_id, cap_id });
-    try writer.print("  br i1 %v{}, label %{s}, label %{s}\n", .{ oob_id, fail_label, ok_label });
-    try writer.print("{s}:\n", .{fail_label});
-    try writer.print("  call void @{s}(i64 %v{}, i64 %v{})\n", .{ runtime_symbols.capacity_fail_symbol, want_id, cap_id });
-    try writer.writeAll("  unreachable\n");
-    try writer.print("{s}:\n", .{ok_label});
+    // Reserve above guarantees `len < cap`, so the post-reserve bounds check
+    // would always pass. Keep the hot append path branch-free here.
     try writer.print("  %v{} = getelementptr inbounds {s}, ptr %v{}, i64 %v{}\n", .{ slot_id, elem_ty, data_id, len_id });
-    if (move) {
+    if (move or plain_copy) {
         const loaded_id = nextTempId(next_temp_id);
         try writer.print("  %v{} = load {s}, ptr ", .{ loaded_id, elem_ty });
         try common.writeValueRef(writer, module, info, value.b);
@@ -458,8 +470,6 @@ fn storageElementType(allocator: std.mem.Allocator, module: lir.Module, info: []
 }
 
 fn emitDenseReserveMutation(writer: anytype, allocator: std.mem.Allocator, module: lir.Module, info: []const common.ValueInfo, next_temp_id: *u32, value: lir.TernaryValue, want_override: ?u32) Error!void {
-    const elem_ty = try storageElementType(allocator, module, info, value.a);
-    defer allocator.free(elem_ty);
     const elem_sem_ty = switch (module.types[try storageSemanticType(module, info, value.a)]) {
         .dense_array => |item_ty| item_ty,
         else => return error.BackendInvariantViolation,
@@ -481,12 +491,6 @@ fn emitDenseReserveMutation(writer: anytype, allocator: std.mem.Allocator, modul
     defer allocator.free(loop_label);
     const alloc_label = try std.fmt.allocPrint(allocator, "dense_reserve_alloc_{}", .{carrier_id});
     defer allocator.free(alloc_label);
-    const copy_cond_label = try std.fmt.allocPrint(allocator, "dense_reserve_copy_cond_{}", .{carrier_id});
-    defer allocator.free(copy_cond_label);
-    const copy_body_label = try std.fmt.allocPrint(allocator, "dense_reserve_copy_body_{}", .{carrier_id});
-    defer allocator.free(copy_body_label);
-    const copy_done_label = try std.fmt.allocPrint(allocator, "dense_reserve_copy_done_{}", .{carrier_id});
-    defer allocator.free(copy_done_label);
     const next_cap_ptr_id = nextTempId(next_temp_id);
     const next_seed_id = nextTempId(next_temp_id);
     const loop_cap_id = nextTempId(next_temp_id);
@@ -495,14 +499,6 @@ fn emitDenseReserveMutation(writer: anytype, allocator: std.mem.Allocator, modul
     const alloc_cap_id = nextTempId(next_temp_id);
     const alloc_bytes_id = nextTempId(next_temp_id);
     const new_data_id = nextTempId(next_temp_id);
-    const index_ptr_id = nextTempId(next_temp_id);
-    const index_id = nextTempId(next_temp_id);
-    const copy_keep_id = nextTempId(next_temp_id);
-    const dst_elem_id = nextTempId(next_temp_id);
-    const src_elem_id = nextTempId(next_temp_id);
-    const elem_val_id = nextTempId(next_temp_id);
-    const index_next_id = nextTempId(next_temp_id);
-    const has_old_data_id = nextTempId(next_temp_id);
     const grown0_id = nextTempId(next_temp_id);
     const grown1_id = nextTempId(next_temp_id);
 
@@ -553,30 +549,10 @@ fn emitDenseReserveMutation(writer: anytype, allocator: std.mem.Allocator, modul
     try writer.print("  %v{} = mul i64 %v{}, {}\n", .{ alloc_bytes_id, alloc_cap_id, elem_size });
     const dense_reserve_size = try std.fmt.allocPrint(allocator, "%v{}", .{alloc_bytes_id});
     defer allocator.free(dense_reserve_size);
-    try emitTrackedAllocCall(writer, new_data_id, dense_reserve_size, 1561, ".cyna.alloc.dense.reserve.data");
-    try writer.print("  %v{} = alloca i64\n", .{index_ptr_id});
-    try writer.writeAll("  store i64 0, ptr ");
-    try writer.print("%v{}\n", .{index_ptr_id});
-    try writer.print("  br label %{s}\n", .{copy_cond_label});
-    try writer.print("{s}:\n", .{copy_cond_label});
-    try writer.print("  %v{} = load i64, ptr %v{}\n", .{ index_id, index_ptr_id });
-    try writer.print("  %v{} = icmp slt i64 %v{}, %v{}\n", .{ copy_keep_id, index_id, len_id });
-    try writer.print("  br i1 %v{}, label %{s}, label %{s}\n", .{ copy_keep_id, copy_body_label, copy_done_label });
-    try writer.print("{s}:\n", .{copy_body_label});
-    try writer.print("  %v{} = getelementptr inbounds {s}, ptr %v{}, i64 %v{}\n", .{ dst_elem_id, elem_ty, new_data_id, index_id });
-    try writer.print("  %v{} = getelementptr inbounds {s}, ptr %v{}, i64 %v{}\n", .{ src_elem_id, elem_ty, data_id, index_id });
-    try writer.print("  %v{} = load {s}, ptr %v{}\n", .{ elem_val_id, elem_ty, src_elem_id });
-    try writer.print("  store {s} %v{}, ptr %v{}\n", .{ elem_ty, elem_val_id, dst_elem_id });
-    try writer.print("  %v{} = add i64 %v{}, 1\n", .{ index_next_id, index_id });
-    try writer.print("  store i64 %v{}, ptr %v{}\n", .{ index_next_id, index_ptr_id });
-    try writer.print("  br label %{s}\n", .{copy_cond_label});
-    try writer.print("{s}:\n", .{copy_done_label});
-    try writer.print("  %v{} = icmp ne ptr %v{}, null\n", .{ has_old_data_id, data_id });
-    try writer.print("  br i1 %v{}, label %dense_reserve_free_{}, label %dense_reserve_store_{}\n", .{ has_old_data_id, carrier_id, carrier_id });
-    try writer.print("dense_reserve_free_{}:\n", .{carrier_id});
-    try writer.print("  call void @cyna_rt_tracked_free(ptr %v{})\n", .{data_id});
-    try writer.print("  br label %dense_reserve_store_{}\n", .{carrier_id});
-    try writer.print("dense_reserve_store_{}:\n", .{carrier_id});
+    // Grow in place when the allocator can. Reallocating is a bitwise move of
+    // the owning elements, which matches the previous allocate-copy-free path
+    // and lets the allocator use in-place growth or an optimized memcpy.
+    try emitTrackedReallocCall(writer, new_data_id, data_id, dense_reserve_size, 1561, ".cyna.alloc.dense.reserve.data");
     try writer.print("  %v{} = insertvalue {s} %v{}, ptr %v{}, 0\n", .{ grown0_id, dense_carrier_llvm_type, carrier_id, new_data_id });
     try writer.print("  %v{} = insertvalue {s} %v{}, i64 %v{}, 2\n", .{ grown1_id, dense_carrier_llvm_type, grown0_id, alloc_cap_id });
     try writer.print("  store {s} %v{}, ptr ", .{ dense_carrier_llvm_type, grown1_id });
@@ -1875,48 +1851,86 @@ pub fn emitInstruction(
         .int_binop => |bin| {
             const inst_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
             defer allocator.free(inst_ty);
-            const op = switch (bin.op) {
-                .add => "add",
+            const int_ty: ?lir.IntType = switch (module.types[inst.ty.?]) {
+                .int => |value| value,
+                else => null,
+            };
+            const plain_op: ?[]const u8 = switch (bin.op) {
+                .add, .sub, .mul => blk: {
+                    const int_value = int_ty orelse return error.BackendInvariantViolation;
+                    const base = switch (bin.op) {
+                        .add => "add",
+                        .sub => "sub",
+                        else => "mul",
+                    };
+                    const sign_prefix = if (int_value.signed) "s" else "u";
+                    const pair_ty = try std.fmt.allocPrint(allocator, "{{ {s}, i1 }}", .{inst_ty});
+                    defer allocator.free(pair_ty);
+                    const pair_id = nextTempId(next_temp_id);
+                    try writer.print("  %v{} = call {s} @llvm.{s}{s}.with.overflow.i{d}({s} ", .{
+                        pair_id,
+                        pair_ty,
+                        sign_prefix,
+                        base,
+                        int_value.bits,
+                        inst_ty,
+                    });
+                    try common.writeValueRef(writer, module, info, bin.lhs);
+                    try writer.print(", {s} ", .{inst_ty});
+                    try common.writeValueRef(writer, module, info, bin.rhs);
+                    try writer.writeAll(")\n");
+                    try writer.print("  %v{} = extractvalue {s} %v{}, 0\n", .{ inst.id.?, pair_ty, pair_id });
+                    const overflow_id = nextTempId(next_temp_id);
+                    try writer.print("  %v{} = extractvalue {s} %v{}, 1\n", .{ overflow_id, pair_ty, pair_id });
+                    try emitArithmeticTrap(writer, inst.id.?, overflow_id, "overflow", runtime_symbols.overflow_fail_symbol);
+                    break :blk null;
+                },
+                .div, .mod => blk: {
+                    const int_value = int_ty orelse return error.BackendInvariantViolation;
+                    const zero_id = nextTempId(next_temp_id);
+                    try writer.print("  %v{} = icmp eq {s} ", .{ zero_id, inst_ty });
+                    try common.writeValueRef(writer, module, info, bin.rhs);
+                    try writer.writeAll(", 0\n");
+                    try emitArithmeticTrap(writer, inst.id.?, zero_id, "divide", runtime_symbols.division_by_zero_fail_symbol);
+                    if (int_value.signed) {
+                        const min_id = nextTempId(next_temp_id);
+                        const minus_one_id = nextTempId(next_temp_id);
+                        try writer.print("  %v{} = icmp eq {s} ", .{ min_id, inst_ty });
+                        try common.writeValueRef(writer, module, info, bin.lhs);
+                        const min_value: i128 = -(@as(i128, 1) << @intCast(int_value.bits - 1));
+                        try writer.print(", {}\n", .{min_value});
+                        try writer.print("  %v{} = icmp eq {s} ", .{ minus_one_id, inst_ty });
+                        try common.writeValueRef(writer, module, info, bin.rhs);
+                        try writer.writeAll(", -1\n");
+                        const overflow_id = nextTempId(next_temp_id);
+                        try writer.print("  %v{} = and i1 %v{}, %v{}\n", .{ overflow_id, min_id, minus_one_id });
+                        try emitArithmeticTrap(writer, inst.id.?, overflow_id, "overflow", runtime_symbols.overflow_fail_symbol);
+                    }
+                    break :blk if (bin.op == .div)
+                        (if (int_value.signed) "sdiv" else "udiv")
+                    else
+                        (if (int_value.signed) "srem" else "urem");
+                },
                 .wrap_add => "add",
-                .sub => "sub",
                 .wrap_sub => "sub",
-                .mul => "mul",
                 .wrap_mul => "mul",
-                .div => blk: {
-                    const int_ty = switch (module.types[inst.ty.?]) {
-                        .int => |int_ty| int_ty,
-                        else => return error.BackendInvariantViolation,
-                    };
-                    break :blk if (int_ty.signed) "sdiv" else "udiv";
-                },
-                .mod => blk: {
-                    const int_ty = switch (module.types[inst.ty.?]) {
-                        .int => |int_ty| int_ty,
-                        else => return error.BackendInvariantViolation,
-                    };
-                    break :blk if (int_ty.signed) "srem" else "urem";
-                },
                 .shl => "shl",
-                .shr => blk: {
-                    const int_ty = switch (module.types[inst.ty.?]) {
-                        .int => |int_ty| int_ty,
-                        else => return error.BackendInvariantViolation,
-                    };
-                    break :blk if (int_ty.signed) "ashr" else "lshr";
-                },
+                .shr => if ((int_ty orelse return error.BackendInvariantViolation).signed) "ashr" else "lshr",
                 .bit_and => "and",
                 .bit_or => "or",
                 .bit_xor => "xor",
             };
-            try writer.print("  %v{} = {s} {s} ", .{
-                inst.id.?,
-                op,
-                inst_ty,
-            });
-            try common.writeValueRef(writer, module, info, bin.lhs);
-            try writer.writeAll(", ");
-            try common.writeValueRef(writer, module, info, bin.rhs);
-            try writer.writeByte('\n');
+            if (plain_op) |op| {
+                try writer.print("  %v{} = {s} {s} ", .{
+                    inst.id.?,
+                    op,
+                    inst_ty,
+                });
+                try common.writeValueRef(writer, module, info, bin.lhs);
+                try writer.writeAll(", ");
+                try common.writeValueRef(writer, module, info, bin.rhs);
+                try writer.writeByte('\n');
+            }
         },
         .int_cmp => |cmp| {
             const operand_ty = try types.llvmValueType(allocator, module, info, cmp.lhs);
@@ -2253,6 +2267,18 @@ pub fn emitInstruction(
             try writer.print("  %v{}_raw = extractvalue {s} ", .{ inst.id.?, dense_carrier_llvm_type });
             try common.writeValueRef(writer, module, info, value);
             try writer.writeAll(", 1\n");
+            const result_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(result_ty);
+            if (std.mem.eql(u8, result_ty, "i64")) {
+                try writer.print("  %v{} = or i64 %v{}_raw, 0\n", .{ inst.id.?, inst.id.? });
+            } else {
+                try writer.print("  %v{} = trunc i64 %v{}_raw to {s}\n", .{ inst.id.?, inst.id.?, result_ty });
+            }
+        },
+        .dense_capacity => |value| {
+            try writer.print("  %v{}_raw = extractvalue {s} ", .{ inst.id.?, dense_carrier_llvm_type });
+            try common.writeValueRef(writer, module, info, value);
+            try writer.writeAll(", 2\n");
             const result_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
             defer allocator.free(result_ty);
             if (std.mem.eql(u8, result_ty, "i64")) {
@@ -3410,6 +3436,7 @@ pub fn emitTerminator(
     info: []const common.ValueInfo,
     term: lir.Terminator,
     next_temp_id: *u32,
+    loop_metadata_id: ?u32,
 ) Error!void {
     switch (term) {
         .@"return" => |value| {
@@ -3507,14 +3534,20 @@ pub fn emitTerminator(
                 try writer.writeAll("  ret void\n");
             }
         },
-        .br => |target| try writer.print("  br label %{s}\n", .{function.blocks[target].name}),
+        .br => |target| {
+            try writer.print("  br label %{s}", .{function.blocks[target].name});
+            if (loop_metadata_id) |id| try writer.print(", !llvm.loop !{}", .{id});
+            try writer.writeByte('\n');
+        },
         .cond_br => |branch| {
             try writer.writeAll("  br i1 ");
             try common.writeValueRef(writer, module, info, branch.condition);
-            try writer.print(", label %{s}, label %{s}\n", .{
+            try writer.print(", label %{s}, label %{s}", .{
                 function.blocks[branch.then_block].name,
                 function.blocks[branch.else_block].name,
             });
+            if (loop_metadata_id) |id| try writer.print(", !llvm.loop !{}", .{id});
+            try writer.writeByte('\n');
         },
         .@"unreachable" => try writer.writeAll("  call void @llvm.trap()\n  unreachable\n"),
         .none => return error.BackendInvariantViolation,

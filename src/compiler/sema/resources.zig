@@ -1081,7 +1081,7 @@ pub const settlement = struct {
                     if (self.issue == null) try self.transferCallArguments(state, binary.right);
                 },
                 .@"try" => |value| try self.transferCallArguments(state, value.expr),
-                .ref_load, .test_assert, .sequence_len, .sparse_len, .sparse_indices, .string_len, .string_is_empty, .string_bytes, .string_from, .slice_len => |value| try self.transferCallArguments(state, value),
+                .ref_load, .test_assert, .sequence_len, .sequence_capacity, .sparse_len, .sparse_indices, .string_len, .string_is_empty, .string_bytes, .string_from, .slice_len => |value| try self.transferCallArguments(state, value),
                 .sequence_clear, .sparse_clear, .sequence_pop => |object| {
                     try self.transferCallArguments(state, object);
                     if (self.issue == null) try self.rejectLiveDynamicMutation(state, object);

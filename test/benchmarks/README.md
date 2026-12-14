@@ -38,6 +38,17 @@ with the same cases and size on the same host, then run:
 python3 test/benchmarks/compare_feature.py baseline.json candidate.json
 ```
 
+The feature runner can also attach the same comparison directly:
+
+```sh
+python3 test/benchmarks/run_feature.py --cyna "$PWD/zig-out/bin/cyna" \
+  --baseline /tmp/bench-previous.json
+```
+
+It writes a `baseline_comparison` block into the result JSON and prints one
+ratio per shared case. A baseline run made in alternating A/B mode uses the
+`a` metric; a plain Cyna-versus-Rust run uses the `cyna` metric.
+
 The comparison checks the lane, machine type, workload count, and exact case
 source hashes. A change over 10% is a prompt to repeat on an idle host, not an
 automatic regression verdict.
@@ -50,6 +61,48 @@ The runner calculates each final value independently and saves every batch
 time, source hash, tool version, host details, and run order to JSON. It reports
 median nanoseconds per operation. A ratio is withheld when either language's
 median batch is under 100 ms; use `--size large` on a faster host.
+
+Add `--alloc-stats` to record allocation counts for the Cyna binary:
+
+```sh
+python3 test/benchmarks/run_feature.py --cyna "$PWD/zig-out/bin/cyna" \
+  --case dense_lifecycle --alloc-stats
+```
+
+After the timed sessions the runner executes the same Cyna binary once more
+with `CYNA_ALLOC_STATS=1` and records a separate allocation row in the JSON
+under `allocation_stats`. The runtime enables its tracking path for that run
+and prints one line on exit:
+
+```
+cyna-alloc-stats allocations=1196003 bytes=78379860059 frees=1196003 freed_bytes=78379860059 live=0 live_bytes=0
+```
+
+`allocations` counts allocation requests, `bytes` is the total size requested
+by those requests (a reallocation adds its new size), and `live` is what is
+still held at exit. Allocation tracking changes allocator layout and timing,
+so use these numbers for attribution only, never as the timing result.
+Rust cases do not report allocation counts.
+
+## Alternating A/B feature comparison
+
+Two compiler builds or two build settings can be compared inside one run, so
+host drift hits both sides:
+
+```sh
+python3 test/benchmarks/run_feature.py --cyna "$PWD/zig-out/bin/cyna" \
+  --compare-cyna /tmp/cyna-beta.sh \
+  --build-arg=--cross-module --build-arg=auto \
+  --compare-build-arg=--cross-module --compare-build-arg=lto \
+  --label-a auto --label-b lto --case list_lifecycle
+```
+
+Each case is built twice and every session runs A and B in alternating order
+(A/B, then B/A, and so on). Both binaries must produce the same checksum.
+The JSON case entry then contains `comparison` with the labels and
+`ratio_b_over_a`; a value above 1 means B was slower. The Rust control is
+omitted in this mode, so `ratio_cyna_over_rust` is `null`. Use
+`--compare-build-arg` alone to compare two settings of the same compiler.
 
 | Case | Timed work | Boundary |
 | --- | --- | --- |
@@ -89,6 +142,21 @@ ratio: Cyna's current public `Map` searches slots linearly, while Rust's
 control over the same keys, then `--case dense_linear_lookup` for a Cyna dense
 entry scan. The three cases help separate algorithm and public collection costs.
 See the Cyna engineering gap ledger, LG-112.
+
+`checked_arithmetic` carries a note in its result. The loop is `(value + 17) %
+1_000_003`. Cyna now checks the addition with `llvm.uadd.with.overflow`, and
+the Rust control uses `checked_add`, so both sides carry an overflow branch.
+The bundled clang 22.1.8 splits the constant division into a 32-bit magic
+multiply plus a correction step, while the Rust control is built with rustc's
+LLVM 23.1.1, which uses a shorter `umulh` form. A C control with the same
+loop but no overflow check runs at about 2.85 ns/op, while the Rust control
+runs at about 1.86. The latest Cyna run measured about 3.05 ns/op. The gap is
+a toolchain-version difference, not a Cyna emitter problem; it closes when the
+bundle moves to a newer LLVM. A staged 23.1.7 bundle measured 1.83 ns/op on
+this case, and the rest of the suite stayed neutral within measurement noise,
+so the upgrade is accepted for the next toolchain bundle. The 0.8.0 release
+still uses LLVM 22 and keeps the note.
+
 The C interop cases use shared C source but test distinct contracts. The handle
 case checks for outstanding allocations after each timed batch. It does not
 measure adoption of C storage into a Cyna owned container.
@@ -133,6 +201,32 @@ overall language score or isolated operation timings. The full suite and
 comparison rules are recorded in
 the Cyna engineering repository under
 `projects/cyna/docs/architecture/BENCHMARKS.md`.
+
+### Compare two build variants
+
+Use `--compare-project-a` and `--compare-project-b` to time two builds of an
+equivalent project. The runner records cold and incremental build time, binary
+size, wall time, and peak RSS. It alternates which variant builds and runs
+first, so drift does not favor one side.
+
+```sh
+python3 test/benchmarks/run.py --cyna "$PWD/zig-out/bin/cyna" \
+  --compare-project-a /tmp/tensor-ab/off/app --compare-label-a off \
+  --compare-project-b /tmp/tensor-ab/auto/app --compare-label-b auto \
+  --compare-clean-extra /tmp/tensor-ab/off/tensor \
+  --compare-clean-extra /tmp/tensor-ab/auto/tensor \
+  --compare-builds 3 --compare-incremental-builds 2 \
+  --compare-touch src/main.cy \
+  --repetitions 10 --warmups 3 --expected-stdout= \
+  --output test/benchmarks/results/tensor-ab-local.json
+```
+
+`--compare-clean-extra` removes `.cyna-cache` and `build` from a dependency
+root before each cold build. `--compare-touch` names a project-relative source
+file that the runner appends a comment to and restores for incremental
+measurement. Put `=` between an option and a value that starts with `--`.
+Peak RSS uses `/usr/bin/time -l` on macOS and `/usr/bin/time -v` on Linux; the
+field is null when that tool is unavailable.
 
 To measure a compiler built from this checkout, pass its absolute path:
 

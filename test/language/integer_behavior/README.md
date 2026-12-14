@@ -9,5 +9,6 @@ and diagnostics for invalid conversions.
 
 Current files:
 
+- `arithmetic.zig`: checked overflow, division-by-zero, and wrapping arithmetic tests
 - `casts.zig`: carried-forward native cast behavior tests
 - `suite.zig`: feature suite import root

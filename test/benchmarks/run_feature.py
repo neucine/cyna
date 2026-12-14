@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import random
 import statistics
@@ -20,7 +21,12 @@ CASES = {
     "integer_hash": {"operations": 120_000_000, "checksum": 1_337_463_809,
                      "feature": "wrapping arithmetic and loop"},
     "checked_arithmetic": {"operations": 120_000_000, "checksum": 165_024,
-                           "feature": "checked arithmetic"},
+                           "feature": "checked arithmetic",
+                           "note": "Rust control uses rustc LLVM 23.1.1, whose "
+                                   "division-by-constant expansion is shorter "
+                                   "than the bundled clang 22.1.8; a C control "
+                                   "built with the same clang matches Cyna, and "
+                                   "a staged LLVM 23.1.7 bundle matches Rust"},
     "branch_call": {"operations": 240_000_000, "checksum": 4_900,
                     "feature": "branch, call, and loop"},
     "bounds_scan": {"operations": 1_200_000_000, "checksum": 2_785_203_201,
@@ -132,13 +138,42 @@ def large_source(directory, output, case):
     return output
 
 
-def command(args, *, timeout=600, include_stderr=False):
+def command(args, *, timeout=600, include_stderr=False, env=None):
     result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True,
-                            timeout=timeout)
+                            timeout=timeout, env=env)
     if result.returncode:
         raise RuntimeError(f"command failed ({result.returncode}): {args!r}\n"
                            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
     return result.stdout + result.stderr if include_stderr else result.stdout
+
+
+ALLOC_STATS_PREFIX = "cyna-alloc-stats "
+
+
+def parse_alloc_stats(text):
+    for line in reversed(text.splitlines()):
+        if not line.startswith(ALLOC_STATS_PREFIX):
+            continue
+        stats = {}
+        for field in line[len(ALLOC_STATS_PREFIX):].split():
+            key, _, value = field.partition("=")
+            if not value:
+                continue
+            stats[key] = int(value)
+        if "allocations" not in stats:
+            raise RuntimeError(f"malformed allocation stats line: {line!r}")
+        return stats
+    return None
+
+
+def result_metric(case_result):
+    medians = case_result.get("median_nanoseconds_per_operation") or {}
+    for key in ("a", "cyna"):
+        if key in medians:
+            return key, medians[key]
+    for key, value in medians.items():
+        return key, value
+    return None, None
 
 
 def expected_checksum(steps):
@@ -293,8 +328,21 @@ def main():
     parser.add_argument("--size", choices=("small", "large"), default="small",
                         help="large doubles the timed work in each batch")
     parser.add_argument("--cyna", default="cyna")
+    parser.add_argument("--build-arg", action="append", default=[],
+                        help="Extra argument passed to every cyna build; repeat as needed")
+    parser.add_argument("--alloc-stats", action="store_true",
+                        help="After timing, run the Cyna binary once with "
+                             "CYNA_ALLOC_STATS=1 and record allocation counts")
+    parser.add_argument("--compare-cyna",
+                        help="Second compiler for an alternating A/B run")
+    parser.add_argument("--compare-build-arg", action="append", default=[],
+                        help="Build argument for the B compiler; repeat as needed")
+    parser.add_argument("--label-a", default="A", help="Name for the A variant")
+    parser.add_argument("--label-b", default="B", help="Name for the B variant")
     parser.add_argument("--case", choices=CASES, action="append",
                         help="Run only selected cases; repeat for several")
+    parser.add_argument("--baseline", type=Path,
+                        help="Earlier --output JSON to compare against the current run")
     parser.add_argument("--output", type=Path,
                         default=ROOT / "results" / "feature-local.json")
     options = parser.parse_args()
@@ -304,6 +352,8 @@ def main():
     command([sys.executable, str(ROOT / "run_correctness.py"),
              "--cyna", options.cyna])
 
+    compare_mode = options.compare_cyna is not None or bool(options.compare_build_arg)
+    languages = ("a", "b") if compare_mode else ("cyna", "rust")
     selected = options.case or [name for name, case in CASES.items()
                                 if case.get("default", True)]
     build_dir = ROOT / "build"
@@ -322,19 +372,27 @@ def main():
                                   build_dir / "large-source" / name, case))
         operations = case["operations"] * (2 if options.size == "large" else 1)
         binaries = {language: build_dir / f"feature-{name}-{options.size}-{language}"
-                    for language in ("cyna", "rust")}
-        builds = {
-            "cyna": [options.cyna, "build", str(directory), "--output", str(binaries["cyna"])],
-            "rust": ["rustc", "--edition=2021", str(directory / "main.rs"),
-                     "-C", "opt-level=3", "-C", "codegen-units=1", "-o", str(binaries["rust"])],
-        }
+                    for language in languages}
+        if compare_mode:
+            b_compiler = options.compare_cyna or options.cyna
+            builds = {
+                "a": [options.cyna, "build", str(directory), "--output", str(binaries["a"])] + options.build_arg,
+                "b": [b_compiler, "build", str(directory), "--output", str(binaries["b"])] + options.compare_build_arg,
+            }
+        else:
+            builds = {
+                "cyna": [options.cyna, "build", str(directory), "--output", str(binaries["cyna"])] + options.build_arg,
+                "rust": ["rustc", "--edition=2021", str(directory / "main.rs"),
+                         "-C", "opt-level=3", "-C", "codegen-units=1", "-o", str(binaries["rust"])],
+            }
         c_build = None
         if (directory / "shim.c").exists():
             c_object = build_dir / f"feature-{name}-{options.size}-shim.o"
             c_build = ["clang", "-O2", "-c", str(directory / "shim.c"),
                        "-o", str(c_object)]
             command(c_build)
-            builds["rust"].extend(["-C", f"link-arg={c_object}"])
+            if not compare_mode:
+                builds["rust"].extend(["-C", f"link-arg={c_object}"])
         for build in builds.values():
             command(build)
         if name == "result_narrowing":
@@ -350,9 +408,9 @@ def main():
         if options.size == "small" and expected != case["checksum"]:
             raise RuntimeError(f"{name}: expected checksum constant is wrong: {expected}")
         sessions = []
-        first = rng.choice(["cyna", "rust"])
+        first = rng.choice(languages)
         for session_index in range(options.sessions):
-            order = [first, "rust" if first == "cyna" else "cyna"]
+            order = [first, languages[0] if first == languages[1] else languages[1]]
             if session_index % 2:
                 order.reverse()
             timings = {language: read_samples(binaries[language], expected)
@@ -368,20 +426,38 @@ def main():
         calibrated = all(value >= MIN_MEDIAN_BATCH_NS for value in batch_medians.values())
         parity_eligible = case.get("parity_eligible", True)
         ratio = (medians["cyna"] / medians["rust"]
-                 if calibrated and parity_eligible else None)
+                 if not compare_mode and calibrated and parity_eligible else None)
+        comparison = None
+        if compare_mode:
+            comparison = {
+                "label_a": options.label_a,
+                "label_b": options.label_b,
+                "ratio_b_over_a": (medians["b"] / medians["a"]
+                                   if calibrated else None),
+            }
+        allocation_stats = None
+        if options.alloc_stats:
+            stats_env = dict(os.environ, CYNA_ALLOC_STATS="1")
+            stats_output = command([str(binaries[languages[0]])],
+                                   include_stderr=True, env=stats_env)
+            allocation_stats = parse_alloc_stats(stats_output)
+            if allocation_stats is None:
+                raise RuntimeError(
+                    f"{name}: CYNA_ALLOC_STATS=1 produced no allocation stats")
         results[name] = {
             "layer": case.get("layer", "standard library" if name == "list_lifecycle"
                               else "language core"),
             "feature": case["feature"], "maturity": "timed",
+            "note": case.get("note"),
             "publication_ready": False, "size": options.size,
             "operations_per_batch": operations,
             "operation_unit": case.get("operation_unit", "one loop iteration"),
             "expected_checksum": expected,
             "source_sha256": {language: hashlib.sha256(
-                (directory / ("main.cy" if language == "cyna" else "main.rs"))
+                (directory / ("main.rs" if language == "rust" else "main.cy"))
                 .read_bytes()).hexdigest() for language in binaries},
             "canonical_source_sha256": {language: hashlib.sha256(
-                (canonical_directory / ("main.cy" if language == "cyna" else "main.rs"))
+                (canonical_directory / ("main.rs" if language == "rust" else "main.cy"))
                 .read_bytes()).hexdigest() for language in binaries},
             "build_commands": builds, "sessions": sessions,
             "c_build_command": c_build,
@@ -394,8 +470,16 @@ def main():
             "parity_eligible": parity_eligible,
             "median_nanoseconds_per_operation": medians,
             "ratio_cyna_over_rust": ratio,
+            "comparison": comparison,
+            "allocation_stats": allocation_stats,
         }
-        if ratio is not None:
+        if compare_mode:
+            print(f"{name}: {options.label_a} {medians['a']:.3f} ns/op, "
+                  f"{options.label_b} {medians['b']:.3f} ns/op "
+                  f"({comparison['ratio_b_over_a']:.2f}x B/A)"
+                  if comparison["ratio_b_over_a"] is not None else
+                  f"{name}: raw timings recorded; short batch")
+        elif ratio is not None:
             print(f"{name}: Cyna {medians['cyna']:.3f} ns/op, "
                   f"Rust {medians['rust']:.3f} ns/op ({ratio:.2f}x)")
         else:
@@ -406,6 +490,13 @@ def main():
                 reasons.append("different algorithms")
             print(f"{name}: raw timings recorded; no parity ratio "
                   f"({', '.join(reasons)})")
+        if allocation_stats is not None:
+            print(f"{name}: allocations={allocation_stats['allocations']} "
+                  f"bytes={allocation_stats['bytes']} "
+                  f"frees={allocation_stats.get('frees', 0)} "
+                  f"live={allocation_stats.get('live', 0)}")
+        if case.get("note"):
+            print(f"{name}: note: {case['note']}")
     report = {
         "schema": 1,
         "lane": "in-process feature timing",
@@ -424,10 +515,36 @@ def main():
                   "integers_txt_sha256": integer_input_sha256},
         "settings": {"sessions": options.sessions, "order_seed": options.seed,
                      "size": options.size,
+                     "compare": ({"label_a": options.label_a,
+                                  "label_b": options.label_b,
+                                  "compiler_a": options.cyna,
+                                  "compiler_b": options.compare_cyna or options.cyna,
+                                  "build_arg_a": options.build_arg,
+                                  "build_arg_b": options.compare_build_arg}
+                                 if compare_mode else None),
                      "warmup_batches": WARMUP_BATCHES, "timed_batches": TIMED_BATCHES,
                      "clock": "monotonic clock inside each process"},
         "cases": results,
     }
+    if options.baseline:
+        baseline = json.loads(options.baseline.read_text())
+        baseline_cases = baseline.get("cases", {})
+        comparisons = {}
+        print("--- Baseline comparison")
+        for name, result in results.items():
+            key, current = result_metric(result)
+            base_key, base = result_metric(baseline_cases.get(name, {}))
+            if current is None or base is None or key != base_key or base == 0:
+                continue
+            ratio = current / base
+            comparisons[name] = {"metric": key, "current_ns_per_op": current,
+                                 "baseline_ns_per_op": base, "ratio": ratio}
+            print(f"{name}: current {current:.3f}, baseline {base:.3f} ({ratio:.2f}x)")
+        report["baseline_comparison"] = {
+            "path": str(options.baseline.resolve()),
+            "source_revision": baseline.get("source_revision"),
+            "cases": comparisons,
+        }
     output = options.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n")

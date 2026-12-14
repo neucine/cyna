@@ -324,7 +324,7 @@ pub const type_validation = struct {
                     .index => |index| try validateSirExprTypeIds(state, visited, index),
                 };
             },
-            .ref_load, .test_assert, .sequence_len, .sequence_clear, .sparse_len, .sparse_clear, .sparse_indices, .sequence_pop, .string_len, .string_is_empty, .string_bytes, .string_from, .slice_len => |child| try validateSirExprTypeIds(state, visited, child),
+            .ref_load, .test_assert, .sequence_len, .sequence_capacity, .sequence_clear, .sparse_len, .sparse_clear, .sparse_indices, .sequence_pop, .string_len, .string_is_empty, .string_bytes, .string_from, .slice_len => |child| try validateSirExprTypeIds(state, visited, child),
             .ref_raw_deref, .raw_deref => |deref| try validateSirExprTypeIds(state, visited, deref.expr),
             .unary => |unary| try validateSirExprTypeIds(state, visited, unary.expr),
             .binary => |binary| {

@@ -2,7 +2,9 @@ import std.fs;
 import std.time;
 
 fn advance(seed: u32): u32 {
-    const original = string.from("abcdefghijklmnopqrstuvwxyz012345".bytes());
+    const original = string.from("abcdefghijklmnopqrstuvwxyz012345".bytes()) catch (code) {
+        return 0;
+    };
     var total = seed;
     var index: u32 = 0;
     while index < 6000000 {

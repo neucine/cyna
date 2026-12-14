@@ -20,6 +20,11 @@ pub fn emitFunction(
     function: lir.Function,
     string_literals: []const llvm_support.StringLiteral,
     debug: DebugInfo,
+    loop_vectorize: bool,
+    target_cpu: ?[]const u8,
+    force_inline: bool,
+    next_metadata_id: *u32,
+    loop_metadata: *std.ArrayListUnmanaged(u8),
 ) Error!void {
     const return_ty = if (abi.isEntryResult(module, function))
         try allocator.dupe(u8, "i32")
@@ -44,7 +49,11 @@ pub fn emitFunction(
         else
             try types.llvmScalarType(allocator, module, function.return_type);
         defer allocator.free(indirect_return_ty);
-        try writer.print("ptr sret({s}) %retptr", .{indirect_return_ty});
+        if (function.calling_convention == .cyna) {
+            try writer.print("ptr noalias sret({s}) %retptr", .{indirect_return_ty});
+        } else {
+            try writer.print("ptr sret({s}) %retptr", .{indirect_return_ty});
+        }
         first_param = false;
     }
 
@@ -66,24 +75,32 @@ pub fn emitFunction(
         if (abi.needsExportValueBridge(function)) {
             if (try abi.publicCallableBoundaryType(allocator, module, param.ty)) |public_ty| {
                 defer allocator.free(public_ty);
-                try writer.print("{s} %abi_arg{}", .{ param_ty, i });
+                try writeParamDecl(writer, param_ty, param.read_only, "abi_arg", i);
                 continue;
             }
             switch (try abi.callableBoundaryShape(module, function, param.ty)) {
                 .scalar_coercion => {
-                    try writer.print("{s} %abi_arg{}", .{ param_ty, i });
+                    try writeParamDecl(writer, param_ty, param.read_only, "abi_arg", i);
                     continue;
                 },
                 else => {},
             }
         }
-        try writer.print("{s} %arg{}", .{ param_ty, i });
+        try writeParamDecl(writer, param_ty, param.read_only, "arg", i);
     }
     if (abi.takesTraceContext(module, function)) {
         if (!first_param) try writer.writeAll(", ");
         try writer.writeAll("ptr %trace_context");
     }
     try writer.writeByte(')');
+
+    if (!function.is_extern) try writer.writeAll(" nounwind");
+    if (target_cpu) |cpu| {
+        if (!function.is_extern) {
+            try writer.print(" \"target-cpu\"=\"{s}\"", .{cpu});
+        }
+    }
+    if (force_inline and !function.is_extern) try writer.writeAll(" alwaysinline");
 
     if (debug.subprogram_id != 0 and !function.is_extern) {
         try writer.print(" !dbg !{}", .{debug.subprogram_id});
@@ -106,9 +123,6 @@ pub fn emitFunction(
     const body = &body_writer.writer;
     for (function.blocks, 0..) |block, block_index| {
         try body.print("{s}:\n", .{block.name});
-        if (debug.location_id != 0) {
-            try body.print("  call void asm sideeffect \"\", \"\"(), !dbg !{}\n", .{debug.location_id});
-        }
         if (block_index == function.entry) {
             try instruction_emission.emitFunctionParamAbiSetup(allocator, body, module, function, &next_temp_id);
             if (abi.needsLocalTraceContext(module, function)) {
@@ -119,14 +133,26 @@ pub fn emitFunction(
             try instruction_emission.emitInstruction(allocator, body, module, function, info, inst, string_literals, &next_temp_id);
         }
         try instruction_emission.emitCatchTraceExits(allocator, body, module, info, block.catch_exits, &next_temp_id);
-        try instruction_emission.emitTerminator(allocator, body, module, function, info, block.terminator, &next_temp_id);
+        const loop_id = if (loop_vectorize and terminatorLoopsBack(block.terminator, block_index) and !loopHasFloatArithmetic(function, block.terminator, block_index))
+            try appendLoopMetadata(allocator, loop_metadata, next_metadata_id)
+        else
+            null;
+        try instruction_emission.emitTerminator(allocator, body, module, function, info, block.terminator, &next_temp_id, loop_id);
     }
 
     var lines = std.mem.splitScalar(u8, body_writer.written(), '\n');
     var entry_allocations_emitted = false;
     while (lines.next()) |line| {
         if (line.len == 0 or isFixedStackAllocation(line)) continue;
-        try writer.print("{s}\n", .{line});
+        if (debug.location_id != 0 and
+            (std.mem.startsWith(u8, line, "  ret ") or
+                std.mem.startsWith(u8, line, "  br ") or
+                std.mem.eql(u8, line, "  unreachable")))
+        {
+            try writer.print("{s}, !dbg !{}\n", .{ line, debug.location_id });
+        } else {
+            try writer.print("{s}\n", .{line});
+        }
         if (!entry_allocations_emitted and std.mem.eql(u8, line[0 .. line.len - 1], function.blocks[function.entry].name) and line[line.len - 1] == ':') {
             var allocation_lines = std.mem.splitScalar(u8, body_writer.written(), '\n');
             while (allocation_lines.next()) |allocation| {
@@ -136,6 +162,71 @@ pub fn emitFunction(
         }
     }
     try writer.writeAll("}\n");
+}
+
+fn writeParamDecl(writer: anytype, param_ty: []const u8, read_only: bool, prefix: []const u8, index: usize) !void {
+    try writer.print("{s} ", .{param_ty});
+    if (read_only and std.mem.eql(u8, param_ty, "ptr")) try writer.writeAll("readonly ");
+    try writer.print("%{s}{}", .{ prefix, index });
+}
+
+fn terminatorLoopsBack(term: lir.Terminator, block_index: usize) bool {
+    return switch (term) {
+        .br => |target| target <= block_index,
+        .cond_br => |branch| branch.then_block <= block_index or branch.else_block <= block_index,
+        else => false,
+    };
+}
+
+// Forcing vectorization of a floating-point reduction reassociates the adds,
+// which changes results under Cyna's strict floating-point semantics. Keep
+// the hint for integer and control-flow loops, and leave floating-point loops
+// to the vectorizer's normal safety checks.
+fn loopHasFloatArithmetic(function: lir.Function, term: lir.Terminator, block_index: usize) bool {
+    const header = loopHeader(term, block_index) orelse return false;
+    for (function.blocks[header .. block_index + 1]) |block| {
+        for (block.instructions) |inst| {
+            switch (inst.data) {
+                .float_binop => return true,
+                else => {},
+            }
+        }
+    }
+    return false;
+}
+
+fn loopHeader(term: lir.Terminator, block_index: usize) ?usize {
+    return switch (term) {
+        .br => |target| if (target <= block_index) target else null,
+        .cond_br => |branch| blk: {
+            var header: ?usize = null;
+            if (branch.then_block <= block_index) header = branch.then_block;
+            if (branch.else_block <= block_index and (header == null or branch.else_block < header.?)) {
+                header = branch.else_block;
+            }
+            break :blk header;
+        },
+        else => null,
+    };
+}
+
+fn appendLoopMetadata(
+    allocator: std.mem.Allocator,
+    loop_metadata: *std.ArrayListUnmanaged(u8),
+    next_metadata_id: *u32,
+) Error!u32 {
+    const id = next_metadata_id.*;
+    next_metadata_id.* += 3;
+    const header = try std.fmt.allocPrint(allocator, "!{} = distinct !{{!{}, !{}, !{}}}\n", .{ id, id, id + 1, id + 2 });
+    defer allocator.free(header);
+    const vectorize = try std.fmt.allocPrint(allocator, "!{} = !{{!\"llvm.loop.vectorize.enable\", i1 true}}\n", .{id + 1});
+    defer allocator.free(vectorize);
+    const predicate = try std.fmt.allocPrint(allocator, "!{} = !{{!\"llvm.loop.vectorize.predicate.enable\", i1 true}}\n", .{id + 2});
+    defer allocator.free(predicate);
+    try loop_metadata.appendSlice(allocator, header);
+    try loop_metadata.appendSlice(allocator, vectorize);
+    try loop_metadata.appendSlice(allocator, predicate);
+    return id;
 }
 
 fn isFixedStackAllocation(line: []const u8) bool {

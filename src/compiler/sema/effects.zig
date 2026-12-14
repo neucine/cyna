@@ -350,7 +350,7 @@ pub fn Owner(comptime host: anytype) type {
             nextTiming(context, &phase, "sema.effects.sparse_literals");
             try emitCheckedSparseLiteralItems(allocator, module);
             nextTiming(context, &phase, "sema.effects.container_inserts");
-            try emitCheckedContainerInserts(module);
+            try emitCheckedContainerInserts(context, module);
             nextTiming(context, &phase, "sema.effects.container_pops");
             try emitCheckedContainerPops(module);
             nextTiming(context, &phase, "sema.effects.container_clears");
@@ -560,7 +560,7 @@ pub fn Owner(comptime host: anytype) type {
             }
         }
 
-        fn emitCheckedContainerInserts(module: *sir.Module) SemaError!void {
+        fn emitCheckedContainerInserts(context: *SemaContext, module: *sir.Module) SemaError!void {
             for (module.expr_metadata) |entry| {
                 switch (@constCast(entry.expr).*) {
                     .sequence_push => |*push| {
@@ -568,10 +568,14 @@ pub fn Owner(comptime host: anytype) type {
                         const receiver = module.metadataForExpr(push.object) orelse return error.SemanticFailed;
                         if (child.consumption.transfer != .move or
                             (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
+                        const item_type = switch (canonicalTypeNode(context, receiver.type_id).*) {
+                            .dense_array => |item| item,
+                            else => return error.SemanticFailed,
+                        };
                         const destination: sir.Subject = .{ .container_slot = .{
                             .object = push.object,
                             .place = receiver.checkedPlacePath(),
-                            .item_type_id = child.type_id,
+                            .item_type_id = item_type,
                             .position = .append,
                         } };
                         push.checked_transfer = .{ .effect = .{ .move = .{
@@ -584,10 +588,14 @@ pub fn Owner(comptime host: anytype) type {
                         const receiver = module.metadataForExpr(insert.object) orelse return error.SemanticFailed;
                         if (child.consumption.transfer != .move or
                             (child.semantics.behavior != .owned and child.semantics.behavior != .shared)) continue;
+                        const item_type = switch (canonicalTypeNode(context, receiver.type_id).*) {
+                            .sparse_array => |item| item,
+                            else => return error.SemanticFailed,
+                        };
                         const destination: sir.Subject = .{ .container_slot = .{
                             .object = insert.object,
                             .place = receiver.checkedPlacePath(),
-                            .item_type_id = child.type_id,
+                            .item_type_id = item_type,
                             .position = .{ .indexed = if (insert.index.* == .int and insert.index.int.value >= 0)
                                 .{ .fixed = insert.index.int.value }
                             else

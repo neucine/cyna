@@ -12,13 +12,32 @@ pub const OutputKind = enum {
 pub const OptMode = enum {
     debug,
     release,
+    release_fast,
 };
+
+/// The single user-facing choice for cross-module optimization. `auto` lets
+/// the compiler pick a mechanism from the optimization mode and toolchain.
+pub const CrossModuleMode = enum {
+    auto,
+    off,
+    single,
+    lto,
+};
+
+pub fn parseCrossModuleMode(value: []const u8) ?CrossModuleMode {
+    if (std.mem.eql(u8, value, "auto")) return .auto;
+    if (std.mem.eql(u8, value, "off")) return .off;
+    if (std.mem.eql(u8, value, "single")) return .single;
+    if (std.mem.eql(u8, value, "lto")) return .lto;
+    return null;
+}
 
 pub const EmitOptions = struct {
     tok: bool = false,
     ast: bool = false,
     sir: bool = false,
     lir: bool = false,
+    facts: bool = false,
     llvm: bool = false,
     c_header: bool = false,
     asm_include: bool = false,
@@ -403,8 +422,12 @@ const BuildSection = struct {
     target: ?[]const u8 = null,
     cpu: ?[]const u8 = null,
     opt: ?OptMode = null,
+    lto: bool = false,
+    single_module: bool = false,
+    cross_module: ?CrossModuleMode = null,
     emit: EmitOptions = .{},
     leak_check: bool = false,
+    vectorize: bool = false,
     features: [][]const u8 = &.{},
 
     fn deinit(self: *BuildSection, allocator: std.mem.Allocator) void {
@@ -476,8 +499,18 @@ pub const BuildTarget = struct {
     name: []const u8,
     target: ?[]const u8 = null,
     cpu: ?[]const u8 = null,
+    features: [][]const u8 = &.{},
     output_kind: OutputKind = .exe,
     opt: OptMode = .debug,
+    lto: bool = false,
+    /// Emit the whole executable as one LLVM module instead of partitioning
+    /// it by source module. This lets cross-module calls inline and fold.
+    single_module: bool = false,
+    /// User intent before the toolchain is known. `auto` is resolved to `lto`
+    /// or `single_module` by the build command.
+    cross_module: CrossModuleMode = .auto,
+    /// Attach `llvm.loop.vectorize.enable` metadata to detected loop latches.
+    vectorize: bool = false,
     emit: EmitOptions = .{},
     leak_check: bool = false,
     test_options: ?TestOptions = null,
@@ -494,6 +527,7 @@ pub const BuildTarget = struct {
         allocator.free(self.name);
         if (self.target) |value| allocator.free(value);
         if (self.cpu) |value| allocator.free(value);
+        freeStringSlice(allocator, self.features);
         if (self.test_options) |*test_options| test_options.deinit(allocator);
         self.link.deinit(allocator);
         self.c_sources.deinit(allocator);
@@ -643,6 +677,37 @@ pub fn normalizedToolchainTarget(allocator: std.mem.Allocator, target: ?[]const 
 pub fn isFreestandingTarget(target: ?[]const u8) bool {
     const spec = supportedTarget(target) catch return false;
     return if (spec) |value| value.freestanding else false;
+}
+
+/// CPU model to attach to emitted functions. ThinLTO compiles each function
+/// with the generic target cost model unless the IR names a CPU, so native
+/// LTO builds need the detected host model to match the normal pipeline.
+pub fn emissionTargetCpu(allocator: std.mem.Allocator, target: BuildTarget) !?[]u8 {
+    const spec = (try supportedTarget(target.target)) orelse return null;
+    const native = std.mem.eql(u8, spec.name, "native");
+    if (target.cpu) |cpu| {
+        if (std.mem.eql(u8, cpu, "native")) {
+            return if (native) detectHostCpuName(allocator) else null;
+        }
+        return @as(?[]u8, try normalizeCpuName(allocator, cpu));
+    }
+    if (target.lto and native) return detectHostCpuName(allocator);
+    return null;
+}
+
+fn detectHostCpuName(allocator: std.mem.Allocator) !?[]u8 {
+    const detected = std.zig.system.resolveTargetQuery(compat.io(), .{}) catch return null;
+    const name = detected.cpu.model.name;
+    if (name.len == 0) return null;
+    return @as(?[]u8, try normalizeCpuName(allocator, name));
+}
+
+fn normalizeCpuName(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
+    const normalized = try allocator.dupe(u8, name);
+    for (normalized) |*byte| {
+        if (byte.* == '_') byte.* = '-';
+    }
+    return normalized;
 }
 
 pub fn supportedTarget(target: ?[]const u8) !?SupportedTarget {
@@ -817,9 +882,11 @@ fn resolveManifestFileForConfig(allocator: std.mem.Allocator, manifest_input_pat
         };
         if (normalized) |value| allocator.free(value);
     }
-    if (resolved_build.features.len != 0) {
-        try diagnostic_context.emitPath(manifest_path, "build.features is not a recognized manifest field; remove it");
-        return error.UnsupportedTarget;
+    for (resolved_build.features) |feature| {
+        if (feature.len == 0 or feature[0] != '+') {
+            try diagnostic_context.emitPath(manifest_path, "build.features entries must start with \"+\" (for example \"+avx2\")");
+            return error.InvalidManifest;
+        }
     }
 
     const output_kind = resolved_build.kind orelse manifest.output_kind;
@@ -856,6 +923,7 @@ fn resolveManifestFileForConfig(allocator: std.mem.Allocator, manifest_input_pat
     try absolutizeNativeSourceOptions(allocator, root_dir, &asm_sources);
     try validateLinkContract(diagnostic_context, manifest_path, resolved_build.target, output_kind, resolved_build.emit, link);
 
+    const cross_module = resolved_build.cross_module orelse .auto;
     var target = BuildTarget{
         .is_project = true,
         .display_path = try allocator.dupe(u8, manifest_path),
@@ -864,8 +932,13 @@ fn resolveManifestFileForConfig(allocator: std.mem.Allocator, manifest_input_pat
         .name = try buildTargetName(allocator, name, if (selected_config) |config| config.name else null),
         .target = resolved_build.target,
         .cpu = resolved_build.cpu,
+        .features = resolved_build.features,
         .output_kind = output_kind,
         .opt = resolved_build.opt orelse .debug,
+        .lto = cross_module == .lto,
+        .single_module = cross_module == .single,
+        .cross_module = cross_module,
+        .vectorize = resolved_build.vectorize,
         .emit = resolved_build.emit,
         .leak_check = resolved_build.leak_check,
         .test_options = manifest.test_options,
@@ -880,6 +953,7 @@ fn resolveManifestFileForConfig(allocator: std.mem.Allocator, manifest_input_pat
     manifest.test_options = null;
     if (resolved_build.target != null) resolved_build.target = null;
     if (resolved_build.cpu != null) resolved_build.cpu = null;
+    resolved_build.features = &.{};
     link = .{};
     c_sources = .{};
     asm_sources = .{};
@@ -1069,10 +1143,22 @@ fn resolvedBuildSection(allocator: std.mem.Allocator, manifest: Manifest, select
         .target = if (overlay.target) |value| try allocator.dupe(u8, value) else if (manifest.build.target) |value| try allocator.dupe(u8, value) else null,
         .cpu = if (overlay.cpu) |value| try allocator.dupe(u8, value) else if (manifest.build.cpu) |value| try allocator.dupe(u8, value) else null,
         .opt = overlay.opt orelse manifest.build.opt,
+        .cross_module = pickCrossModule(overlay, manifest.build),
         .emit = mergeEmitOptions(manifest.build.emit, overlay.emit),
         .leak_check = manifest.build.leak_check or overlay.leak_check,
+        .vectorize = manifest.build.vectorize or overlay.vectorize,
         .features = if (overlay.features.len != 0) try dupStringSliceConst(allocator, overlay.features) else try dupStringSliceConst(allocator, manifest.build.features),
     };
+}
+
+fn pickCrossModule(overlay: BuildSection, base: BuildSection) CrossModuleMode {
+    if (overlay.cross_module) |mode| return mode;
+    if (overlay.single_module) return .single;
+    if (overlay.lto) return .lto;
+    if (base.cross_module) |mode| return mode;
+    if (base.single_module) return .single;
+    if (base.lto) return .lto;
+    return .auto;
 }
 
 fn resolvedLinkOptions(allocator: std.mem.Allocator, manifest: Manifest, selected_config: ?*const NamedBuildConfig) !LinkOptions {
@@ -1416,10 +1502,39 @@ fn assignBuildKey(diagnostic_context: *diagnostics.Context, allocator: std.mem.A
     if (std.mem.eql(u8, key, "opt")) {
         const opt = try parseStringValue(diagnostic_context, allocator, manifest_path, value, line_no);
         defer allocator.free(opt);
-        if (std.mem.eql(u8, opt, "debug")) build.opt = .debug else if (std.mem.eql(u8, opt, "release")) build.opt = .release else {
-            try printManifestError(diagnostic_context, manifest_path, line_no, "build.opt must be \"debug\" or \"release\"");
+        if (std.mem.eql(u8, opt, "debug")) build.opt = .debug else if (std.mem.eql(u8, opt, "release")) build.opt = .release else if (std.mem.eql(u8, opt, "release-fast")) build.opt = .release_fast else {
+            try printManifestError(diagnostic_context, manifest_path, line_no, "build.opt must be \"debug\", \"release\", or \"release-fast\"");
             return error.InvalidManifest;
         }
+        return;
+    }
+    if (std.mem.eql(u8, key, "cross_module")) {
+        const raw = try parseStringValue(diagnostic_context, allocator, manifest_path, value, line_no);
+        defer allocator.free(raw);
+        build.cross_module = parseCrossModuleMode(raw) orelse {
+            try printManifestError(diagnostic_context, manifest_path, line_no, "build.cross_module must be \"auto\", \"off\", \"single\", or \"lto\"");
+            return error.InvalidManifest;
+        };
+        return;
+    }
+    if (std.mem.eql(u8, key, "lto")) {
+        const enabled = try parseBoolValue(diagnostic_context, manifest_path, value, line_no);
+        if (enabled and build.single_module) {
+            try printManifestError(diagnostic_context, manifest_path, line_no, "build.lto conflicts with build.single_module; use build.cross_module instead");
+            return error.InvalidManifest;
+        }
+        build.lto = enabled;
+        if (enabled and build.cross_module == null) build.cross_module = .lto;
+        return;
+    }
+    if (std.mem.eql(u8, key, "single_module")) {
+        const enabled = try parseBoolValue(diagnostic_context, manifest_path, value, line_no);
+        if (enabled and build.lto) {
+            try printManifestError(diagnostic_context, manifest_path, line_no, "build.single_module conflicts with build.lto; use build.cross_module instead");
+            return error.InvalidManifest;
+        }
+        build.single_module = enabled;
+        if (enabled and build.cross_module == null) build.cross_module = .single;
         return;
     }
     if (std.mem.eql(u8, key, "emit")) {
@@ -1436,6 +1551,10 @@ fn assignBuildKey(diagnostic_context: *diagnostics.Context, allocator: std.mem.A
     }
     if (std.mem.eql(u8, key, "leak_check")) {
         build.leak_check = try parseBoolValue(diagnostic_context, manifest_path, value, line_no);
+        return;
+    }
+    if (std.mem.eql(u8, key, "vectorize")) {
+        build.vectorize = try parseBoolValue(diagnostic_context, manifest_path, value, line_no);
         return;
     }
     if (std.mem.eql(u8, key, "features")) {
@@ -2012,6 +2131,9 @@ test "manifest build target and cpu are preserved" {
             \\[build]
             \\target = "thumbv7em-none-eabi"
             \\cpu = "cortex-m4"
+            \\opt = "release-fast"
+            \\vectorize = true
+            \\features = ["+dsp", "+fpv4-sp-d16"]
             \\
         );
     }
@@ -2024,6 +2146,124 @@ test "manifest build target and cpu are preserved" {
 
     try std.testing.expectEqualStrings("thumbv7em-none-eabi", target.target.?);
     try std.testing.expectEqualStrings("cortex-m4", target.cpu.?);
+    try std.testing.expectEqual(OptMode.release_fast, target.opt);
+    try std.testing.expect(target.vectorize);
+    try std.testing.expectEqual(@as(usize, 2), target.features.len);
+    try std.testing.expectEqualStrings("+dsp", target.features[0]);
+    try std.testing.expectEqualStrings("+fpv4-sp-d16", target.features[1]);
+}
+
+test "manifest LTO opt in reaches the build target" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/main.cy", .data = "fn main(): i32 { return 0; }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data =
+        \\name = "lto_probe"
+        \\entry = "src/main.cy"
+        \\[build]
+        \\opt = "release-fast"
+        \\lto = true
+    });
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+    var target = try resolveBuildTarget(std.testing.allocator, manifest_path);
+    defer target.deinit(std.testing.allocator);
+    try std.testing.expect(target.lto);
+    try std.testing.expectEqual(OptMode.release_fast, target.opt);
+}
+
+test "manifest single_module opt in reaches the build target" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/main.cy", .data = "fn main(): i32 { return 0; }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data =
+        \\name = "single_module_probe"
+        \\entry = "src/main.cy"
+        \\[build]
+        \\opt = "release-fast"
+        \\single_module = true
+    });
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+    var target = try resolveBuildTarget(std.testing.allocator, manifest_path);
+    defer target.deinit(std.testing.allocator);
+    try std.testing.expect(target.single_module);
+    try std.testing.expect(!target.lto);
+}
+
+test "manifest cross_module intent reaches the build target" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/main.cy", .data = "fn main(): i32 { return 0; }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data =
+        \\name = "cross_module_probe"
+        \\entry = "src/main.cy"
+        \\[build]
+        \\opt = "release"
+        \\cross_module = "off"
+    });
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+    var target = try resolveBuildTarget(std.testing.allocator, manifest_path);
+    defer target.deinit(std.testing.allocator);
+    try std.testing.expectEqual(CrossModuleMode.off, target.cross_module);
+    try std.testing.expect(!target.lto);
+    try std.testing.expect(!target.single_module);
+}
+
+test "manifest cross_module defaults to auto" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "src/main.cy", .data = "fn main(): i32 { return 0; }\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "cyna.toml", .data =
+        \\name = "cross_module_default_probe"
+        \\entry = "src/main.cy"
+        \\[build]
+        \\opt = "release"
+    });
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+    var target = try resolveBuildTarget(std.testing.allocator, manifest_path);
+    defer target.deinit(std.testing.allocator);
+    try std.testing.expectEqual(CrossModuleMode.auto, target.cross_module);
+}
+
+test "manifest build features require a plus prefix" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try compat.dirMakePath(tmp.dir, "src");
+
+    {
+        const source = try compat.dirCreateFile(tmp.dir, "src/main.cy", .{});
+        defer compat.closeFile(source);
+        try compat.fileWriteAll(source, "fn main(): i32 { return 0; }\n");
+    }
+    {
+        const manifest = try compat.dirCreateFile(tmp.dir, "cyna.toml", .{});
+        defer compat.closeFile(manifest);
+        try compat.fileWriteAll(manifest,
+            \\name = "firmware"
+            \\entry = "src/main.cy"
+            \\
+            \\[build]
+            \\features = ["avx2"]
+            \\
+        );
+    }
+
+    const manifest_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "cyna.toml");
+    defer std.testing.allocator.free(manifest_path);
+
+    var captured: std.ArrayListUnmanaged(u8) = .empty;
+    defer captured.deinit(std.testing.allocator);
+    var diagnostic_context = diagnostics.Context.capturing(std.testing.allocator, &captured);
+
+    try std.testing.expectError(error.InvalidManifest, resolveBuildTargetForConfigWithDiagnostics(std.testing.allocator, manifest_path, null, &diagnostic_context));
+    try std.testing.expect(std.mem.indexOf(u8, captured.items, "must start with \"+\"") != null);
 }
 
 test "freestanding bin emit requires linker script and entry symbol" {

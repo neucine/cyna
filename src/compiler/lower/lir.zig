@@ -198,6 +198,7 @@ pub const Module = struct {
             .float_to_int,
             .float_to_float,
             .dense_len,
+            .dense_capacity,
             .dense_data,
             .sparse_len,
             .sparse_capacity,
@@ -575,6 +576,30 @@ pub const TypeDecl = union(enum) {
     }
 };
 
+pub fn typeHasPlainCopy(module: Module, ty: TypeId) bool {
+    return switch (module.types[ty]) {
+        .bool, .int, .float, .pointer, .slice => true,
+        .array => |array_ty| typeHasPlainCopy(module, array_ty.elem),
+        .optional => |payload_ty| typeHasPlainCopy(module, payload_ty),
+        .result => |result_ty| typeHasPlainCopy(module, result_ty.ok) and typeHasPlainCopy(module, result_ty.err),
+        .@"union" => |union_ty| blk: {
+            for (union_ty.payloads) |payload_ty| {
+                const field_ty = payload_ty orelse continue;
+                if (!typeHasPlainCopy(module, field_ty)) break :blk false;
+            }
+            break :blk true;
+        },
+        .@"struct" => |struct_ty| blk: {
+            if (struct_ty.is_packed or struct_ty.shared_handle != null or struct_ty.drop_runtime != .none) break :blk false;
+            for (struct_ty.fields) |field| {
+                if (!typeHasPlainCopy(module, field.ty)) break :blk false;
+            }
+            break :blk true;
+        },
+        else => false,
+    };
+}
+
 pub const IntType = struct {
     bits: u16,
     signed: bool,
@@ -709,6 +734,9 @@ pub const Function = struct {
 pub const Param = struct {
     name: []const u8,
     ty: TypeId,
+    /// A `&const T` alias pointer. The callee may read through it but never
+    /// writes, which lets the backend emit a `readonly` parameter attribute.
+    read_only: bool = false,
 };
 
 pub const Local = struct {
@@ -801,6 +829,7 @@ pub const InstData = union(enum) {
     dense_new: UnaryValue,
     dense_copy: BinaryValue,
     dense_len: ValueId,
+    dense_capacity: ValueId,
     dense_clear: BinaryValue,
     dense_reserve: TernaryValue,
     dense_data: ValueId,
@@ -915,6 +944,7 @@ pub const InstData = union(enum) {
             .dense_new => |value| try writer.print("dense_new %{}", .{value.value}),
             .dense_copy => |value| try writer.print("dense_copy %{}, %{}", .{ value.lhs, value.rhs }),
             .dense_len => |value| try writer.print("dense_len %{}", .{value}),
+            .dense_capacity => |value| try writer.print("dense_capacity %{}", .{value}),
             .dense_clear => |value| try writer.print("dense_clear %{}, %{}", .{ value.lhs, value.rhs }),
             .dense_reserve => |value| try writer.print("dense_reserve %{}, %{}, %{}", .{ value.a, value.b, value.c }),
             .dense_data => |value| try writer.print("dense_data %{}", .{value}),

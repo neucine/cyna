@@ -39,7 +39,9 @@ fn cachePaths(allocator: std.mem.Allocator, target: build_model.BuildTarget, pla
     hasher.update(target.compiler_identity);
     hashString(&hasher, target.target orelse "native");
     hashString(&hasher, target.cpu orelse "");
+    hashStringSlice(&hasher, target.features);
     hashString(&hasher, @tagName(target.opt));
+    hashString(&hasher, if (target.vectorize) "vectorize" else "no-vectorize");
     hashString(&hasher, plan.modules[module_index].name);
     try plan.updateModuleHash(allocator, &hasher, module_index);
     if (plan.modules[module_index].has_generic_declarations) plan.updateHash(&hasher);
@@ -62,6 +64,11 @@ fn freePaths(allocator: std.mem.Allocator, paths: CachePaths) void {
 fn hashString(hasher: *std.crypto.hash.sha2.Sha256, value: []const u8) void {
     hasher.update(value);
     hasher.update("\x00");
+}
+
+fn hashStringSlice(hasher: *std.crypto.hash.sha2.Sha256, values: []const []const u8) void {
+    for (values) |value| hashString(hasher, value);
+    hasher.update("\x01");
 }
 
 test "generic module cache tracks importer changes without invalidating unrelated modules" {
@@ -87,4 +94,12 @@ test "generic module cache tracks importer changes without invalidating unrelate
     defer freePaths(std.testing.allocator, unrelated_after);
     try std.testing.expect(!std.mem.eql(u8, generic_before.data, generic_after.data));
     try std.testing.expectEqualStrings(unrelated_before.data, unrelated_after.data);
+
+    var vectorized = target;
+    vectorized.vectorize = true;
+    const vectorized_main = try cachePaths(std.testing.allocator, vectorized, plan, 0);
+    defer freePaths(std.testing.allocator, vectorized_main);
+    const plain_main = try cachePaths(std.testing.allocator, target, plan, 0);
+    defer freePaths(std.testing.allocator, plain_main);
+    try std.testing.expect(!std.mem.eql(u8, vectorized_main.data, plain_main.data));
 }

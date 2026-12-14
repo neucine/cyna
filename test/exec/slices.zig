@@ -133,6 +133,52 @@ test "slice view attributes enforce native range bounds" {
     }
 }
 
+test "array and slice indexing trap out-of-range reads and writes" {
+    try helpers.expectNativeFailure(std.testing.allocator, "array_index_oob_read.cy",
+        \\fn main(): i32 {
+        \\    var values: [3]i32 = [1, 2, 3];
+        \\    var index: usize = 3;
+        \\    return values[index];
+        \\}
+    );
+
+    try helpers.expectNativeFailure(std.testing.allocator, "array_index_negative.cy",
+        \\fn main(): i32 {
+        \\    var values: [3]i32 = [1, 2, 3];
+        \\    var index: i32 = -1;
+        \\    return values[index];
+        \\}
+    );
+
+    try helpers.expectNativeFailure(std.testing.allocator, "slice_index_oob_read.cy",
+        \\fn read(values: []const i32, index: usize): i32 {
+        \\    return values[index];
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values: [3]i32 = [1, 2, 3];
+        \\    return read(values[..], 3);
+        \\}
+    );
+
+    try helpers.expectNativeFailure(std.testing.allocator, "array_index_oob_write.cy",
+        \\fn main(): i32 {
+        \\    var values: [3]i32 = [1, 2, 3];
+        \\    var index: usize = 3;
+        \\    values[index] = 9;
+        \\    return 0;
+        \\}
+    );
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "array_index_in_range.cy",
+        \\fn main(): i32 {
+        \\    var values: [3]i32 = [1, 2, 3];
+        \\    var index: usize = 2;
+        \\    return values[index];
+        \\}
+    , 3);
+}
+
 fn runNativeFileExitCodeFast(path: []const u8) !i64 {
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
