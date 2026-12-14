@@ -91,6 +91,7 @@ def build_target(args: argparse.Namespace, target: str) -> Path:
         f"-DCMAKE_RANLIB={args.llvm_ranlib}",
         "-DCMAKE_SYSTEM_NAME=Generic",
         "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+        "-DCMAKE_DISABLE_FIND_PACKAGE_LLVM=TRUE",
         f"-DCMAKE_C_COMPILER_TARGET={build_target}",
         f"-DCMAKE_ASM_COMPILER_TARGET={build_target}",
         f"-DCMAKE_C_FLAGS={c_flags}",
