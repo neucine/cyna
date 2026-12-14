@@ -91,6 +91,11 @@ pub const toolchain_bundles = [_]ToolchainBundleSpec{
     },
 };
 
+pub fn toolchainBundleMajorVersion(bundle: ToolchainBundleSpec) []const u8 {
+    const end = std.mem.indexOfScalar(u8, bundle.version, '.') orelse bundle.version.len;
+    return bundle.version[0..end];
+}
+
 pub const toolchain_artifact_approvals = [_]ToolchainArtifactApproval{
     .{
         .bundle_id = "llvm",

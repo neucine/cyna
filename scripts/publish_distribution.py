@@ -479,6 +479,7 @@ def upload_distribution(stage_root: Path, version: str, host: str, archive_path:
 
 def parse_args() -> argparse.Namespace:
     root = repo_root()
+    llvm_major = infer_llvm_bundle_version(root).split(".", 1)[0]
     parser = argparse.ArgumentParser(description="Stage and optionally publish a Cyna host distribution.")
     parser.add_argument("--version", default=infer_version(root), help="Cyna version to publish")
     parser.add_argument("--host", default=detect_host(), help="host triple, for example aarch64-apple-darwin")
@@ -489,15 +490,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--clang", type=Path, default=pick_existing([
         "/opt/homebrew/opt/llvm/bin/clang",
         "/usr/local/opt/llvm/bin/clang",
-        "/usr/lib/llvm-23/bin/clang",
-        "/usr/lib/llvm-22/bin/clang",
+        f"/usr/lib/llvm-{llvm_major}/bin/clang",
         "/usr/bin/clang",
     ]), help="path to clang")
     parser.add_argument("--llvm-ar", type=Path, default=pick_existing([
         "/opt/homebrew/opt/llvm/bin/llvm-ar",
         "/usr/local/opt/llvm/bin/llvm-ar",
-        "/usr/lib/llvm-23/bin/llvm-ar",
-        "/usr/lib/llvm-22/bin/llvm-ar",
+        f"/usr/lib/llvm-{llvm_major}/bin/llvm-ar",
         "/usr/bin/llvm-ar",
     ]), help="path to llvm-ar")
     parser.add_argument("--ld-lld", type=Path, default=pick_existing([
@@ -505,15 +504,13 @@ def parse_args() -> argparse.Namespace:
         "/usr/local/opt/lld/bin/ld.lld",
         "/opt/homebrew/bin/ld.lld",
         "/usr/local/bin/ld.lld",
-        "/usr/lib/llvm-23/bin/ld.lld",
-        "/usr/lib/llvm-22/bin/ld.lld",
+        f"/usr/lib/llvm-{llvm_major}/bin/ld.lld",
         "/usr/bin/ld.lld",
     ]), help="path to ld.lld")
     parser.add_argument("--llvm-objcopy", type=Path, default=pick_existing([
         "/opt/homebrew/opt/llvm/bin/llvm-objcopy",
         "/usr/local/opt/llvm/bin/llvm-objcopy",
-        "/usr/lib/llvm-23/bin/llvm-objcopy",
-        "/usr/lib/llvm-22/bin/llvm-objcopy",
+        f"/usr/lib/llvm-{llvm_major}/bin/llvm-objcopy",
         "/usr/bin/llvm-objcopy",
     ]), help="path to llvm-objcopy")
     parser.add_argument("--zig", type=Path, default=shutil.which("zig"),

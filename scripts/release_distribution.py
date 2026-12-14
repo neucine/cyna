@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from pathlib import Path
 DEFAULT_SMOKE_PATH = "examples/planner_app/main.cy"
 DEFAULT_SMOKE_EXIT_CODE = 42
 RELEASE_BUILD_CMD = ["zig", "build", "-Doptimize=fast"]
+SITE_VERIFY_TIMEOUT_SECONDS = 120
+SITE_VERIFY_POLL_SECONDS = 3
 
 
 def repo_root() -> Path:
@@ -1004,6 +1007,75 @@ def homepage_mentions_version(homepage: str, version: str) -> bool:
     return f"Cyna {version}" in homepage or f"v{version}" in homepage
 
 
+def site_release_mismatches(version: str, homepage: str, installer: str, windows_installer: str) -> list[str]:
+    mismatches = []
+    if not homepage_mentions_version(homepage, version):
+        mismatches.append(f"cyna.dev homepage does not mention v{version}")
+    if f'CYNA_RELEASE_VERSION="${{CYNA_RELEASE_VERSION:-{version}}}"' not in installer:
+        mismatches.append(f"cyna.dev installer does not default to {version}")
+    if f"else {{ '{version}' }})" not in windows_installer:
+        mismatches.append(f"cyna.dev Windows installer does not default to {version}")
+    return mismatches
+
+
+def fetch_site_text(url: str, *, cache_bust: str) -> str:
+    separator = "&" if "?" in url else "?"
+    request = urllib.request.Request(
+        f"{url}{separator}release_verify={cache_bust}",
+        headers={
+            "User-Agent": "Cyna-release-verifier/1.0",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return response.read().decode("utf-8")
+
+
+def verify_site_release(version: str, *, timeout: float = SITE_VERIFY_TIMEOUT_SECONDS,
+                        poll_interval: float = SITE_VERIFY_POLL_SECONDS) -> None:
+    deadline = time.monotonic() + timeout
+    attempt = 0
+    last_mismatches: list[str] = []
+    while True:
+        attempt += 1
+        cache_bust = str(time.time_ns())
+        pages = {}
+        mismatches = []
+        for name, url in (
+            ("homepage", "https://cyna.dev/"),
+            ("installer", "https://cyna.dev/install.sh"),
+            ("Windows installer", "https://cyna.dev/install.ps1"),
+        ):
+            try:
+                pages[name] = fetch_site_text(url, cache_bust=cache_bust)
+            except (OSError, UnicodeDecodeError) as error:
+                mismatches.append(f"{name} fetch failed: {error}")
+        if not mismatches:
+            mismatches = site_release_mismatches(
+                version,
+                pages["homepage"],
+                pages["installer"],
+                pages["Windows installer"],
+            )
+        if not mismatches:
+            return
+        last_mismatches = mismatches
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        delay = min(poll_interval, remaining)
+        print(
+            f"cyna.dev release verification attempt {attempt} not ready "
+            f"({'; '.join(mismatches)}); retrying in {delay:.0f}s"
+        )
+        time.sleep(delay)
+    raise SystemExit(
+        f"cyna.dev did not serve v{version} before the verification deadline: "
+        f"{'; '.join(last_mismatches)}"
+    )
+
+
 def deploy_site(root: Path, sites_repo: Path, version: str) -> None:
     site_root = Path(sites_repo).resolve()
     if not site_root.is_dir():
@@ -1025,21 +1097,7 @@ def deploy_site(root: Path, sites_repo: Path, version: str) -> None:
         run(["git", "commit", "-m", f"Sync cyna.dev to {version}"], cwd=site_root)
         run(["git", "push", "origin", "HEAD:main"], cwd=site_root)
     run(["node", "packages/site-tools/bin/site.mjs", "deploy", "cyna-dev"], cwd=site_root)
-    request = urllib.request.Request("https://cyna.dev/", headers={"User-Agent": "Cyna-release-verifier/1.0"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        homepage = response.read().decode("utf-8")
-    request = urllib.request.Request("https://cyna.dev/install.sh", headers={"User-Agent": "Cyna-release-verifier/1.0"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        installer = response.read().decode("utf-8")
-    if not homepage_mentions_version(homepage, version):
-        raise SystemExit(f"cyna.dev homepage does not mention v{version}")
-    if f'CYNA_RELEASE_VERSION="${{CYNA_RELEASE_VERSION:-{version}}}"' not in installer:
-        raise SystemExit(f"cyna.dev installer does not default to {version}")
-    request = urllib.request.Request("https://cyna.dev/install.ps1", headers={"User-Agent": "Cyna-release-verifier/1.0"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        windows_installer = response.read().decode("utf-8")
-    if f"else {{ '{version}' }})" not in windows_installer:
-        raise SystemExit(f"cyna.dev Windows installer does not default to {version}")
+    verify_site_release(version)
 
 
 def cmd_verify_published(args: argparse.Namespace) -> int:
