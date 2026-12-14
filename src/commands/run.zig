@@ -73,7 +73,7 @@ pub fn runCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, options
     defer lir_module.deinit(allocator);
 
     const artifact_deps = llvm_backend.moduleArtifactDeps(allocator, lir_module);
-    const llvm_ir = llvm_backend.emitModule(allocator, lir_module) catch |err| {
+    const llvm_ir = llvm_backend.emitModuleWithOptions(allocator, lir_module, .{ .loop_vectorize = target.vectorize }) catch |err| {
         try internal_error.emitFailure(diagnostic_context, target.source_path, .lir_to_llvm, err);
         return err;
     };

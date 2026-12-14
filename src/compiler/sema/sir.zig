@@ -774,10 +774,25 @@ pub const Type = enum {
     @"struct",
 };
 
+/// One-pass lookup for binding facts during verification. The old helpers
+/// scanned every function and expression for each query, which is quadratic on
+/// a large package graph. The index is built once and borrowed by the
+/// verifier's local module copy.
+pub const BindingVerificationIndex = struct {
+    types: std.AutoHashMapUnmanaged(identity.BindingId, TypeId) = .empty,
+    places: std.AutoHashMapUnmanaged(identity.BindingId, CheckedPlacePath) = .empty,
+
+    fn deinit(self: *BindingVerificationIndex, allocator: std.mem.Allocator) void {
+        self.types.deinit(allocator);
+        self.places.deinit(allocator);
+    }
+};
+
 pub const Module = struct {
     // Borrowed indexes exist only on the verifier's local module copy.
     verification_metadata: ?*const std.AutoHashMapUnmanaged(*const Expr, *const ExprMetadata) = null,
     verification_functions: ?*const std.AutoHashMapUnmanaged(identity.DeclId, usize) = null,
+    verification_bindings: ?*const BindingVerificationIndex = null,
     canonical_types: ?semantic_types.TypeInterner = null,
     expr_metadata: []const ExprMetadataEntry = &.{},
     expr_metadata_retained: bool = false,
@@ -1756,6 +1771,15 @@ pub const Module = struct {
             } });
     }
 
+    /// A container insertion may wrap a value in the declared optional element
+    /// type, mirroring the implicit conversion the checker accepts.
+    fn containerItemAccepts(self: Module, item_type: TypeId, value_type: TypeId) bool {
+        if (item_type == value_type) return true;
+        const interner = if (self.canonical_types) |*types| types else return false;
+        const item_node = interner.get(item_type) catch return false;
+        return item_node.* == .optional and item_node.optional == value_type;
+    }
+
     fn checkedTakeOwnerMatches(types: *const semantic_types.TypeInterner, type_id: TypeId, declaration_id: identity.DeclId) bool {
         var current = type_id;
         for (0..8) |_| {
@@ -2415,9 +2439,13 @@ pub const Module = struct {
             const slot = try functions.getOrPut(allocator, function.decl_id orelse continue);
             if (!slot.found_existing) slot.value_ptr.* = index;
         }
+        var bindings: BindingVerificationIndex = .{};
+        defer bindings.deinit(allocator);
+        try self.indexBindingFacts(allocator, &bindings);
         var indexed = self;
         indexed.verification_metadata = &metadata;
         indexed.verification_functions = &functions;
+        indexed.verification_bindings = &bindings;
         try indexed.verifyIndexedValueActions();
         if (full) {
             try indexed.verifyIntrinsicCalls();
@@ -2469,7 +2497,7 @@ pub const Module = struct {
                     !sameEffectSubject(record.effect.borrow, subject)) return error.InvalidCheckedEffect;
             }
             const neutral_helper = switch (entry.expr.*) {
-                .sequence_len, .sparse_len, .sparse_contains_index, .string_len, .string_is_empty, .string_starts_with, .string_ends_with, .string_contains, .string_find, .string_rfind, .slice_len, .slice_ptr => true,
+                .sequence_len, .sequence_capacity, .sparse_len, .sparse_contains_index, .string_len, .string_is_empty, .string_starts_with, .string_ends_with, .string_contains, .string_find, .string_rfind, .slice_len, .slice_ptr => true,
                 else => false,
             };
             if (neutral_helper and entry.metadata.checked_effect != null)
@@ -2791,7 +2819,9 @@ pub const Module = struct {
                 const child = self.metadataForExpr(push.value) orelse return error.InvalidCheckedEffect;
                 const types = if (self.canonical_types) |*interner| interner else return error.InvalidCheckedEffect;
                 const object_type = types.get(object.type_id) catch return error.InvalidCheckedEffect;
-                if (object_type.* != .dense_array or object_type.dense_array != child.type_id) return error.InvalidCheckedEffect;
+                if (object_type.* != .dense_array) return error.InvalidCheckedEffect;
+                const item_type = object_type.dense_array;
+                if (!self.containerItemAccepts(item_type, child.type_id)) return error.InvalidCheckedEffect;
                 const moving = child.consumption.transfer == .move and
                     (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                 if (!moving) {
@@ -2804,7 +2834,7 @@ pub const Module = struct {
                         !sameEffectSubject(record.effect.move.destination, .{ .container_slot = .{
                             .object = push.object,
                             .place = object.checkedPlacePath(),
-                            .item_type_id = child.type_id,
+                            .item_type_id = item_type,
                             .position = .append,
                         } })) return error.InvalidCheckedEffect;
                 }
@@ -2863,7 +2893,9 @@ pub const Module = struct {
                 if (self.metadataForExpr(insert.index) == null) return error.InvalidCheckedEffect;
                 const types = if (self.canonical_types) |*interner| interner else return error.InvalidCheckedEffect;
                 const object_type = types.get(object.type_id) catch return error.InvalidCheckedEffect;
-                if (object_type.* != .sparse_array or object_type.sparse_array != child.type_id) return error.InvalidCheckedEffect;
+                if (object_type.* != .sparse_array) return error.InvalidCheckedEffect;
+                const item_type = object_type.sparse_array;
+                if (!self.containerItemAccepts(item_type, child.type_id)) return error.InvalidCheckedEffect;
                 const moving = child.consumption.transfer == .move and
                     (child.semantics.behavior == .owned or child.semantics.behavior == .shared);
                 if (!moving) {
@@ -2872,7 +2904,7 @@ pub const Module = struct {
                     const destination: Subject = .{ .container_slot = .{
                         .object = insert.object,
                         .place = object.checkedPlacePath(),
-                        .item_type_id = child.type_id,
+                        .item_type_id = item_type,
                         .position = .{ .indexed = if (insert.index.* == .int and insert.index.int.value >= 0)
                             .{ .fixed = insert.index.int.value }
                         else
@@ -3155,7 +3187,7 @@ pub const Module = struct {
                 const metadata_effect_site = switch (entry.expr.*) {
                     .local, .global_ref, .ref_load, .string_bytes, .field, .borrowed_field, .tuple_field, .union_field, .borrowed_union_field, .index, .borrowed_index, .ref_local, .ref_global, .ref_alias_local, .ref_owned_local, .ref_field_local, .ref_field_owned_local, .ref_field_expr, .ref_union_field_local, .ref_index_local, .ref_path_local, .ref_index_path_local, .slice_range, .handoff_local, .raw_owned_local, .leak_owned_local, .new_owned, .new_array, .new_sparse, .sparse_indices, .string, .string_from, .string_slice, .interpolated_string, .struct_literal, .union_case, .array_literal, .tuple_literal, .array_default, .dense_array_literal, .sparse_literal, .sparse_keyed_literal, .take_path_local, .take_index_local, .take_index_path_local, .sparse_take, .sequence_pop, .sequence_clear, .sparse_clear, .@"try", .cast => true,
                     .unary => |unary| unary.op == .copy_list,
-                    .int, .float, .rune, .bool, .none, .enum_case, .failure_detail, .is_test, .function_ref, .closure, .thread_spawn_boxed, .task_group_spawn_boxed, .task_result_take, .sync_share_boxed, .closure_capture, .ref_raw_deref, .raw_deref, .from_raw, .binary, .call, .indirect_call, .test_assert, .builtin_print, .sequence_push, .sequence_len, .sparse_len, .sparse_insert, .sparse_contains_index, .sequence_reserve, .string_len, .string_is_empty, .string_starts_with, .string_ends_with, .string_contains, .string_find, .string_rfind, .slice_len, .slice_ptr, .asm_expr, .@"switch" => false,
+                    .int, .float, .rune, .bool, .none, .enum_case, .failure_detail, .is_test, .function_ref, .closure, .thread_spawn_boxed, .task_group_spawn_boxed, .task_result_take, .sync_share_boxed, .closure_capture, .ref_raw_deref, .raw_deref, .from_raw, .binary, .call, .indirect_call, .test_assert, .builtin_print, .sequence_push, .sequence_len, .sequence_capacity, .sparse_len, .sparse_insert, .sparse_contains_index, .sequence_reserve, .string_len, .string_is_empty, .string_starts_with, .string_ends_with, .string_contains, .string_find, .string_rfind, .slice_len, .slice_ptr, .asm_expr, .@"switch" => false,
                 };
                 if (!metadata_effect_site) return error.InvalidCheckedEffect;
             }
@@ -3794,6 +3826,29 @@ pub const Module = struct {
         };
     }
 
+    fn indexBindingFacts(self: Module, allocator: std.mem.Allocator, index: *BindingVerificationIndex) !void {
+        for (self.functions) |function| {
+            for (function.params) |param| {
+                if (param.binding_id) |binding_id| {
+                    if (param.type_id) |type_id| {
+                        try putBindingType(allocator, index, binding_id, type_id);
+                    }
+                }
+            }
+            try indexBindingFactsInStatements(allocator, index, function.body);
+        }
+        // Expression switches introduce captures and statement-local bindings
+        // too; their bodies are absent from the statement-only walk above.
+        for (self.expr_metadata) |entry| {
+            if (entry.expr.* != .@"switch") continue;
+            for (entry.expr.@"switch".cases) |case| {
+                try putBindingType(allocator, index, case.payload_binding_id, case.payload_type_id);
+                try indexBindingFactsInStatements(allocator, index, case.body);
+            }
+            try indexBindingFactsInStatements(allocator, index, entry.expr.@"switch".else_body);
+        }
+    }
+
     fn bindingIsReference(self: Module, binding_id: identity.BindingId) bool {
         const types = if (self.canonical_types) |*interner| interner else return false;
         const type_id = self.bindingType(binding_id) orelse return false;
@@ -3802,6 +3857,7 @@ pub const Module = struct {
     }
 
     fn bindingType(self: Module, binding_id: identity.BindingId) ?TypeId {
+        if (self.verification_bindings) |index| return index.types.get(binding_id);
         for (self.functions) |function| {
             for (function.params) |param| {
                 if (param.binding_id == binding_id) return param.type_id;
@@ -3822,6 +3878,7 @@ pub const Module = struct {
     }
 
     fn projectedBindingPlace(self: Module, binding_id: identity.BindingId) ?CheckedPlacePath {
+        if (self.verification_bindings) |index| return index.places.get(binding_id);
         for (self.functions) |function| {
             if (projectedPlaceInStatements(function.body, binding_id)) |place| return place;
         }
@@ -3886,6 +3943,61 @@ fn bindingTypeInStatements(statements: []const Stmt, binding_id: identity.Bindin
     return null;
 }
 
+fn putBindingType(
+    allocator: std.mem.Allocator,
+    index: *BindingVerificationIndex,
+    binding_id: ?identity.BindingId,
+    type_id: ?TypeId,
+) !void {
+    const id = binding_id orelse return;
+    const ty = type_id orelse return;
+    const slot = try index.types.getOrPut(allocator, id);
+    if (!slot.found_existing) slot.value_ptr.* = ty;
+}
+
+fn indexBindingFactsInStatements(
+    allocator: std.mem.Allocator,
+    index: *BindingVerificationIndex,
+    statements: []const Stmt,
+) !void {
+    for (statements) |stmt| switch (stmt) {
+        .local => |local| {
+            try putBindingType(allocator, index, local.binding_id, local.type_id);
+            if (local.binding_id) |binding_id| if (local.projected_place) |place| {
+                const slot = try index.places.getOrPut(allocator, binding_id);
+                if (!slot.found_existing) slot.value_ptr.* = place;
+            };
+        },
+        .field_assign => |assign| if (assign.capture) |capture| {
+            try putBindingType(allocator, index, capture.binding_id, capture.type_id);
+        },
+        .using_alloc => |scope| try indexBindingFactsInStatements(allocator, index, scope.body),
+        .unchecked, .selected_block => |body| try indexBindingFactsInStatements(allocator, index, body),
+        .@"if" => |branch| {
+            if (branch.capture_binding_id) |binding_id| {
+                try putBindingType(allocator, index, binding_id, branch.capture_type_id);
+            }
+            try indexBindingFactsInStatements(allocator, index, branch.then_body);
+            try indexBindingFactsInStatements(allocator, index, branch.else_body);
+        },
+        .@"while" => |loop| try indexBindingFactsInStatements(allocator, index, loop.body),
+        .@"for" => |loop| {
+            try putBindingType(allocator, index, loop.binding_id, loop.item_type_id);
+            try indexBindingFactsInStatements(allocator, index, loop.body);
+        },
+        .@"switch" => |branch| {
+            for (branch.cases) |case| {
+                if (case.payload_binding_id) |binding_id| {
+                    try putBindingType(allocator, index, binding_id, case.payload_type_id);
+                }
+                try indexBindingFactsInStatements(allocator, index, case.body);
+            }
+            try indexBindingFactsInStatements(allocator, index, branch.else_body);
+        },
+        else => {},
+    };
+}
+
 pub fn intrinsicForBuiltinExpr(expr: *const Expr) ?IntrinsicId {
     return switch (expr.*) {
         .test_assert => .builtin_assert,
@@ -3911,6 +4023,7 @@ pub fn builtinMethodForExpr(expr: *const Expr) ?BuiltinMethodId {
         .string_from => .string_from,
         .string_slice => null,
         .sequence_len => .sequence_len,
+        .sequence_capacity => .sequence_capacity,
         .sequence_clear => .sequence_clear,
         .sequence_push => .sequence_push,
         .sequence_reserve => .sequence_reserve,
@@ -4066,6 +4179,7 @@ fn exprContains(expr: *const Expr, target: *const Expr) bool {
         .interpolated_string => |parts| printPartsContain(parts, target),
         .sequence_push => |push| exprContains(push.object, target) or exprContains(push.value, target),
         .sequence_len,
+        .sequence_capacity,
         .sequence_clear,
         .sparse_len,
         .sparse_clear,
@@ -4747,6 +4861,7 @@ pub const Expr = union(enum) {
     interpolated_string: []const BuiltinPrintPart,
     sequence_push: SequencePush,
     sequence_len: *Expr,
+    sequence_capacity: *Expr,
     sequence_clear: *Expr,
     sparse_len: *Expr,
     sparse_clear: *Expr,
@@ -4901,6 +5016,7 @@ pub const Expr = union(enum) {
                 push.value.destroy(allocator);
             },
             .sequence_len => |expr| expr.destroy(allocator),
+            .sequence_capacity => |expr| expr.destroy(allocator),
             .sequence_clear => |expr| expr.destroy(allocator),
             .sparse_len => |expr| expr.destroy(allocator),
             .sparse_clear => |expr| expr.destroy(allocator),
@@ -6192,6 +6308,10 @@ fn dumpExpr(writer: anytype, module: Module, expr: *const Expr) anyerror!void {
         .sequence_len => |value| {
             try dumpExpr(writer, module, value);
             try writer.writeAll(".len()");
+        },
+        .sequence_capacity => |value| {
+            try dumpExpr(writer, module, value);
+            try writer.writeAll(".capacity()");
         },
         .sequence_clear => |value| {
             try dumpExpr(writer, module, value);

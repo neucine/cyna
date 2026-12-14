@@ -1227,7 +1227,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                         if (type_resolution.intrinsicReceiverForType(canonical.interContext(context), object_ty)) |receiver| {
                             if (builtin.resolveMethod(receiver, call.method)) |method| {
                                 switch (method.id) {
-                                    .string_len, .sequence_len, .sparse_len, .slice_len => break :blk try canonical.integerType(context, "usize"),
+                                    .string_len, .sequence_len, .sequence_capacity, .sparse_len, .slice_len => break :blk try canonical.integerType(context, "usize"),
                                     .string_is_empty => break :blk try canonical.primitiveType(context, .bool),
                                     .string_bytes => break :blk try canonical.sliceType(context, try canonical.integerType(context, "u8"), true),
                                     else => {},

@@ -28,6 +28,7 @@ fn emitTypeDescriptorRecursive(
     ty: lir.TypeId,
     seen: []bool,
     emitted_desc_names: *std.StringHashMapUnmanaged(void),
+    helper_uses: *const std.StringHashMapUnmanaged(u32),
     partitioned: bool,
     coff_comdat: bool,
 ) Error!void {
@@ -35,23 +36,23 @@ fn emitTypeDescriptorRecursive(
     seen[ty] = true;
 
     switch (module.types[ty]) {
-        .optional => |payload_ty| try emitTypeDescriptorRecursive(allocator, writer, module, payload_ty, seen, emitted_desc_names, partitioned, coff_comdat),
+        .optional => |payload_ty| try emitTypeDescriptorRecursive(allocator, writer, module, payload_ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat),
         .result => |result_ty| {
-            try emitTypeDescriptorRecursive(allocator, writer, module, result_ty.ok, seen, emitted_desc_names, partitioned, coff_comdat);
-            try emitTypeDescriptorRecursive(allocator, writer, module, result_ty.err, seen, emitted_desc_names, partitioned, coff_comdat);
+            try emitTypeDescriptorRecursive(allocator, writer, module, result_ty.ok, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
+            try emitTypeDescriptorRecursive(allocator, writer, module, result_ty.err, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
         },
-        .array => |array_ty| try emitTypeDescriptorRecursive(allocator, writer, module, array_ty.elem, seen, emitted_desc_names, partitioned, coff_comdat),
-        .dense_array => |item_ty| try emitTypeDescriptorRecursive(allocator, writer, module, item_ty, seen, emitted_desc_names, partitioned, coff_comdat),
-        .sparse_array => |item_ty| try emitTypeDescriptorRecursive(allocator, writer, module, item_ty, seen, emitted_desc_names, partitioned, coff_comdat),
+        .array => |array_ty| try emitTypeDescriptorRecursive(allocator, writer, module, array_ty.elem, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat),
+        .dense_array => |item_ty| try emitTypeDescriptorRecursive(allocator, writer, module, item_ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat),
+        .sparse_array => |item_ty| try emitTypeDescriptorRecursive(allocator, writer, module, item_ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat),
         .@"struct" => |struct_ty| {
             for (struct_ty.fields) |field| {
-                try emitTypeDescriptorRecursive(allocator, writer, module, field.ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                try emitTypeDescriptorRecursive(allocator, writer, module, field.ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
             }
         },
         .@"union" => |union_ty| {
             for (union_ty.payloads) |payload_ty| {
                 if (payload_ty) |field_ty| {
-                    try emitTypeDescriptorRecursive(allocator, writer, module, field_ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                    try emitTypeDescriptorRecursive(allocator, writer, module, field_ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
                 }
             }
         },
@@ -73,9 +74,9 @@ fn emitTypeDescriptorRecursive(
     const size_align = try abi.typeSizeAlign(module, ty);
 
     if (!backend_support.descriptorHelperNeedsGeneration(module, ty)) return;
-    try emitDescriptorCopyHelper(allocator, writer, module, ty, copy_name, partitioned, coff_comdat);
+    try emitDescriptorCopyHelper(allocator, writer, module, ty, copy_name, singleUseHelper(helper_uses, copy_name), partitioned, coff_comdat);
     try writer.writeByte('\n');
-    try emitDescriptorDropHelper(allocator, writer, module, ty, drop_name, partitioned, coff_comdat);
+    try emitDescriptorDropHelper(allocator, writer, module, ty, drop_name, singleUseHelper(helper_uses, drop_name), partitioned, coff_comdat);
     try writer.writeByte('\n');
     if (!backend_support.descriptorNeedsGeneration(module, ty)) return;
     try writer.print(
@@ -91,6 +92,7 @@ pub fn emitReferencedDescriptorsForFunction(
     function: lir.Function,
     seen: []bool,
     emitted_desc_names: *std.StringHashMapUnmanaged(void),
+    helper_uses: *const std.StringHashMapUnmanaged(u32),
     partitioned: bool,
     coff_comdat: bool,
 ) Error!void {
@@ -100,22 +102,22 @@ pub fn emitReferencedDescriptorsForFunction(
     for (function.blocks) |block| {
         for (block.instructions) |inst| {
             switch (inst.data) {
-                .type_desc => |ty| try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, partitioned, coff_comdat),
+                .type_desc => |ty| try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat),
                 .dense_copy => |value| {
                     const ty = info[value.lhs].ty orelse return error.BackendInvariantViolation;
-                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
                 },
                 .dense_drop => |value| {
                     const ty = info[value.lhs].ty orelse return error.BackendInvariantViolation;
-                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
                 },
                 .sparse_copy => |value| {
                     const ty = info[value.lhs].ty orelse return error.BackendInvariantViolation;
-                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
                 },
                 .sparse_drop => |value| {
                     const ty = info[value.lhs].ty orelse return error.BackendInvariantViolation;
-                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                    try emitTypeDescriptorRecursive(allocator, writer, module, ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
                 },
                 .call => |call| {
                     if (findFunctionByAbiName(module, call.name)) |callee| {
@@ -128,7 +130,7 @@ pub fn emitReferencedDescriptorsForFunction(
                                         continue;
                                     }
                                     if (backend_support.descriptorHelperNeedsGeneration(module, param.ty)) {
-                                        try emitTypeDescriptorRecursive(allocator, writer, module, param.ty, seen, emitted_desc_names, partitioned, coff_comdat);
+                                        try emitTypeDescriptorRecursive(allocator, writer, module, param.ty, seen, emitted_desc_names, helper_uses, partitioned, coff_comdat);
                                     }
                                 }
                             }
@@ -141,19 +143,129 @@ pub fn emitReferencedDescriptorsForFunction(
     }
 }
 
+/// Count direct references to generated descriptor copy/drop helpers across
+/// reachable functions. The emitter marks a helper `alwaysinline` only when it
+/// has at most one direct call and a compact body, so the body moves into the
+/// caller instead of being duplicated. Helpers with no direct call (only their
+/// address is taken by a descriptor global) are eligible too, which keeps the
+/// attribute stable across modules that reference a descriptor without calling
+/// the helper.
+pub fn collectHelperUseCounts(
+    allocator: std.mem.Allocator,
+    module: lir.Module,
+    reachability: backend_support.Reachability,
+) Error!std.StringHashMapUnmanaged(u32) {
+    var counts: std.StringHashMapUnmanaged(u32) = .empty;
+    errdefer {
+        var it = counts.keyIterator();
+        while (it.next()) |key| allocator.free(key.*);
+        counts.deinit(allocator);
+    }
+    for (module.functions, 0..) |function, i| {
+        if (!reachability.functionIsReachable(i) or function.is_extern) continue;
+        const info = try common.buildValueInfo(allocator, module, function);
+        defer common.deinitValueInfo(allocator, info);
+        for (function.blocks) |block| {
+            for (block.instructions) |inst| {
+                switch (inst.data) {
+                    .dense_copy, .sparse_copy => |value| {
+                        const ty = info[value.lhs].ty orelse continue;
+                        try bumpHelperUse(allocator, &counts, module, ty, true);
+                    },
+                    .dense_drop, .sparse_drop => |value| {
+                        const ty = info[value.lhs].ty orelse continue;
+                        try bumpHelperUse(allocator, &counts, module, ty, false);
+                    },
+                    .call => |call| try countCallDropCleanups(allocator, module, &counts, call),
+                    else => {},
+                }
+            }
+        }
+    }
+    return counts;
+}
+
+fn bumpHelperUse(
+    allocator: std.mem.Allocator,
+    counts: *std.StringHashMapUnmanaged(u32),
+    module: lir.Module,
+    ty: lir.TypeId,
+    is_copy: bool,
+) Error!void {
+    const name = if (is_copy)
+        try backend_support.descriptorCopyName(allocator, module, ty)
+    else
+        try backend_support.descriptorDropName(allocator, module, ty);
+    const gop = try counts.getOrPut(allocator, name);
+    if (gop.found_existing) {
+        allocator.free(name);
+        gop.value_ptr.* += 1;
+    } else {
+        gop.value_ptr.* = 1;
+    }
+}
+
+/// Mirrors the argument-cleanup drop emitted for extern-import calls in
+/// instruction emission. Those drops are not LIR drop instructions, so they
+/// have to be counted separately to keep the single-use policy honest.
+fn countCallDropCleanups(
+    allocator: std.mem.Allocator,
+    module: lir.Module,
+    counts: *std.StringHashMapUnmanaged(u32),
+    call: lir.Call,
+) Error!void {
+    const callee = findFunctionByAbiName(module, call.name) orelse return;
+    if (!abi.needsExternImportValueBridge(callee)) return;
+    for (call.args, 0..) |_, i| {
+        const param = callee.params[i];
+        if (try abi.indirectParamInfo(module, callee, param.ty) == null) continue;
+        if (try abi.publicCallableBoundaryType(allocator, module, param.ty)) |public_ty| {
+            allocator.free(public_ty);
+            continue;
+        }
+        if (!backend_support.descriptorHelperNeedsGeneration(module, param.ty)) continue;
+        try bumpHelperUse(allocator, counts, module, param.ty, false);
+    }
+}
+
+const max_inline_helper_instructions: usize = 48;
+
+fn singleUseHelper(counts: *const std.StringHashMapUnmanaged(u32), name: []const u8) bool {
+    return (counts.get(name) orelse 0) <= 1;
+}
+
+fn descriptorHelperBodyIsCompact(body: []const u8) bool {
+    var instructions: usize = 0;
+    var lines = std.mem.splitScalar(u8, body, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "  ")) continue;
+        if (std.mem.trim(u8, line, " \t").len == 0) continue;
+        instructions += 1;
+        if (instructions > max_inline_helper_instructions) return false;
+    }
+    return true;
+}
+
 fn emitDescriptorCopyHelper(
     allocator: std.mem.Allocator,
     writer: anytype,
     module: lir.Module,
     ty: lir.TypeId,
     copy_name: []const u8,
+    force_inline: bool,
     partitioned: bool,
     coff_comdat: bool,
 ) Error!void {
+    var body_buf: std.ArrayListUnmanaged(u8) = .empty;
+    defer body_buf.deinit(allocator);
+    var body_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &body_buf);
+    try emitDescriptorHelperBody(allocator, &body_writer.writer, module, ty, true);
+    body_buf = body_writer.toArrayList();
+    const always_inline = force_inline and descriptorHelperBodyIsCompact(body_buf.items);
     if (partitioned and coff_comdat) try writer.print("${s} = comdat any\n", .{copy_name});
-    try writer.print("define{s} void @{s}(ptr %dst, ptr %src, ptr %desc){s} {{\n", .{ if (partitioned) " linkonce_odr" else "", copy_name, if (partitioned and coff_comdat) " comdat" else "" });
+    try writer.print("define{s} void @{s}(ptr %dst, ptr %src, ptr %desc){s}{s} {{\n", .{ if (partitioned) " linkonce_odr" else "", copy_name, if (partitioned and coff_comdat) " comdat" else "", if (always_inline) " alwaysinline" else "" });
     try writer.writeAll("entry:\n");
-    _ = try emitDescriptorHelperBody(allocator, writer, module, ty, true);
+    try writer.writeAll(body_buf.items);
     try writer.writeAll("  ret void\n}\n");
 }
 
@@ -163,13 +275,20 @@ fn emitDescriptorDropHelper(
     module: lir.Module,
     ty: lir.TypeId,
     drop_name: []const u8,
+    force_inline: bool,
     partitioned: bool,
     coff_comdat: bool,
 ) Error!void {
+    var body_buf: std.ArrayListUnmanaged(u8) = .empty;
+    defer body_buf.deinit(allocator);
+    var body_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &body_buf);
+    try emitDescriptorHelperBody(allocator, &body_writer.writer, module, ty, false);
+    body_buf = body_writer.toArrayList();
+    const always_inline = force_inline and descriptorHelperBodyIsCompact(body_buf.items);
     if (partitioned and coff_comdat) try writer.print("${s} = comdat any\n", .{drop_name});
-    try writer.print("define{s} void @{s}(ptr %value, ptr %desc){s} {{\n", .{ if (partitioned) " linkonce_odr" else "", drop_name, if (partitioned and coff_comdat) " comdat" else "" });
+    try writer.print("define{s} void @{s}(ptr %value, ptr %desc){s}{s} {{\n", .{ if (partitioned) " linkonce_odr" else "", drop_name, if (partitioned and coff_comdat) " comdat" else "", if (always_inline) " alwaysinline" else "" });
     try writer.writeAll("entry:\n");
-    _ = try emitDescriptorHelperBody(allocator, writer, module, ty, false);
+    try writer.writeAll(body_buf.items);
     try writer.writeAll("  ret void\n}\n");
 }
 
@@ -180,6 +299,17 @@ fn emitDescriptorHelperBody(
     ty: lir.TypeId,
     is_copy: bool,
 ) Error!void {
+    if (is_copy and lir.typeHasPlainCopy(module, ty)) {
+        const plain_ty = try types.llvmScalarType(allocator, module, ty);
+        defer allocator.free(plain_ty);
+        const alignment = (try abi.typeSizeAlign(module, ty)).abi_align;
+        try writer.print("  %plain_value = load {s}, ptr %src, align {}\n", .{ plain_ty, alignment });
+        try writer.print("  store {s} %plain_value, ptr %dst, align {}\n", .{ plain_ty, alignment });
+        return;
+    }
+    if (!is_copy and lir.typeHasPlainCopy(module, ty)) {
+        return;
+    }
     switch (module.types[ty]) {
         .int, .float, .pointer, .slice => {
             const scalar_ty = try types.llvmScalarType(allocator, module, ty);
@@ -362,9 +492,14 @@ fn emitDescriptorHelperBody(
                 try writer.writeAll("dense_copy_body:\n");
                 try writer.print("  %dense_dst_elem = getelementptr inbounds {s}, ptr %dense_dst_data, i64 %dense_i\n", .{elem_llvm});
                 try writer.print("  %dense_src_elem = getelementptr inbounds {s}, ptr %src_data, i64 %dense_i\n", .{elem_llvm});
-                try writer.print("  %dense_copy_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_copy_field_index });
-                try writer.writeAll("  %dense_copy_fn = load ptr, ptr %dense_copy_slot\n");
-                try writer.print("  call void %dense_copy_fn(ptr %dense_dst_elem, ptr %dense_src_elem, ptr @{s})\n", .{elem_desc});
+                if (lir.typeHasPlainCopy(module, item_ty)) {
+                    try writer.print("  %dense_elem = load {s}, ptr %dense_src_elem\n", .{elem_llvm});
+                    try writer.print("  store {s} %dense_elem, ptr %dense_dst_elem\n", .{elem_llvm});
+                } else {
+                    try writer.print("  %dense_copy_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_copy_field_index });
+                    try writer.writeAll("  %dense_copy_fn = load ptr, ptr %dense_copy_slot\n");
+                    try writer.print("  call void %dense_copy_fn(ptr %dense_dst_elem, ptr %dense_src_elem, ptr @{s})\n", .{elem_desc});
+                }
                 try writer.writeAll("  %dense_next = add i64 %dense_i, 1\n");
                 try writer.writeAll("  store i64 %dense_next, ptr %dense_index\n");
                 try writer.writeAll("  br label %dense_copy_cond\n");
@@ -376,8 +511,8 @@ fn emitDescriptorHelperBody(
             } else {
                 try writer.print("  %dense_val = load {s}, ptr %value\n", .{dense_carrier_llvm_type});
                 try writer.print("  %dense_data = extractvalue {s} %dense_val, 0\n", .{dense_carrier_llvm_type});
-                // Primitive elements have no cleanup. Free their backing once.
-                if (module.types[item_ty] != .bool and module.types[item_ty] != .int and module.types[item_ty] != .float) {
+                // Plain-copy elements have no cleanup. Free their backing once.
+                if (!lir.typeHasPlainCopy(module, item_ty)) {
                     try writer.print("  %dense_len = extractvalue {s} %dense_val, 1\n", .{dense_carrier_llvm_type});
                     try writer.writeAll("  %dense_drop_index = alloca i64\n");
                     try writer.writeAll("  store i64 0, ptr %dense_drop_index\n");
@@ -446,9 +581,14 @@ fn emitDescriptorHelperBody(
                 try writer.writeAll("sparse_copy_elem:\n");
                 try writer.print("  %sparse_dst_elem = getelementptr inbounds {s}, ptr %sparse_dst_data, i64 %sparse_i\n", .{elem_llvm});
                 try writer.print("  %sparse_src_elem = getelementptr inbounds {s}, ptr %src_data, i64 %sparse_i\n", .{elem_llvm});
-                try writer.print("  %sparse_copy_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_copy_field_index });
-                try writer.writeAll("  %sparse_copy_fn = load ptr, ptr %sparse_copy_slot\n");
-                try writer.print("  call void %sparse_copy_fn(ptr %sparse_dst_elem, ptr %sparse_src_elem, ptr @{s})\n", .{elem_desc});
+                if (lir.typeHasPlainCopy(module, item_ty)) {
+                    try writer.print("  %sparse_elem = load {s}, ptr %sparse_src_elem\n", .{elem_llvm});
+                    try writer.print("  store {s} %sparse_elem, ptr %sparse_dst_elem\n", .{elem_llvm});
+                } else {
+                    try writer.print("  %sparse_copy_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_copy_field_index });
+                    try writer.writeAll("  %sparse_copy_fn = load ptr, ptr %sparse_copy_slot\n");
+                    try writer.print("  call void %sparse_copy_fn(ptr %sparse_dst_elem, ptr %sparse_src_elem, ptr @{s})\n", .{elem_desc});
+                }
                 try writer.writeAll("  br label %sparse_copy_next\n");
                 try writer.writeAll("sparse_copy_next:\n");
                 try writer.writeAll("  %sparse_next = add i64 %sparse_i, 1\n");
@@ -465,29 +605,31 @@ fn emitDescriptorHelperBody(
                 try writer.print("  %sparse_data = extractvalue {s} %sparse_val, 0\n", .{sparse_carrier_llvm_type});
                 try writer.print("  %sparse_occ = extractvalue {s} %sparse_val, 1\n", .{sparse_carrier_llvm_type});
                 try writer.print("  %sparse_cap = extractvalue {s} %sparse_val, 3\n", .{sparse_carrier_llvm_type});
-                try writer.writeAll("  %sparse_drop_index = alloca i64\n");
-                try writer.writeAll("  store i64 0, ptr %sparse_drop_index\n");
-                try writer.writeAll("  br label %sparse_drop_cond\n");
-                try writer.writeAll("sparse_drop_cond:\n");
-                try writer.writeAll("  %sparse_drop_i = load i64, ptr %sparse_drop_index\n");
-                try writer.writeAll("  %sparse_drop_keep_going = icmp slt i64 %sparse_drop_i, %sparse_cap\n");
-                try writer.writeAll("  br i1 %sparse_drop_keep_going, label %sparse_drop_check, label %sparse_drop_done\n");
-                try writer.writeAll("sparse_drop_check:\n");
-                try writer.writeAll("  %sparse_occ_slot = getelementptr inbounds i8, ptr %sparse_occ, i64 %sparse_drop_i\n");
-                try writer.writeAll("  %sparse_occ_byte = load i8, ptr %sparse_occ_slot\n");
-                try writer.writeAll("  %sparse_drop_present = icmp ne i8 %sparse_occ_byte, 0\n");
-                try writer.writeAll("  br i1 %sparse_drop_present, label %sparse_drop_body, label %sparse_drop_next\n");
-                try writer.writeAll("sparse_drop_body:\n");
-                try writer.print("  %sparse_value_elem = getelementptr inbounds {s}, ptr %sparse_data, i64 %sparse_drop_i\n", .{elem_llvm});
-                try writer.print("  %sparse_drop_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_drop_field_index });
-                try writer.writeAll("  %sparse_drop_fn = load ptr, ptr %sparse_drop_slot\n");
-                try writer.print("  call void %sparse_drop_fn(ptr %sparse_value_elem, ptr @{s})\n", .{elem_desc});
-                try writer.writeAll("  br label %sparse_drop_next\n");
-                try writer.writeAll("sparse_drop_next:\n");
-                try writer.writeAll("  %sparse_drop_next_i = add i64 %sparse_drop_i, 1\n");
-                try writer.writeAll("  store i64 %sparse_drop_next_i, ptr %sparse_drop_index\n");
-                try writer.writeAll("  br label %sparse_drop_cond\n");
-                try writer.writeAll("sparse_drop_done:\n");
+                if (!lir.typeHasPlainCopy(module, item_ty)) {
+                    try writer.writeAll("  %sparse_drop_index = alloca i64\n");
+                    try writer.writeAll("  store i64 0, ptr %sparse_drop_index\n");
+                    try writer.writeAll("  br label %sparse_drop_cond\n");
+                    try writer.writeAll("sparse_drop_cond:\n");
+                    try writer.writeAll("  %sparse_drop_i = load i64, ptr %sparse_drop_index\n");
+                    try writer.writeAll("  %sparse_drop_keep_going = icmp slt i64 %sparse_drop_i, %sparse_cap\n");
+                    try writer.writeAll("  br i1 %sparse_drop_keep_going, label %sparse_drop_check, label %sparse_drop_done\n");
+                    try writer.writeAll("sparse_drop_check:\n");
+                    try writer.writeAll("  %sparse_occ_slot = getelementptr inbounds i8, ptr %sparse_occ, i64 %sparse_drop_i\n");
+                    try writer.writeAll("  %sparse_occ_byte = load i8, ptr %sparse_occ_slot\n");
+                    try writer.writeAll("  %sparse_drop_present = icmp ne i8 %sparse_occ_byte, 0\n");
+                    try writer.writeAll("  br i1 %sparse_drop_present, label %sparse_drop_body, label %sparse_drop_next\n");
+                    try writer.writeAll("sparse_drop_body:\n");
+                    try writer.print("  %sparse_value_elem = getelementptr inbounds {s}, ptr %sparse_data, i64 %sparse_drop_i\n", .{elem_llvm});
+                    try writer.print("  %sparse_drop_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, elem_desc, type_desc_drop_field_index });
+                    try writer.writeAll("  %sparse_drop_fn = load ptr, ptr %sparse_drop_slot\n");
+                    try writer.print("  call void %sparse_drop_fn(ptr %sparse_value_elem, ptr @{s})\n", .{elem_desc});
+                    try writer.writeAll("  br label %sparse_drop_next\n");
+                    try writer.writeAll("sparse_drop_next:\n");
+                    try writer.writeAll("  %sparse_drop_next_i = add i64 %sparse_drop_i, 1\n");
+                    try writer.writeAll("  store i64 %sparse_drop_next_i, ptr %sparse_drop_index\n");
+                    try writer.writeAll("  br label %sparse_drop_cond\n");
+                    try writer.writeAll("sparse_drop_done:\n");
+                }
                 try writer.writeAll("  %sparse_has_occ = icmp ne ptr %sparse_occ, null\n");
                 try writer.writeAll("  br i1 %sparse_has_occ, label %sparse_drop_free_occ, label %sparse_drop_after_occ\n");
                 try writer.writeAll("sparse_drop_free_occ:\n");
@@ -638,4 +780,22 @@ fn findFunctionByAbiName(module: lir.Module, name: []const u8) ?lir.Function {
         if (std.mem.eql(u8, function.name, name)) return function;
     }
     return null;
+}
+
+test "descriptor helper body size cap accepts compact bodies and rejects large ones" {
+    try std.testing.expect(descriptorHelperBodyIsCompact(
+        \\  %plain_value = load i32, ptr %src, align 4
+        \\  store i32 %plain_value, ptr %dst, align 4
+        \\
+    ));
+
+    var body: [4096]u8 = undefined;
+    const line = "  %value = load i32, ptr %src\n";
+    var len: usize = 0;
+    var i: usize = 0;
+    while (i <= max_inline_helper_instructions) : (i += 1) {
+        @memcpy(body[len..][0..line.len], line);
+        len += line.len;
+    }
+    try std.testing.expect(!descriptorHelperBodyIsCompact(body[0..len]));
 }

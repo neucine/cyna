@@ -15,6 +15,14 @@ pub const EmitOptions = struct {
     emit_all_functions: bool = false,
     partitioned: bool = false,
     coff_comdat: bool = false,
+    /// Attach `llvm.loop.vectorize.enable` to every detected loop latch. This
+    /// is opt-in because forcing the vectorizer can raise compile time and
+    /// code size for loops the cost model would otherwise leave scalar.
+    loop_vectorize: bool = false,
+    /// Explicit CPU model for emitted functions. ThinLTO otherwise compiles
+    /// functions under the generic target cost model, which can leave loops
+    /// scalar even when the normal pipeline vectorizes them.
+    target_cpu: ?[]const u8 = null,
 };
 
 const allocation_site_file_global = ".cyna.alloc.file";
@@ -69,6 +77,10 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
     const debug_metadata = try collectDebugMetadata(allocator, module, reachability);
     defer debug_metadata.deinit(allocator);
 
+    var next_metadata_id: u32 = if (debug_metadata.enabled) debug_metadata.subroutine_type_id + 1 else 1;
+    var loop_metadata: std.ArrayListUnmanaged(u8) = .empty;
+    defer loop_metadata.deinit(allocator);
+
     const string_literals = try llvm_support.collectStringLiterals(allocator, module);
     defer {
         for (string_literals) |lit| allocator.free(lit.name);
@@ -111,6 +123,12 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
         while (it.next()) |key| allocator.free(key.*);
         emitted_desc_names.deinit(allocator);
     }
+    var descriptor_helper_uses = try descriptor_emission.collectHelperUseCounts(allocator, module, reachability);
+    defer {
+        var it = descriptor_helper_uses.keyIterator();
+        while (it.next()) |key| allocator.free(key.*);
+        descriptor_helper_uses.deinit(allocator);
+    }
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i)) continue;
         try descriptor_emission.emitReferencedDescriptorsForFunction(
@@ -120,12 +138,13 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
             function,
             desc_seen,
             &emitted_desc_names,
+            &descriptor_helper_uses,
             options.partitioned,
             options.coff_comdat,
         );
     }
 
-    try emitRuntimeDeclarations(writer, module, reachability);
+    try emitRuntimeDeclarations(allocator, writer, module, reachability);
     if (backend_support.moduleArtifactDepsWithReachability(allocator, module, reachability).any()) {
         try writer.writeByte('\n');
     }
@@ -138,6 +157,8 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
     }
     var emitted_external_names: std.StringHashMapUnmanaged(void) = .empty;
     defer emitted_external_names.deinit(allocator);
+    var force_inline_names = try collectSingleCallSiteNames(allocator, module, reachability);
+    defer force_inline_names.deinit(allocator);
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i)) continue;
         if (function.is_extern) {
@@ -147,6 +168,7 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
             try emitted_external_names.put(allocator, external_name, {});
         }
         if (emitted_function) try writer.writeByte('\n');
+        const emitted_name = function.abi_name orelse function.name;
         try function_emission.emitFunction(
             allocator,
             writer,
@@ -157,8 +179,18 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
                 .subprogram_id = debug_metadata.functions[i].subprogram_id,
                 .location_id = debug_metadata.functions[i].location_id,
             },
+            options.loop_vectorize,
+            options.target_cpu,
+            force_inline_names.contains(emitted_name),
+            &next_metadata_id,
+            &loop_metadata,
         );
         emitted_function = true;
+    }
+
+    if (loop_metadata.items.len != 0) {
+        try writer.writeByte('\n');
+        try writer.writeAll(loop_metadata.items);
     }
 
     if (debug_metadata.enabled) {
@@ -168,6 +200,60 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
 
     out = out_writer.toArrayList();
     return out.toOwnedSlice(allocator);
+}
+
+/// Internal functions with exactly one direct call site are safe to inline:
+/// the body moves to the caller instead of being duplicated. Marking them
+/// `alwaysinline` keeps hot container operations from being left out of line
+/// just because their slow paths make the raw instruction count look large.
+pub fn collectSingleCallSiteNames(
+    allocator: std.mem.Allocator,
+    module: lir.Module,
+    reachability: backend_support.Reachability,
+) !std.StringHashMapUnmanaged(void) {
+    var counts: std.StringHashMapUnmanaged(u32) = .empty;
+    defer counts.deinit(allocator);
+    for (module.functions, 0..) |function, i| {
+        if (!reachability.functionIsReachable(i)) continue;
+        for (function.blocks) |block| {
+            for (block.instructions) |inst| {
+                switch (inst.data) {
+                    .call => |call| {
+                        const entry = try counts.getOrPut(allocator, call.name);
+                        if (!entry.found_existing) entry.value_ptr.* = 0;
+                        entry.value_ptr.* += 1;
+                    },
+                    else => {},
+                }
+            }
+        }
+    }
+
+    var names: std.StringHashMapUnmanaged(void) = .empty;
+    errdefer names.deinit(allocator);
+    for (module.functions, 0..) |function, i| {
+        if (!reachability.functionIsReachable(i) or function.is_extern) continue;
+        if (function.is_export or function.is_test_entry) continue;
+        if (abi.isEntryResult(module, function)) continue;
+        const name = function.abi_name orelse function.name;
+        const count = counts.get(name) orelse continue;
+        if (count != 1) continue;
+        if (functionCallsName(function, name)) continue;
+        try names.put(allocator, name, {});
+    }
+    return names;
+}
+
+fn functionCallsName(function: lir.Function, name: []const u8) bool {
+    for (function.blocks) |block| {
+        for (block.instructions) |inst| {
+            switch (inst.data) {
+                .call => |call| if (std.mem.eql(u8, call.name, name)) return true,
+                else => {},
+            }
+        }
+    }
+    return false;
 }
 
 fn collectDebugMetadata(allocator: std.mem.Allocator, module: lir.Module, reachability: backend_support.Reachability) Error!DebugMetadata {
@@ -346,7 +432,12 @@ fn emitDebugMetadata(
     }
 }
 
-fn emitRuntimeDeclarations(writer: anytype, module: lir.Module, reachability: backend_support.Reachability) Error!void {
+fn emitRuntimeDeclarations(
+    allocator: std.mem.Allocator,
+    writer: anytype,
+    module: lir.Module,
+    reachability: backend_support.Reachability,
+) Error!void {
     try writer.writeAll("declare void @llvm.trap()\n");
     var needs_trace_ops = false;
     for (module.functions, 0..) |function, i| {
@@ -386,32 +477,94 @@ fn emitRuntimeDeclarations(writer: anytype, module: lir.Module, reachability: ba
         try writer.writeAll("declare void @cyna_trace_release_root(ptr)\n");
         break;
     }
+    try emitCheckedArithmeticDeclarations(allocator, writer, module, reachability);
     for (runtime_symbols.container_runtime_decls) |decl| {
         const symbol_name = runtime_symbols.name(decl.id);
         if (!decl.always_emit and !backend_support.moduleUsesContainerRuntimeDecl(module, reachability, symbol_name)) continue;
-        try writer.print("declare {s} @{s}{s}\n", .{
-            decl.return_type,
-            symbol_name,
-            decl.signature,
-        });
+        try emitRuntimeDecl(writer, decl, symbol_name);
     }
     for (runtime_symbols.string_runtime_decls) |decl| {
         const symbol_name = runtime_symbols.name(decl.id);
         if (!backend_support.moduleUsesCallNamed(module, reachability, symbol_name)) continue;
-        try writer.print("declare {s} @{s}{s}\n", .{
-            decl.return_type,
-            symbol_name,
-            decl.signature,
-        });
+        try emitRuntimeDecl(writer, decl, symbol_name);
     }
     for (runtime_symbols.infrastructure_runtime_decls) |decl| {
         const symbol_name = runtime_symbols.name(decl.id);
-        try writer.print("declare {s} @{s}{s}\n", .{
-            decl.return_type,
-            symbol_name,
-            decl.signature,
+        try emitRuntimeDecl(writer, decl, symbol_name);
+    }
+}
+
+const CheckedArithmeticKey = struct {
+    op: Op,
+    signed: bool,
+    bits: u16,
+
+    const Op = enum { add, sub, mul };
+};
+
+fn emitCheckedArithmeticDeclarations(
+    allocator: std.mem.Allocator,
+    writer: anytype,
+    module: lir.Module,
+    reachability: backend_support.Reachability,
+) Error!void {
+    var keys: std.ArrayListUnmanaged(CheckedArithmeticKey) = .empty;
+    defer keys.deinit(allocator);
+    for (module.functions, 0..) |function, function_index| {
+        if (!reachability.functionIsReachable(function_index) or function.is_extern) continue;
+        for (function.blocks) |block| {
+            for (block.instructions) |instruction| {
+                if (instruction.data != .int_binop) continue;
+                const op: CheckedArithmeticKey.Op = switch (instruction.data.int_binop.op) {
+                    .add => .add,
+                    .sub => .sub,
+                    .mul => .mul,
+                    else => continue,
+                };
+                const int_ty = switch (module.types[instruction.ty orelse continue]) {
+                    .int => |value| value,
+                    else => continue,
+                };
+                const key: CheckedArithmeticKey = .{ .op = op, .signed = int_ty.signed, .bits = int_ty.bits };
+                var present = false;
+                for (keys.items) |existing| {
+                    if (existing.op == key.op and existing.signed == key.signed and existing.bits == key.bits) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) try keys.append(allocator, key);
+            }
+        }
+    }
+    for (keys.items) |key| {
+        const prefix = if (key.signed) "s" else "u";
+        const op = switch (key.op) {
+            .add => "add",
+            .sub => "sub",
+            .mul => "mul",
+        };
+        try writer.print("declare {{ i{d}, i1 }} @llvm.{s}{s}.with.overflow.i{d}(i{d}, i{d})\n", .{
+            key.bits,
+            prefix,
+            op,
+            key.bits,
+            key.bits,
+            key.bits,
         });
     }
+}
+
+fn emitRuntimeDecl(writer: anytype, decl: runtime_symbols.RuntimeDecl, symbol_name: []const u8) Error!void {
+    try writer.writeAll("declare ");
+    if (decl.return_attributes.len != 0) try writer.print("{s} ", .{decl.return_attributes});
+    try writer.print("{s} @{s}{s}", .{
+        decl.return_type,
+        symbol_name,
+        decl.signature,
+    });
+    if (decl.llvm_attributes.len != 0) try writer.print(" {s}", .{decl.llvm_attributes});
+    try writer.writeByte('\n');
 }
 
 fn emitCStringGlobal(allocator: std.mem.Allocator, writer: anytype, name: []const u8, value: []const u8) Error!void {

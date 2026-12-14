@@ -138,6 +138,8 @@ pub const ToolchainArtifactManifest = struct {
     libllvm_sha256: []const u8 = "",
     libclang_cpp: []const u8 = "",
     libclang_cpp_sha256: []const u8 = "",
+    liblto: []const u8 = "",
+    liblto_sha256: []const u8 = "",
     compiler_rt_builtins: []const u8 = "",
     compiler_rt_builtins_sha256: []const u8 = "",
     resource_headers: []const u8 = "",
@@ -254,7 +256,7 @@ fn distributionCacheIdentity(allocator: std.mem.Allocator, tools: ResolvedDistri
     defer allocator.free(source);
     hash.update(source);
     const manifest = try parseToolchainArtifactManifest(source);
-    for ([_][]const u8{ manifest.libllvm, manifest.libclang_cpp, manifest.compiler_rt_builtins, manifest.resource_headers }) |paths| {
+    for ([_][]const u8{ manifest.libllvm, manifest.libclang_cpp, manifest.liblto, manifest.compiler_rt_builtins, manifest.resource_headers }) |paths| {
         var items = std.mem.splitScalar(u8, paths, ',');
         while (items.next()) |item| {
             const relative = std.mem.trim(u8, item, " \t");
@@ -366,7 +368,7 @@ pub fn parseToolchainArtifactManifest(source: []const u8) !ToolchainArtifactMani
             manifest.resource_headers_sha256 = value;
             continue;
         }
-        if (std.mem.eql(u8, key, "id")) manifest.id = value else if (std.mem.eql(u8, key, "version")) manifest.version = value else if (std.mem.eql(u8, key, "family")) manifest.family = value else if (std.mem.eql(u8, key, "host")) manifest.host = value else if (std.mem.eql(u8, key, "compiler")) manifest.compiler = value else if (std.mem.eql(u8, key, "compiler_sha256")) manifest.compiler_sha256 = value else if (std.mem.eql(u8, key, "archiver")) manifest.archiver = value else if (std.mem.eql(u8, key, "archiver_sha256")) manifest.archiver_sha256 = value else if (std.mem.eql(u8, key, "linker")) manifest.linker = value else if (std.mem.eql(u8, key, "linker_sha256")) manifest.linker_sha256 = value else if (std.mem.eql(u8, key, "objcopy")) manifest.objcopy = value else if (std.mem.eql(u8, key, "objcopy_sha256")) manifest.objcopy_sha256 = value else if (std.mem.eql(u8, key, "libllvm")) manifest.libllvm = value else if (std.mem.eql(u8, key, "libllvm_sha256")) manifest.libllvm_sha256 = value else if (std.mem.eql(u8, key, "libclang_cpp")) manifest.libclang_cpp = value else if (std.mem.eql(u8, key, "libclang_cpp_sha256")) manifest.libclang_cpp_sha256 = value else if (std.mem.eql(u8, key, "compiler_rt_builtins")) manifest.compiler_rt_builtins = value else if (std.mem.eql(u8, key, "compiler_rt_builtins_sha256")) manifest.compiler_rt_builtins_sha256 = value else if (std.mem.eql(u8, key, "provisioned_from")) manifest.provisioned_from = value;
+        if (std.mem.eql(u8, key, "id")) manifest.id = value else if (std.mem.eql(u8, key, "version")) manifest.version = value else if (std.mem.eql(u8, key, "family")) manifest.family = value else if (std.mem.eql(u8, key, "host")) manifest.host = value else if (std.mem.eql(u8, key, "compiler")) manifest.compiler = value else if (std.mem.eql(u8, key, "compiler_sha256")) manifest.compiler_sha256 = value else if (std.mem.eql(u8, key, "archiver")) manifest.archiver = value else if (std.mem.eql(u8, key, "archiver_sha256")) manifest.archiver_sha256 = value else if (std.mem.eql(u8, key, "linker")) manifest.linker = value else if (std.mem.eql(u8, key, "linker_sha256")) manifest.linker_sha256 = value else if (std.mem.eql(u8, key, "objcopy")) manifest.objcopy = value else if (std.mem.eql(u8, key, "objcopy_sha256")) manifest.objcopy_sha256 = value else if (std.mem.eql(u8, key, "libllvm")) manifest.libllvm = value else if (std.mem.eql(u8, key, "libllvm_sha256")) manifest.libllvm_sha256 = value else if (std.mem.eql(u8, key, "libclang_cpp")) manifest.libclang_cpp = value else if (std.mem.eql(u8, key, "libclang_cpp_sha256")) manifest.libclang_cpp_sha256 = value else if (std.mem.eql(u8, key, "liblto")) manifest.liblto = value else if (std.mem.eql(u8, key, "liblto_sha256")) manifest.liblto_sha256 = value else if (std.mem.eql(u8, key, "compiler_rt_builtins")) manifest.compiler_rt_builtins = value else if (std.mem.eql(u8, key, "compiler_rt_builtins_sha256")) manifest.compiler_rt_builtins_sha256 = value else if (std.mem.eql(u8, key, "provisioned_from")) manifest.provisioned_from = value;
     }
     return manifest;
 }
@@ -811,27 +813,31 @@ fn probeDistributionWithPreference(
             .cc = try findLlvmTool(allocator, provisioned_bin_dir, "clang", &.{
                 "/opt/homebrew/opt/llvm/bin/clang",
                 "/usr/local/opt/llvm/bin/clang",
+                "/usr/lib/llvm-23/bin/clang",
                 "/usr/lib/llvm-22/bin/clang",
                 "/usr/bin/clang",
             }, null),
             .ar = try findLlvmTool(allocator, provisioned_bin_dir, "llvm-ar", &.{
                 "/opt/homebrew/opt/llvm/bin/llvm-ar",
                 "/usr/local/opt/llvm/bin/llvm-ar",
+                "/usr/lib/llvm-23/bin/llvm-ar",
                 "/usr/lib/llvm-22/bin/llvm-ar",
                 "/usr/bin/llvm-ar",
                 "/usr/bin/ar",
             }, "ar"),
             .lld = try findLlvmTool(allocator, provisioned_bin_dir, "ld.lld", &.{
-                "/opt/homebrew/bin/ld.lld",
-                "/usr/local/bin/ld.lld",
                 "/opt/homebrew/opt/lld/bin/ld.lld",
                 "/usr/local/opt/lld/bin/ld.lld",
+                "/opt/homebrew/bin/ld.lld",
+                "/usr/local/bin/ld.lld",
+                "/usr/lib/llvm-23/bin/ld.lld",
                 "/usr/lib/llvm-22/bin/ld.lld",
                 "/usr/bin/ld.lld",
             }, "ld.lld"),
             .objcopy = try findLlvmTool(allocator, provisioned_bin_dir, "llvm-objcopy", &.{
                 "/opt/homebrew/opt/llvm/bin/llvm-objcopy",
                 "/usr/local/opt/llvm/bin/llvm-objcopy",
+                "/usr/lib/llvm-23/bin/llvm-objcopy",
                 "/usr/lib/llvm-22/bin/llvm-objcopy",
                 "/usr/bin/llvm-objcopy",
                 "/usr/bin/objcopy",
@@ -1279,6 +1285,9 @@ fn fetchRemoteToolchainArtifact(
     if (manifest.libclang_cpp.len != 0) {
         try downloadManifestToolIfPresent(allocator, base_url, staging_dir, artifact_id, bundle.version, host_tag, manifest.libclang_cpp);
     }
+    if (manifest.liblto.len != 0) {
+        try downloadManifestToolIfPresent(allocator, base_url, staging_dir, artifact_id, bundle.version, host_tag, manifest.liblto);
+    }
     if (manifest.compiler_rt_builtins.len != 0) {
         try downloadManifestToolListIfPresent(allocator, base_url, staging_dir, artifact_id, bundle.version, host_tag, manifest.compiler_rt_builtins);
     }
@@ -1712,12 +1721,28 @@ pub fn validateToolchainArtifactManifest(
         if (manifest.libclang_cpp.len == 0 or manifest.libclang_cpp_sha256.len == 0) return error.InvalidManifest;
         try validateArtifactToolDigest(allocator, root_dir, manifest.libclang_cpp, manifest.libclang_cpp_sha256);
     }
+    if (manifest.liblto.len != 0 or manifest.liblto_sha256.len != 0) {
+        if (manifest.liblto.len == 0 or manifest.liblto_sha256.len == 0) return error.InvalidManifest;
+        try validateArtifactToolDigest(allocator, root_dir, manifest.liblto, manifest.liblto_sha256);
+    }
     if (manifest.compiler_rt_builtins.len != 0 or manifest.compiler_rt_builtins_sha256.len != 0) {
         try validateArtifactToolDigestList(allocator, root_dir, manifest.compiler_rt_builtins, manifest.compiler_rt_builtins_sha256);
     }
     if (manifest.resource_headers.len != 0 or manifest.resource_headers_sha256.len != 0) {
         try validateArtifactToolDigestList(allocator, root_dir, manifest.resource_headers, manifest.resource_headers_sha256);
     }
+}
+
+pub fn validateLtoLibraryForCompiler(allocator: std.mem.Allocator, compiler_path: []const u8) !void {
+    const bin_dir = std.fs.path.dirname(compiler_path) orelse return error.InvalidManifest;
+    const root_dir = std.fs.path.dirname(bin_dir) orelse return error.InvalidManifest;
+    const manifest_path = try std.fs.path.join(allocator, &.{ root_dir, "bundle.toml" });
+    defer allocator.free(manifest_path);
+    const source = try compat.readFileAlloc(allocator, manifest_path, 512 * 1024);
+    defer allocator.free(source);
+    const manifest = try parseToolchainArtifactManifest(source);
+    if (!std.mem.eql(u8, manifest.liblto, "lib/libLTO.dylib") or manifest.liblto_sha256.len == 0) return error.InvalidManifest;
+    try validateArtifactToolDigest(allocator, root_dir, manifest.liblto, manifest.liblto_sha256);
 }
 
 fn validateArtifactToolDigestList(
@@ -2231,6 +2256,7 @@ test "parse toolchain artifact manifest and validate tool digests" {
     try compat.dirMakePath(tmp.dir, "bin");
     try compat.dirMakePath(tmp.dir, "lib/clang/22/lib/riscv64-unknown-none-elf");
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "bin/tool", .data = "hello\n" });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "lib/libLTO.dylib", .data = "lto\n" });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "lib/clang/22/lib/riscv64-unknown-none-elf/libclang_rt.builtins.a", .data = "builtins\n" });
 
     const root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, ".");
@@ -2240,6 +2266,10 @@ test "parse toolchain artifact manifest and validate tool digests" {
     defer std.testing.allocator.free(tool_path);
     const hash = try hashFileSha256Hex(std.testing.allocator, tool_path);
     defer std.testing.allocator.free(hash);
+    const lto_path = try std.fs.path.join(std.testing.allocator, &.{ root, "lib", "libLTO.dylib" });
+    defer std.testing.allocator.free(lto_path);
+    const lto_hash = try hashFileSha256Hex(std.testing.allocator, lto_path);
+    defer std.testing.allocator.free(lto_hash);
     const builtins_path = try std.fs.path.join(std.testing.allocator, &.{ root, "lib", "clang", "22", "lib", "riscv64-unknown-none-elf", "libclang_rt.builtins.a" });
     defer std.testing.allocator.free(builtins_path);
     const builtins_hash = try hashFileSha256Hex(std.testing.allocator, builtins_path);
@@ -2259,12 +2289,14 @@ test "parse toolchain artifact manifest and validate tool digests" {
         \\linker_sha256 = ""
         \\objcopy = ""
         \\objcopy_sha256 = ""
+        \\liblto = "lib/libLTO.dylib"
+        \\liblto_sha256 = "{s}"
         \\compiler_rt_builtins = "lib/clang/22/lib/riscv64-unknown-none-elf/libclang_rt.builtins.a"
         \\compiler_rt_builtins_sha256 = "{s}"
         \\provisioned_from = "artifact"
         \\
     ,
-        .{ build_model.toolchainHostTag(build_model.supportedHost()), hash, hash, builtins_hash },
+        .{ build_model.toolchainHostTag(build_model.supportedHost()), hash, hash, lto_hash, builtins_hash },
     );
     defer std.testing.allocator.free(manifest_text);
 
@@ -2276,6 +2308,14 @@ test "parse toolchain artifact manifest and validate tool digests" {
         build_model.supportedHost(),
         manifest,
     );
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "lib/libLTO.dylib", .data = "changed\n" });
+    try std.testing.expectError(error.InvalidManifest, validateToolchainArtifactManifest(
+        std.testing.allocator,
+        root,
+        try build_model.supportedLlvmToolBundle("native"),
+        build_model.supportedHost(),
+        manifest,
+    ));
 }
 
 test "parse target support manifest and validate shape" {

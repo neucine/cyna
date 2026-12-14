@@ -1,5 +1,28 @@
 const std = @import("std");
 
+/// Return the attribute-group line attached to a function definition. LLVM
+/// prints explicit function attributes in a numbered group, so the fact lives
+/// on a line apart from the `define`.
+fn functionAttributeLine(text: []const u8, symbol: []const u8) []const u8 {
+    const pos = std.mem.indexOf(u8, text, symbol) orelse return "";
+    const line_end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
+    const line = text[pos..line_end];
+    const hash = std.mem.indexOfScalar(u8, line, '#') orelse return line;
+    var i = hash + 1;
+    var number: usize = 0;
+    var digits: usize = 0;
+    while (i < line.len and line[i] >= '0' and line[i] <= '9') : (i += 1) {
+        number = number * 10 + @as(usize, line[i] - '0');
+        digits += 1;
+    }
+    if (digits == 0) return line;
+    var buffer: [64]u8 = undefined;
+    const group = std.fmt.bufPrint(&buffer, "attributes #{d} = {{", .{number}) catch return "";
+    const group_pos = std.mem.indexOf(u8, text, group) orelse return "";
+    const group_end = std.mem.indexOfScalarPos(u8, text, group_pos, '\n') orelse text.len;
+    return text[group_pos..group_end];
+}
+
 test "LLVM hoists fixed local and ABI allocations out of loops" {
     const text = try lowerLlvmText(std.testing.allocator, "llvm_loop_stack.cy",
         \\struct Payload { first: i64; second: i64; third: i64; }
@@ -35,6 +58,8 @@ const compat = cyna.compat;
 const backend_support = @import("support.zig");
 const test_exec = backend_support.test_exec;
 const lowerLlvmText = backend_support.lowerLlvmText;
+const lowerFactsText = backend_support.lowerFactsText;
+const optimizeLlvmText = backend_support.optimizeLlvmText;
 const lowerLlvmTextWithTarget = backend_support.lowerLlvmTextWithTarget;
 const lowerLlvmFileText = backend_support.lowerLlvmFileText;
 const runNativeSourceExitCode = backend_support.runNativeSourceExitCode;
@@ -58,6 +83,56 @@ test "LLVM emits return constant" {
     try std.testing.expect(std.mem.indexOf(u8, text, "ret i32 42") != null);
 }
 
+test "fact dump reports copy classification and inline decisions" {
+    const source =
+        \\fn helper(x: i32): i32 {
+        \\    return x + 1;
+        \\}
+        \\
+        \\fn observe(value: &const i32): i32 {
+        \\    return 7;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = [:]i32 [1, 2, 3];
+        \\    const copied = values.clone();
+        \\    var seed: i32 = 1;
+        \\    const view: &const i32 = &seed;
+        \\    return helper(copied.len() as i32) + observe(view);
+        \\}
+    ;
+
+    const text = try lowerFactsText(std.testing.allocator, "facts_dump.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "# Cyna host fact dump") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "target_cpu: default") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "alwaysinline=yes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "plain_copies=1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "readonly=1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "unknown_calls=0") != null);
+}
+
+test "LLVM attaches an explicit target CPU to definitions" {
+    const source =
+        \\fn add_one(x: i32): i32 {
+        \\    return x + 1;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return add_one(41);
+        \\}
+    ;
+
+    const text = try test_exec.emitLlvmSourceWithOptions(std.testing.allocator, "llvm_target_cpu.cy", source, null, .{
+        .target_cpu = "apple-m4",
+    });
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @cyna_fn_") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "nounwind \"target-cpu\"=\"apple-m4\"") != null);
+}
+
 test "LLVM emits param add return" {
     const source =
         \\fn add_one(x: i32): i32 {
@@ -76,8 +151,91 @@ test "LLVM emits param add return" {
     try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @cyna_fn_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "_add_one(i32 %arg0)") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "alloca i32") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "add i32") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call { i32, i1 } @llvm.sadd.with.overflow.i32") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "extractvalue { i32, i1 }") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "ret i32 %v") != null);
+}
+
+test "LLVM marks single-call-site internal functions alwaysinline" {
+    const source =
+        \\fn once(x: i32): i32 {
+        \\    return x + 1;
+        \\}
+        \\fn twice(x: i32): i32 {
+        \\    return x + 2;
+        \\}
+        \\fn main(): i32 {
+        \\    return once(twice(1) + twice(2));
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_single_call_inline.cy", source);
+    defer std.testing.allocator.free(text);
+
+    var saw_once = false;
+    var saw_twice = false;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "define ")) continue;
+        if (std.mem.indexOf(u8, line, "_once(") != null) {
+            saw_once = true;
+            try std.testing.expect(std.mem.indexOf(u8, line, "alwaysinline") != null);
+        }
+        if (std.mem.indexOf(u8, line, "_twice(") != null) {
+            saw_twice = true;
+            try std.testing.expect(std.mem.indexOf(u8, line, "alwaysinline") == null);
+        }
+    }
+    try std.testing.expect(saw_once);
+    try std.testing.expect(saw_twice);
+}
+
+test "LLVM marks single-use descriptor helpers alwaysinline" {
+    const source =
+        \\fn main(): i32 {
+        \\    var original: [:]u32 = [];
+        \\    original.push(1);
+        \\    const copied = original.clone();
+        \\    return copied[0] as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_descriptor_inline.cy", source);
+    defer std.testing.allocator.free(text);
+
+    // The dense copy helper has one direct call site, so its body moves into
+    // the caller instead of being duplicated.
+    try std.testing.expect(descriptorHelperHasAttribute(text, "cyna_copy_", "@cyna_rt_tracked_alloc_site", "alwaysinline"));
+    // The matching dense drop helper is called twice (original and copy), so it
+    // stays out of line.
+    try std.testing.expect(!descriptorHelperHasAttribute(text, "cyna_drop_", "@cyna_rt_tracked_free", "alwaysinline"));
+}
+
+/// Returns true when the first generated descriptor helper whose body contains
+/// `body_marker` also carries `attribute` on its definition line.
+fn descriptorHelperHasAttribute(text: []const u8, prefix: []const u8, body_marker: []const u8, attribute: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var in_block = false;
+    var candidate = false;
+    var saw_marker = false;
+    var saw_attribute = false;
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, "define ")) {
+            in_block = true;
+            candidate = std.mem.indexOf(u8, line, prefix) != null;
+            saw_marker = false;
+            saw_attribute = std.mem.indexOf(u8, line, attribute) != null;
+            continue;
+        }
+        if (!in_block) continue;
+        if (std.mem.eql(u8, std.mem.trim(u8, line, " \t"), "}")) {
+            if (candidate and saw_marker) return saw_attribute;
+            in_block = false;
+            continue;
+        }
+        if (candidate and std.mem.indexOf(u8, line, body_marker) != null) saw_marker = true;
+    }
+    return false;
 }
 
 test "LLVM emits integer remainder" {
@@ -91,6 +249,205 @@ test "LLVM emits integer remainder" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "srem i64 17, 16") != null);
+}
+
+test "LLVM inserts bounds checks for dynamic array and slice indexing" {
+    const source =
+        \\fn read(values: []const i32, index: usize): i32 {
+        \\    return values[index];
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values: [3]i32 = [1, 2, 3];
+        \\    var index: usize = 1;
+        \\    return values[index] + read(values[..], index);
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_index_bounds.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_rt_bounds_fail(i64") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "icmp slt i64") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "icmp sge i64") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "unreachable") != null);
+}
+
+test "LLVM marks const reference parameters readonly" {
+    const source =
+        \\fn observe(value: &const i32): i32 {
+        \\    return 7;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var value: i32 = 1;
+        \\    const view: &const i32 = &value;
+        \\    return observe(view);
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_readonly_param.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "ptr readonly %arg0") != null);
+}
+
+test "LLVM infers memory effects once Cyna stops emitting artificial barriers" {
+    const source =
+        \\extern {
+        \\    c("unknown_touch") fn unknown_touch(value: *c_int): void;
+        \\}
+        \\
+        \\export c("pure_relay") fn pure_relay(value: c_int): c_int {
+        \\    return value & 1;
+        \\}
+        \\
+        \\export c("write_one") fn write_one(value: *c_int): void {
+        \\    unchecked {
+        \\        *value = 42;
+        \\    }
+        \\}
+        \\
+        \\export c("calls_unknown") fn calls_unknown(value: *c_int): void {
+        \\    unknown_touch(value);
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return pure_relay(41) as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_memory_effects.cy", source);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void asm sideeffect \"\", \"\"()") == null);
+
+    const optimized = try optimizeLlvmText(std.testing.allocator, text);
+    defer std.testing.allocator.free(optimized);
+
+    const pure_line = functionAttributeLine(optimized, "@pure_relay(");
+    try std.testing.expect(std.mem.indexOf(u8, pure_line, "memory(none)") != null);
+
+    const writer_line = functionAttributeLine(optimized, "@write_one(");
+    try std.testing.expect(std.mem.indexOf(u8, writer_line, "memory(argmem: write)") != null);
+
+    const unknown_line = functionAttributeLine(optimized, "@calls_unknown(");
+    try std.testing.expect(std.mem.indexOf(u8, unknown_line, "nounwind") != null);
+    try std.testing.expect(std.mem.indexOf(u8, unknown_line, "memory(none)") == null);
+}
+
+test "LLVM marks bounds and capacity failures noreturn" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values: [2]i32 = [1, 2];
+        \\    var index: usize = 0;
+        \\    return values[index];
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_failure_attrs.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_rt_bounds_fail(i64, i64) noreturn nounwind") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "declare void @cyna_rt_capacity_fail(i64, i64) noreturn nounwind") != null);
+}
+
+test "LLVM marks Cyna functions nounwind" {
+    const source =
+        \\fn helper(value: i32): i32 {
+        \\    return value + 1;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return helper(41);
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_nounwind.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, ") nounwind") != null);
+}
+
+test "LLVM marks the internal return slot noalias" {
+    const source =
+        \\struct Payload { first: i64; second: i64; third: i64; }
+        \\fn make(): Payload {
+        \\    return Payload { first: 1, second: 2, third: 3 };
+        \\}
+        \\fn main(): i32 {
+        \\    const value = make();
+        \\    return value.first as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_sret_noalias.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "ptr noalias sret(") != null);
+}
+
+test "LLVM emits loop vectorization metadata on request" {
+    const source =
+        \\fn main(): i32 {
+        \\    var total: i32 = 0;
+        \\    var index: i32 = 0;
+        \\    while index < 4 {
+        \\        total = total + index;
+        \\        index = index + 1;
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    const plain = try test_exec.emitLlvmSource(std.testing.allocator, "llvm_loop_plain.cy", source);
+    defer std.testing.allocator.free(plain);
+    try std.testing.expect(std.mem.indexOf(u8, plain, "llvm.loop.vectorize.enable") == null);
+
+    const vectorized = try test_exec.emitLlvmSourceWithOptions(std.testing.allocator, "llvm_loop_vectorize.cy", source, null, .{
+        .loop_vectorize = true,
+    });
+    defer std.testing.allocator.free(vectorized);
+
+    try std.testing.expect(std.mem.indexOf(u8, vectorized, "distinct !{") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vectorized, "!\"llvm.loop.vectorize.enable\", i1 true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vectorized, "!\"llvm.loop.vectorize.predicate.enable\", i1 true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vectorized, ", !llvm.loop !") != null);
+}
+
+test "LLVM leaves floating-point loops to normal vectorizer checks" {
+    const source =
+        \\fn main(): i32 {
+        \\    var total: f32 = 0.0;
+        \\    var index: i32 = 0;
+        \\    while index < 4 {
+        \\        total = total + 1.0;
+        \\        index = index + 1;
+        \\    }
+        \\    return total as i32;
+        \\}
+    ;
+
+    const vectorized = try test_exec.emitLlvmSourceWithOptions(std.testing.allocator, "llvm_loop_float.cy", source, null, .{
+        .loop_vectorize = true,
+    });
+    defer std.testing.allocator.free(vectorized);
+
+    try std.testing.expect(std.mem.indexOf(u8, vectorized, "fadd float") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vectorized, "llvm.loop.vectorize.enable") == null);
+}
+
+test "LLVM marks tracked allocations noalias and sized" {
+    const source =
+        \\fn main(): i32 {
+        \\    return 0;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_alloc_attrs.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "declare noalias ptr @cyna_rt_tracked_alloc(i64) allocsize(0) nounwind") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "declare noalias ptr @cyna_rt_tracked_alloc_site(i64, ptr, i64, ptr) allocsize(0) nounwind") != null);
 }
 
 test "LLVM emits float arithmetic and comparison" {
@@ -144,8 +501,9 @@ test "LLVM emits debug metadata for function source locations" {
     try std.testing.expect(std.mem.indexOf(u8, text, "!DICompileUnit(") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "!DISubprogram(name: \"main\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "!3 = !DISubroutineType(") == null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @main() !dbg !") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call void asm sideeffect \"\", \"\"(), !dbg !") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @main() nounwind !dbg !") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "ret i32 42, !dbg !") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void asm sideeffect \"\", \"\"()") == null);
 }
 
 test "LLVM uses ABI symbol names for extern and export C functions" {
@@ -1089,7 +1447,10 @@ test "LLVM emits Array optional take through list-backed storage" {
     try std.testing.expect(std.mem.indexOf(u8, text, "define void @cyna_copy_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "declare ptr @cyna_dense_new(ptr)") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_dense_push_copy") == null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call void %") != null);
+    // Optional<i32> copies bitwise and drops nothing, so the element copy and
+    // drop helpers no longer load a descriptor callback.
+    try std.testing.expect(std.mem.indexOf(u8, text, "%plain_value = load { i8, i32 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void %") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_dense_at") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "extractvalue { ptr, i64, i64 }") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr inbounds") != null);
@@ -1954,7 +2315,7 @@ test "LLVM emits struct literals and field access" {
     try std.testing.expect(std.mem.indexOf(u8, text, "insertvalue { i32, i32 }") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr inbounds { i32, i32 }, ptr %") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "load i32, ptr %") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "add i32") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call { i32, i1 } @llvm.sadd.with.overflow.i32") != null);
 }
 
 test "LLVM emits field alias mutation through ref params" {
@@ -2066,7 +2427,7 @@ test "LLVM emits ranged slice views" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "{ ptr, i64 }") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "sub i64") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call { i64, i1 } @llvm.ssub.with.overflow.i64") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr inbounds i32, ptr") != null);
 }
 
@@ -2109,7 +2470,7 @@ test "LLVM emits list ranged slice views through ordinary view method" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "call { ptr, i64 } @cyna_fn_") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "sub i64") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call { i64, i1 } @llvm.ssub.with.overflow.i64") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr inbounds i32, ptr") != null);
 }
 
@@ -2376,6 +2737,109 @@ test "LLVM copies packed struct descriptors through scalar carriers" {
     try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr inbounds i8, ptr %dst, i32 0, i32 0") == null);
 }
 
+test "LLVM copies plain container elements directly" {
+    const source =
+        \\struct Pair { left: i32; right: i32; }
+        \\fn main(): i32 {
+        \\    var values: [:]Pair = [];
+        \\    values.push(Pair { left: 40, right: 2 });
+        \\    const copied = values.clone();
+        \\    return copied[0].left + copied[0].right;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_plain_container_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_elem = load { i32, i32 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_copy_fn") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "%plain_value = load { i32, i32 }") != null);
+}
+
+test "LLVM treats optional and result containers of plain values as plain copies" {
+    const source =
+        \\fn main(): i32 {
+        \\    var slots = [:]?i32 [none, 1, 2];
+        \\    const copied = slots.clone();
+        \\    return copied.len() as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_plain_optional_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_elem = load { i8, i32 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_copy_fn") == null);
+    // A plain payload also has no cleanup, so the drop loop skips the callback.
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_drop_fn") == null);
+}
+
+test "LLVM retains descriptor copies for optional owned payloads" {
+    const source =
+        \\fn main(): i32 {
+        \\    var slots = [:]?string [];
+        \\    slots.push(none);
+        \\    const copied = slots.clone();
+        \\    return copied.len() as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_owned_optional_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_copy_fn") != null);
+}
+
+test "LLVM treats a std List of optional plain values as plain copies" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values: List<?i32> = list<?i32>();
+        \\    values.push(none);
+        \\    values.push(3);
+        \\    const copied = values.storage.clone();
+        \\    return copied.len() as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_plain_list_optional_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_elem = load { i8, i32 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_copy_fn") == null);
+}
+
+test "LLVM keeps descriptor copies for a std List of optional owned values" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values: List<?string> = list<?string>();
+        \\    values.push("Ada".clone());
+        \\    const copied = values.storage.clone();
+        \\    return copied.len() as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_owned_list_optional_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_copy_fn") != null);
+}
+
+test "LLVM retains descriptor copies for owned elements" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values: [:]string = [];
+        \\    values.push("Ada".clone());
+        \\    const copied = values.clone();
+        \\    return copied.len() as i32;
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "llvm_owned_container_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "%dense_copy_fn") != null);
+}
+
 test "LLVM emits generated descriptors for list struct elements" {
     const source =
         \\struct User {
@@ -2422,7 +2886,7 @@ test "partitioned COFF descriptor helpers use COMDAT groups" {
     try std.testing.expect(std.mem.indexOf(u8, text, "$cyna_copy_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "$cyna_drop_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, " = comdat any") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ") comdat {") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ") comdat") != null);
 }
 
 test "LLVM declares list clone for generated aggregate helpers" {

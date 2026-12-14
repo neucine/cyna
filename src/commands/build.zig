@@ -16,6 +16,8 @@ const sir = @import("../compiler/sema/sir.zig");
 const sema = @import("../compiler/sema/sema.zig");
 const compilation = @import("../compiler/session.zig");
 const module_build = @import("module_build.zig");
+const toolchain_mod = @import("../build/toolchain.zig");
+const builtin = @import("builtin");
 
 const native_mod = build_pkg.native;
 const header_mod = build_pkg.header;
@@ -28,6 +30,7 @@ pub const BuildOptions = struct {
     emit_ast: bool = false,
     emit_sir: bool = false,
     emit_lir: bool = false,
+    emit_facts: bool = false,
     emit_llvm: bool = false,
     emit_c_header: bool = false,
     emit_asm_include: bool = false,
@@ -35,6 +38,8 @@ pub const BuildOptions = struct {
     emit_elf: bool = false,
     emit_bin: bool = false,
     emit_hex: bool = false,
+    vectorize: bool = false,
+    cross_module: ?build_model.CrossModuleMode = null,
     verbose: bool = false,
     progress: bool = false,
     timings: bool = false,
@@ -65,11 +70,14 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     var target = try build_model.resolveBuildTargetForConfigWithDiagnostics(allocator, input_path, options.build_config, &diagnostic_context);
     defer target.deinit(allocator);
     resolve_span.end();
+    if (options.vectorize) target.vectorize = true;
+    if (options.cross_module) |mode| target.cross_module = mode;
     if (options.progress) std.debug.print("Compiling {s}\n", .{target.display_path});
     reportProgress(options.verbose, "building {s}\n", .{target.display_path});
 
     const emit = mergedEmitOptions(target.emit, options);
     try build_model.validateEmitOptionsForTargetWithDiagnostics(target.display_path, target.target, emit, &diagnostic_context);
+    try resolveCrossModuleMechanism(allocator, &target, emit, &diagnostic_context);
     const artifact_base_path = try target.artifactBasePath(allocator, options.output_path);
     defer allocator.free(artifact_base_path);
 
@@ -178,7 +186,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     }
 
     const header_with_staticlib = target.output_kind == .staticlib and emit.c_header and
-        !emit.tok and !emit.ast and !emit.sir and !emit.lir and !emit.llvm and
+        !emit.tok and !emit.ast and !emit.sir and !emit.lir and !emit.facts and !emit.llvm and
         !emit.asm_include and !emit.obj and !emit.elf and !emit.bin and !emit.hex;
     if (header_with_staticlib) {
         reportProgress(options.verbose, "rendering C header...\n", .{});
@@ -187,7 +195,8 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         try emitStageText(allocator, artifact_base_path, ".h", "C HEADER", header_text);
         try emitRuntimeHeaderBundle(allocator, artifact_base_path);
     }
-    const can_use_module_build = (header_with_staticlib or
+    const wants_single_module = target.single_module and target.output_kind == .exe;
+    const can_use_module_build = !wants_single_module and (header_with_staticlib or
         (emitWritesNativeArtifact(emit) and !emitHasTextStages(emit))) and
         target.asm_sources.sources.len == 0 and !emit.obj;
     if (can_use_module_build) {
@@ -273,13 +282,32 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         try emitStageText(allocator, artifact_base_path, ".lir", "LIR", lir_text);
     }
 
+    if (emit.facts) {
+        reportProgress(options.verbose, "rendering facts...\n", .{});
+        const facts_cpu = try build_model.emissionTargetCpu(allocator, target);
+        defer if (facts_cpu) |cpu| allocator.free(cpu);
+        var facts_out: std.ArrayListUnmanaged(u8) = .empty;
+        defer facts_out.deinit(allocator);
+        var facts_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &facts_out);
+        try llvm_backend.dumpFacts(allocator, &facts_writer.writer, lir_module, facts_cpu);
+        facts_out = facts_writer.toArrayList();
+        const facts_text = try facts_out.toOwnedSlice(allocator);
+        defer allocator.free(facts_text);
+        try emitStageText(allocator, artifact_base_path, ".facts", "FACTS", facts_text);
+    }
+
     if (!emitNeedsLlvm(emit)) return;
 
     const artifact_deps = llvm_backend.moduleArtifactDeps(allocator, lir_module);
     reportProgress(options.verbose, "emitting LLVM IR...\n", .{});
     if (options.progress) std.debug.print("Emitting LLVM IR...\n", .{});
     var llvm_span = invocation_span.child(&session, "emit.llvm", &.{});
-    const llvm_ir = llvm_backend.emitModule(allocator, lir_module) catch |err| {
+    const target_cpu = try build_model.emissionTargetCpu(allocator, target);
+    defer if (target_cpu) |cpu| allocator.free(cpu);
+    const llvm_ir = llvm_backend.emitModuleWithOptions(allocator, lir_module, .{
+        .loop_vectorize = target.vectorize,
+        .target_cpu = target_cpu,
+    }) catch |err| {
         try internal_error.emitFailure(diagnostic_context, target.source_path, .lir_to_llvm, err);
         return err;
     };
@@ -403,6 +431,8 @@ pub fn parseBuildOptions(args: []const []const u8) !BuildOptions {
             options.emit_sir = true;
         } else if (std.mem.eql(u8, arg, "--emit-lir")) {
             options.emit_lir = true;
+        } else if (std.mem.eql(u8, arg, "--emit-facts")) {
+            options.emit_facts = true;
         } else if (std.mem.eql(u8, arg, "--emit-ll") or std.mem.eql(u8, arg, "--emit-llvm")) {
             options.emit_llvm = true;
         } else if (std.mem.eql(u8, arg, "--emit-c-header")) {
@@ -417,6 +447,12 @@ pub fn parseBuildOptions(args: []const []const u8) !BuildOptions {
             options.emit_bin = true;
         } else if (std.mem.eql(u8, arg, "--emit-hex")) {
             options.emit_hex = true;
+        } else if (std.mem.eql(u8, arg, "--vectorize")) {
+            options.vectorize = true;
+        } else if (std.mem.eql(u8, arg, "--cross-module")) {
+            i += 1;
+            if (i >= args.len) return error.MissingOptionValue;
+            options.cross_module = build_model.parseCrossModuleMode(args[i]) orelse return error.InvalidOptionValue;
         } else if (std.mem.eql(u8, arg, "--verbose")) {
             options.verbose = true;
         } else if (std.mem.eql(u8, arg, "--timings")) {
@@ -469,6 +505,7 @@ fn mergedEmitOptions(base: build_model.EmitOptions, overrides: BuildOptions) bui
         .ast = base.ast or overrides.emit_ast,
         .sir = base.sir or overrides.emit_sir,
         .lir = base.lir or overrides.emit_lir,
+        .facts = base.facts or overrides.emit_facts,
         .llvm = base.llvm or overrides.emit_llvm,
         .c_header = base.c_header or overrides.emit_c_header,
         .asm_include = base.asm_include or overrides.emit_asm_include,
@@ -480,7 +517,7 @@ fn mergedEmitOptions(base: build_model.EmitOptions, overrides: BuildOptions) bui
 }
 
 fn emitHasTextStages(emit: build_model.EmitOptions) bool {
-    return emit.tok or emit.ast or emit.sir or emit.lir or emit.llvm or emit.c_header or emit.asm_include;
+    return emit.tok or emit.ast or emit.sir or emit.lir or emit.facts or emit.llvm or emit.c_header or emit.asm_include;
 }
 
 fn emitWritesNativeArtifact(emit: build_model.EmitOptions) bool {
@@ -488,12 +525,83 @@ fn emitWritesNativeArtifact(emit: build_model.EmitOptions) bool {
     return !emitHasTextStages(emit);
 }
 
+/// Resolve the user's `cross_module` intent into the concrete mechanism.
+/// `auto` keeps debug and cross-target builds partitioned. For host release
+/// builds it emits executables as one LLVM module and uses LTO for libraries
+/// when the toolchain provides a matching `libLTO.dylib`.
+fn resolveCrossModuleMechanism(
+    allocator: std.mem.Allocator,
+    target: *build_model.BuildTarget,
+    emit: build_model.EmitOptions,
+    diagnostic_context: *diagnostics.Context,
+) !void {
+    switch (target.cross_module) {
+        .off => {
+            target.lto = false;
+            target.single_module = false;
+        },
+        .lto => {
+            target.lto = true;
+            target.single_module = false;
+        },
+        .single => {
+            if (target.output_kind != .exe) {
+                try diagnostic_context.emitPath(target.display_path, "build.cross_module = \"single\" requires an executable target");
+                return error.InvalidManifest;
+            }
+            target.lto = false;
+            target.single_module = true;
+        },
+        .auto => {
+            target.lto = false;
+            target.single_module = false;
+            if (target.opt == .debug) return;
+            // Whole-program emission and LTO are only proven on the host.
+            // Cross-target builds stay partitioned unless the manifest or
+            // command line asks for `single` or `lto` explicitly.
+            const target_spec = (build_model.supportedTarget(target.target) catch return) orelse return;
+            if (!std.mem.eql(u8, target_spec.name, "native")) return;
+            const has_text_stage = emitHasTextStages(emit);
+            const executable = target.output_kind == .exe and !emit.obj and !has_text_stage and
+                target.asm_sources.sources.len == 0;
+            const library = (target.output_kind == .staticlib or target.output_kind == .sharedlib) and
+                !emit.obj and !has_text_stage;
+            if (!executable and !library) return;
+            // Prefer whole-program emission for host executables. It needs no
+            // extra shared LTO library and measured faster than LTO on the
+            // List case. Libraries cannot use the executable-only path, so
+            // they fall back to LTO when the toolchain provides a matching
+            // libLTO.dylib.
+            if (executable) {
+                target.single_module = true;
+                return;
+            }
+            if (ltoToolchainAvailable(allocator, target.*, diagnostic_context.*)) target.lto = true;
+        },
+    }
+}
+
+fn ltoToolchainAvailable(
+    allocator: std.mem.Allocator,
+    target: build_model.BuildTarget,
+    diagnostic_context: diagnostics.Context,
+) bool {
+    if (builtin.os.tag != .macos) return false;
+    if (build_model.isFreestandingTarget(target.target)) return false;
+    const target_spec = (build_model.supportedTarget(target.target) catch return false) orelse return false;
+    if (!std.mem.eql(u8, target_spec.name, "native")) return false;
+    var tools = toolchain_mod.resolveDistributionToolsWithDiagnostics(allocator, target, diagnostic_context) catch return false;
+    defer tools.deinit(allocator);
+    toolchain_mod.validateLtoLibraryForCompiler(allocator, tools.cc.path) catch return false;
+    return true;
+}
+
 fn emitNeedsLlvm(emit: build_model.EmitOptions) bool {
     return emit.llvm or emitWritesNativeArtifact(emit);
 }
 
 fn emitNeedsLir(emit: build_model.EmitOptions) bool {
-    return emit.lir or emitNeedsLlvm(emit);
+    return emit.lir or emit.facts or emitNeedsLlvm(emit);
 }
 
 fn appendAsmIncludeFlags(allocator: std.mem.Allocator, target: *build_model.BuildTarget, include_path: []const u8) !void {
@@ -751,6 +859,7 @@ test "parse build options accepts emit flags and output" {
         "--emit-ast",
         "--emit-sir",
         "--emit-lir",
+        "--emit-facts",
         "--emit-ll",
         "--emit-c-header",
         "--emit-asm-include",
@@ -768,6 +877,7 @@ test "parse build options accepts emit flags and output" {
     try std.testing.expect(options.emit_ast);
     try std.testing.expect(options.emit_sir);
     try std.testing.expect(options.emit_lir);
+    try std.testing.expect(options.emit_facts);
     try std.testing.expect(options.emit_llvm);
     try std.testing.expect(options.emit_c_header);
     try std.testing.expect(options.emit_asm_include);
@@ -795,6 +905,44 @@ test "stage emits stop before later native stages" {
     try std.testing.expect(emitNeedsLir(llvm_only));
     try std.testing.expect(emitNeedsLlvm(llvm_only));
     try std.testing.expect(emitWritesNativeArtifact(llvm_only) == false);
+}
+
+test "parse build options accepts cross-module mode" {
+    const auto = try parseBuildOptions(&.{ "--cross-module", "auto" });
+    try std.testing.expectEqual(build_model.CrossModuleMode.auto, auto.cross_module.?);
+    const single = try parseBuildOptions(&.{ "--cross-module", "single" });
+    try std.testing.expectEqual(build_model.CrossModuleMode.single, single.cross_module.?);
+    try std.testing.expectError(error.InvalidOptionValue, parseBuildOptions(&.{ "--cross-module", "nope" }));
+    try std.testing.expectError(error.MissingOptionValue, parseBuildOptions(&.{"--cross-module"}));
+}
+
+test "auto keeps cross-target builds partitioned" {
+    var diagnostic_context = diagnostics.Context.discarded();
+
+    var host = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = "host",
+        .root_dir = ".",
+        .source_path = "main.cy",
+        .name = "host",
+        .opt = .release,
+        .cross_module = .auto,
+    };
+    try resolveCrossModuleMechanism(std.testing.allocator, &host, build_model.EmitOptions{}, &diagnostic_context);
+    try std.testing.expect(host.lto or host.single_module);
+
+    var cross = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = "cross",
+        .root_dir = ".",
+        .source_path = "main.cy",
+        .name = "cross",
+        .target = "x86_64-unknown-linux-gnu",
+        .opt = .release,
+        .cross_module = .auto,
+    };
+    try resolveCrossModuleMechanism(std.testing.allocator, &cross, build_model.EmitOptions{}, &diagnostic_context);
+    try std.testing.expect(!cross.lto and !cross.single_module);
 }
 
 test "native artifact emits still drive native stages" {

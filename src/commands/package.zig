@@ -735,11 +735,15 @@ fn installTestDistribution(allocator: std.mem.Allocator, home: []const u8, targe
     const clang_source = pickFirstExistingAbsolutePath(&.{
         "/opt/homebrew/opt/llvm/bin/clang",
         "/usr/local/opt/llvm/bin/clang",
+        "/usr/lib/llvm-23/bin/clang",
+        "/usr/lib/llvm-22/bin/clang",
         "/usr/bin/clang",
     }) orelse return error.FileNotFound;
     const ar_source = pickFirstExistingAbsolutePath(&.{
         "/opt/homebrew/opt/llvm/bin/llvm-ar",
         "/usr/local/opt/llvm/bin/llvm-ar",
+        "/usr/lib/llvm-23/bin/llvm-ar",
+        "/usr/lib/llvm-22/bin/llvm-ar",
         "/usr/bin/llvm-ar",
     }) orelse return error.FileNotFound;
     const version_root = try std.fs.path.join(allocator, &.{ home, ".cyna", build_model.cyna_version });

@@ -189,6 +189,16 @@ pub fn compileNativeArtifacts(
         owned_tools = try toolchain.resolveDistributionToolsWithDiagnostics(allocator, target, options.diagnostic_context);
         break :blk owned_tools.?;
     };
+    if (target.lto) {
+        if (@import("builtin").os.tag != .macos or build_model.isFreestandingTarget(target.target) or target.output_kind != .exe or emit_obj) {
+            try options.diagnostic_context.emitPath(target.display_path, "build.cross_module = \"lto\" currently supports only hosted macOS executables without --emit-obj");
+            return error.UnsupportedLtoMode;
+        }
+        toolchain.validateLtoLibraryForCompiler(allocator, distribution_tools.cc.path) catch {
+            try options.diagnostic_context.emitPath(target.display_path, "build.cross_module = \"lto\" needs a declared, digest-verified lib/libLTO.dylib beside the selected clang bundle");
+            return error.MissingLtoLibrary;
+        };
+    }
 
     const tmp = try compat.makeTempWorkspace(allocator, "cyna-native");
     defer tmp.cleanup(allocator);
@@ -610,6 +620,10 @@ fn cachedInlineTestRootObject(
     hasher.update(llvm_ir);
     hasher.update(target.target orelse "native");
     hasher.update(target.cpu orelse "");
+    for (target.features) |feature| {
+        hasher.update("\x00");
+        hasher.update(feature);
+    }
     hasher.update(@tagName(target.opt));
     hasher.update(build_options.cyna_version);
     hasher.update(target.compiler_identity);
@@ -1411,6 +1425,7 @@ fn appendTargetFlags(
         try argv.append(allocator, flag);
     }
     try appendHostedDarwinSdkFlags(allocator, argv, target, include_linker_flags);
+    if (!include_linker_flags) try appendTargetFeatureFlags(allocator, argv, target.features);
     if (target.cpu) |cpu| {
         if (cpu.len == 0) {
             if (build_model.isFreestandingTarget(target.target)) {
@@ -1431,6 +1446,21 @@ fn appendTargetFlags(
         try argv.append(allocator, try allocator.dupe(u8, "-ffreestanding"));
         try appendFreestandingTargetCodeModelFlag(allocator, argv, normalized orelse target.target.?);
         try appendFreestandingTargetRegisterFlags(allocator, argv, normalized orelse target.target.?);
+    }
+}
+
+fn appendTargetFeatureFlags(
+    allocator: std.mem.Allocator,
+    argv: *std.ArrayListUnmanaged([]const u8),
+    features: []const []const u8,
+) !void {
+    for (features) |feature| {
+        const value = try allocator.dupe(u8, feature);
+        errdefer allocator.free(value);
+        try argv.append(allocator, "-Xclang");
+        try argv.append(allocator, "-target-feature");
+        try argv.append(allocator, "-Xclang");
+        try argv.append(allocator, value);
     }
 }
 
@@ -1521,6 +1551,7 @@ fn isAllocatedCompileFlag(arg: []const u8) bool {
     return std.mem.startsWith(u8, arg, "--target=") or
         std.mem.startsWith(u8, arg, "-mcpu=") or
         std.mem.startsWith(u8, arg, "-mcmodel=") or
+        (arg.len != 0 and arg[0] == '+') or
         std.mem.startsWith(u8, arg, "-I") or
         std.mem.startsWith(u8, arg, "-isystem") or
         std.mem.eql(u8, arg, "-isysroot") or
@@ -1612,6 +1643,14 @@ const ObjectActivity = struct {
     verbose: bool = false,
 };
 
+fn optimizationFlag(opt: build_model.OptMode) ?[]const u8 {
+    return switch (opt) {
+        .debug => null,
+        .release => "-O2",
+        .release_fast => "-O3",
+    };
+}
+
 fn compileIrObject(
     allocator: std.mem.Allocator,
     resolved_tools: ResolvedDistributionTools,
@@ -1621,7 +1660,9 @@ fn compileIrObject(
     opt: build_model.OptMode,
     activity: ObjectActivity,
 ) !bool {
-    const section_flags: []const []const u8 = if (build_model.isFreestandingTarget(target.target))
+    const section_flags: []const []const u8 = if (target.lto)
+        &.{"-flto=thin"}
+    else if (build_model.isFreestandingTarget(target.target))
         &.{ "-ffunction-sections", "-fdata-sections" }
     else
         &.{};
@@ -1657,7 +1698,8 @@ fn compileIrObject(
     if (build_model.isFreestandingTarget(target.target)) {
         try argv.appendSlice(allocator, &.{ "-ffunction-sections", "-fdata-sections" });
     }
-    if (opt == .release) try argv.append(allocator, "-O2");
+    if (optimizationFlag(opt)) |flag| try argv.append(allocator, flag);
+    if (target.lto) try argv.append(allocator, "-flto=thin");
     if (opt == .debug) try argv.append(allocator, "-g");
     defer {
         freeOwnedCompileFlags(allocator, argv.items);
@@ -1705,7 +1747,8 @@ fn compileCSource(
     if (build_model.isFreestandingTarget(target.target)) {
         try argv.appendSlice(allocator, &.{ "-ffunction-sections", "-fdata-sections" });
     }
-    if (opt == .release) try argv.append(allocator, "-O2");
+    if (optimizationFlag(opt)) |flag| try argv.append(allocator, flag);
+    if (target.lto) try argv.append(allocator, "-flto=thin");
     if (opt == .debug) try argv.append(allocator, "-g");
     for (include_paths) |include_path| {
         const flag = try std.fmt.allocPrint(allocator, "-I{s}", .{include_path});
@@ -1768,7 +1811,13 @@ fn nativeObjectCachePath(
     hasher.update("\x00");
     hasher.update(target.cpu orelse "");
     hasher.update("\x00");
+    for (target.features) |feature| {
+        hasher.update(feature);
+        hasher.update("\x00");
+    }
+    hasher.update("\x00");
     hasher.update(@tagName(opt));
+    hasher.update(if (target.lto) "lto-thin" else "no-lto");
     hasher.update("\x00");
     hasher.update(build_options.cyna_version);
     hasher.update(target.compiler_identity);
@@ -1877,6 +1926,13 @@ fn linkExecutableLike(
     defer argv.deinit(allocator);
     try argv.append(allocator, resolved_tools.cc.path);
     try appendTargetFlags(allocator, &argv, target, true);
+    if (target.lto) {
+        try argv.append(allocator, "-flto=thin");
+        // The LTO backend reads its optimization level from the link command.
+        // Without this flag clang's default level applies to the merged module
+        // even though each input IR module was compiled at the build's level.
+        if (optimizationFlag(target.opt)) |flag| try argv.append(allocator, flag);
+    }
     if (shared) try argv.append(allocator, "-shared");
     if (build_model.isFreestandingTarget(target.target) and !shared) {
         try argv.append(allocator, try allocator.dupe(u8, "-nostdlib"));
@@ -1976,8 +2032,11 @@ fn nativeLinkCachePath(
     if (!(try updateHostedLinkCacheIdentity(allocator, &hasher, resolved_tools, target))) return null;
     hashLinkString(&hasher, target.target orelse "native");
     hashLinkString(&hasher, target.cpu orelse "");
+    hashLinkStringSlice(&hasher, target.features);
     hashLinkString(&hasher, @tagName(target.output_kind));
     hashLinkString(&hasher, if (shared) "shared" else "executable");
+    hashLinkString(&hasher, if (target.lto) "lto-thin" else "no-lto");
+    hashLinkString(&hasher, if (target.single_module) "single-module" else "partitioned");
     hashLinkString(&hasher, if (target.leak_check) "leak-check" else "no-leak-check");
     for (object_paths) |path| try hashLinkFile(&hasher, allocator, path);
     for (archive_paths) |path| try hashLinkFile(&hasher, allocator, path);
@@ -3021,6 +3080,47 @@ test "append target flags adds freestanding toolchain options" {
     try std.testing.expectEqualStrings("--target=thumbv7em-none-eabi", argv.items[0]);
     try std.testing.expectEqualStrings("-mcpu=cortex-m4", argv.items[1]);
     try std.testing.expectEqualStrings("-ffreestanding", argv.items[2]);
+}
+
+test "append target flags adds requested ISA features to compilation only" {
+    var argv: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer argv.deinit(std.testing.allocator);
+
+    var target = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = try std.testing.allocator.dupe(u8, "/tmp/app.cy"),
+        .root_dir = try std.testing.allocator.dupe(u8, "/tmp"),
+        .source_path = try std.testing.allocator.dupe(u8, "/tmp/app.cy"),
+        .name = try std.testing.allocator.dupe(u8, "app"),
+        .target = try std.testing.allocator.dupe(u8, "x86_64-unknown-linux-gnu"),
+        .features = try std.testing.allocator.alloc([]const u8, 1),
+    };
+    target.features[0] = try std.testing.allocator.dupe(u8, "+avx2");
+    defer target.deinit(std.testing.allocator);
+
+    try appendTargetFlags(std.testing.allocator, &argv, target, false);
+    defer freeOwnedCompileFlags(std.testing.allocator, argv.items);
+
+    try std.testing.expectEqual(@as(usize, 5), argv.items.len);
+    try std.testing.expectEqualStrings("--target=x86_64-unknown-linux-gnu", argv.items[0]);
+    try std.testing.expectEqualStrings("-Xclang", argv.items[1]);
+    try std.testing.expectEqualStrings("-target-feature", argv.items[2]);
+    try std.testing.expectEqualStrings("-Xclang", argv.items[3]);
+    try std.testing.expectEqualStrings("+avx2", argv.items[4]);
+
+    var link_argv: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer link_argv.deinit(std.testing.allocator);
+    try appendTargetFlags(std.testing.allocator, &link_argv, target, true);
+    defer freeOwnedLinkerFlags(std.testing.allocator, link_argv.items);
+
+    try std.testing.expectEqual(@as(usize, 1), link_argv.items.len);
+    try std.testing.expectEqualStrings("--target=x86_64-unknown-linux-gnu", link_argv.items[0]);
+}
+
+test "optimization modes map to clang optimization flags" {
+    try std.testing.expect(optimizationFlag(.debug) == null);
+    try std.testing.expectEqualStrings("-O2", optimizationFlag(.release).?);
+    try std.testing.expectEqualStrings("-O3", optimizationFlag(.release_fast).?);
 }
 
 test "append target flags skips empty cpu strings" {

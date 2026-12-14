@@ -2241,6 +2241,10 @@ pub const TypeBuiltinLenMethod = struct {
     kind: BuiltinLenKind,
 };
 
+pub const TypeBuiltinCapacityMethod = struct {
+    owner_name: []const u8,
+};
+
 pub const TypeBuiltinClearMethod = struct {
     owner_name: []const u8,
     receiver_name: []const u8,
@@ -2337,6 +2341,13 @@ pub fn typeBuiltinLenMethod(context: Context, type_id: semantic_types.TypeId) ?T
         .dense_array => .{ .owner_name = "[:]", .kind = .sequence },
         .sparse_array => .{ .owner_name = "sparse", .kind = .sparse },
         .slice => .{ .owner_name = "slice", .kind = .slice },
+        else => null,
+    };
+}
+
+pub fn typeBuiltinCapacityMethod(context: Context, type_id: semantic_types.TypeId) ?TypeBuiltinCapacityMethod {
+    return switch (typeKind(context, type_id)) {
+        .dense_array => .{ .owner_name = "[:]" },
         else => null,
     };
 }

@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 from clang_resources import stage_clang_resource_headers, resource_header_manifest
+from macho_relocation import relocate_darwin_bundle, verify_darwin_bundle
 
 
 SUPPORTED_TARGETS = [
@@ -50,17 +51,19 @@ def copy_file(src: Path, dst: Path, executable: bool = False) -> str:
     return sha256_hex(dst)
 
 
-def copy_lld_runtime_deps(ld_lld: Path, llvm_root: Path) -> list[Path]:
+def copy_lld_runtime_deps(ld_lld: Path, llvm_root: Path) -> list[tuple[Path, Path]]:
     lld_lib_dir = ld_lld.parent.parent / "lib"
     if not lld_lib_dir.exists():
         return []
 
-    copied: list[Path] = []
+    copied: list[tuple[Path, Path]] = []
     for pattern in ("liblld*.dylib", "liblld*.so", "liblld*.so.*"):
         for src in sorted(lld_lib_dir.glob(pattern)):
+            if src.is_symlink():
+                continue
             dst = llvm_root / "lib" / src.name
             copy_file(src, dst)
-            copied.append(dst)
+            copied.append((src, dst))
     return copied
 
 
@@ -156,6 +159,7 @@ def render_llvm_manifest(
     objcopy_hash: str,
     libllvm_hash: str,
     libclang_cpp_hash: str,
+    liblto_hash: str,
     compiler_rt_builtins: str,
     compiler_rt_builtins_sha256: str,
 ) -> str:
@@ -176,6 +180,8 @@ def render_llvm_manifest(
         f'libllvm_sha256 = "{libllvm_hash}"',
         f'libclang_cpp = "lib/{libclang_cpp_name}"',
         f'libclang_cpp_sha256 = "{libclang_cpp_hash}"',
+        'liblto = "lib/libLTO.dylib"' if liblto_hash else 'liblto = ""',
+        f'liblto_sha256 = "{liblto_hash}"',
         f'compiler_rt_builtins = "{compiler_rt_builtins}"',
         f'compiler_rt_builtins_sha256 = "{compiler_rt_builtins_sha256}"',
         'provisioned_from = "artifact"',
@@ -274,16 +280,53 @@ def stage_compiler_rt_builtins(
 def stage_llvm_payload(args: argparse.Namespace, bundle_version: str, host: str, dist_root: Path) -> None:
     llvm_root = dist_root / "llvm"
     exe_suffix = executable_suffix(host)
-    compiler_hash = copy_file(args.clang, llvm_root / f"bin/clang{exe_suffix}", executable=True)
-    archiver_hash = copy_file(args.llvm_ar, llvm_root / f"bin/llvm-ar{exe_suffix}", executable=True)
-    linker_hash = copy_file(args.ld_lld, llvm_root / f"bin/ld.lld{exe_suffix}", executable=True)
-    objcopy_hash = copy_file(args.llvm_objcopy, llvm_root / f"bin/llvm-objcopy{exe_suffix}", executable=True)
+    compiler = llvm_root / f"bin/clang{exe_suffix}"
+    archiver = llvm_root / f"bin/llvm-ar{exe_suffix}"
+    linker = llvm_root / f"bin/ld.lld{exe_suffix}"
+    objcopy = llvm_root / f"bin/llvm-objcopy{exe_suffix}"
+    copy_file(args.clang, compiler, executable=True)
+    copy_file(args.llvm_ar, archiver, executable=True)
+    copy_file(args.ld_lld, linker, executable=True)
+    copy_file(args.llvm_objcopy, objcopy, executable=True)
     llvm_root_src = args.clang.parent.parent
     libllvm_name, libclang_cpp_name = dynamic_library_names(host, llvm_root_src / "lib")
-    libllvm_hash = copy_file(llvm_root_src / "lib" / libllvm_name, llvm_root / "lib" / libllvm_name)
-    libclang_cpp_hash = copy_file(llvm_root_src / "lib" / libclang_cpp_name, llvm_root / "lib" / libclang_cpp_name)
-    copy_lld_runtime_deps(args.ld_lld, llvm_root)
+    libllvm = llvm_root / "lib" / libllvm_name
+    libclang_cpp = llvm_root / "lib" / libclang_cpp_name
+    copy_file(llvm_root_src / "lib" / libllvm_name, libllvm)
+    copy_file(llvm_root_src / "lib" / libclang_cpp_name, libclang_cpp)
+    liblto_hash = ""
+    liblto: Path | None = None
+    if host_family(host) == "darwin":
+        liblto_source = llvm_root_src / "lib" / "libLTO.dylib"
+        if not liblto_source.is_file():
+            raise SystemExit(f"Darwin LLVM bundle is missing {liblto_source}")
+        liblto = llvm_root / "lib/libLTO.dylib"
+        copy_file(liblto_source, liblto)
+    lld_deps = copy_lld_runtime_deps(args.ld_lld, llvm_root)
     resource_headers = stage_clang_resource_headers(args.clang, llvm_root)
+    if host_family(host) == "darwin":
+        seeds: dict[Path, Path] = {
+            args.clang: compiler,
+            args.llvm_ar: archiver,
+            args.ld_lld: linker,
+            args.llvm_objcopy: objcopy,
+            llvm_root_src / "lib" / libllvm_name: libllvm,
+            llvm_root_src / "lib" / libclang_cpp_name: libclang_cpp,
+        }
+        if liblto is not None:
+            seeds[llvm_root_src / "lib" / "libLTO.dylib"] = liblto
+        seeds.update(lld_deps)
+        relocate_darwin_bundle(llvm_root, seeds)
+        verify_darwin_bundle(llvm_root)
+
+    compiler_hash = sha256_hex(compiler)
+    archiver_hash = sha256_hex(archiver)
+    linker_hash = sha256_hex(linker)
+    objcopy_hash = sha256_hex(objcopy)
+    libllvm_hash = sha256_hex(libllvm)
+    libclang_cpp_hash = sha256_hex(libclang_cpp)
+    if liblto is not None:
+        liblto_hash = sha256_hex(liblto)
     compiler_rt_builtins, compiler_rt_builtins_sha256 = stage_compiler_rt_builtins(
         repo_root(),
         bundle_version,
@@ -302,6 +345,7 @@ def stage_llvm_payload(args: argparse.Namespace, bundle_version: str, host: str,
         objcopy_hash,
         libllvm_hash,
         libclang_cpp_hash,
+        liblto_hash,
         compiler_rt_builtins,
         compiler_rt_builtins_sha256,
     )
@@ -445,26 +489,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--clang", type=Path, default=pick_existing([
         "/opt/homebrew/opt/llvm/bin/clang",
         "/usr/local/opt/llvm/bin/clang",
+        "/usr/lib/llvm-23/bin/clang",
         "/usr/lib/llvm-22/bin/clang",
         "/usr/bin/clang",
     ]), help="path to clang")
     parser.add_argument("--llvm-ar", type=Path, default=pick_existing([
         "/opt/homebrew/opt/llvm/bin/llvm-ar",
         "/usr/local/opt/llvm/bin/llvm-ar",
+        "/usr/lib/llvm-23/bin/llvm-ar",
         "/usr/lib/llvm-22/bin/llvm-ar",
         "/usr/bin/llvm-ar",
     ]), help="path to llvm-ar")
     parser.add_argument("--ld-lld", type=Path, default=pick_existing([
-        "/opt/homebrew/bin/ld.lld",
-        "/usr/local/bin/ld.lld",
         "/opt/homebrew/opt/lld/bin/ld.lld",
         "/usr/local/opt/lld/bin/ld.lld",
+        "/opt/homebrew/bin/ld.lld",
+        "/usr/local/bin/ld.lld",
+        "/usr/lib/llvm-23/bin/ld.lld",
         "/usr/lib/llvm-22/bin/ld.lld",
         "/usr/bin/ld.lld",
     ]), help="path to ld.lld")
     parser.add_argument("--llvm-objcopy", type=Path, default=pick_existing([
         "/opt/homebrew/opt/llvm/bin/llvm-objcopy",
         "/usr/local/opt/llvm/bin/llvm-objcopy",
+        "/usr/lib/llvm-23/bin/llvm-objcopy",
         "/usr/lib/llvm-22/bin/llvm-objcopy",
         "/usr/bin/llvm-objcopy",
     ]), help="path to llvm-objcopy")

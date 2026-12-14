@@ -864,11 +864,11 @@ pub const PureExprAdapter = struct {
                 try self.evalPrintParts(store, parts);
                 break :blk try self.concreteScalar(store, expected);
             },
-            .sequence_len, .sparse_len, .string_len, .string_is_empty, .slice_len => |object| blk: {
+            .sequence_len, .sequence_capacity, .sparse_len, .string_len, .string_is_empty, .slice_len => |object| blk: {
                 const value = try self.eval(store, object);
                 const object_type = try self.types.types.get(@fromBackingInt(@intCast(@backingInt(value.type_term))));
                 const valid = switch (expr.*) {
-                    .sequence_len => object_type.* == .dense_array,
+                    .sequence_len, .sequence_capacity => object_type.* == .dense_array,
                     .sparse_len => object_type.* == .sparse_array,
                     .string_len, .string_is_empty => isPrimitive(object_type, .string),
                     .slice_len => object_type.* == .slice,
@@ -3120,7 +3120,7 @@ pub const StraightLineFlow = struct {
                 .literal => {},
                 .value => |value| try self.consumeHandoffs(values, value.expr),
             },
-            .sequence_len, .sparse_len, .string_len, .string_is_empty, .slice_len, .slice_ptr, .string_from, .string_bytes, .sparse_indices => |object| try self.consumeHandoffs(values, object),
+            .sequence_len, .sequence_capacity, .sparse_len, .string_len, .string_is_empty, .slice_len, .slice_ptr, .string_from, .string_bytes, .sparse_indices => |object| try self.consumeHandoffs(values, object),
             .sparse_contains_index => |access| {
                 try self.consumeHandoffs(values, access.object);
                 try self.consumeHandoffs(values, access.index);
@@ -3761,7 +3761,7 @@ pub const PreparedStraightLine = struct {
                 .literal => {},
                 .value => |value| try collectReads(allocator, reads, metadata, names, value.expr),
             },
-            .sequence_len, .sparse_len, .string_len, .string_is_empty, .slice_len, .slice_ptr, .string_from, .string_bytes, .sparse_indices => |object| try collectReads(allocator, reads, metadata, names, object),
+            .sequence_len, .sequence_capacity, .sparse_len, .string_len, .string_is_empty, .slice_len, .slice_ptr, .string_from, .string_bytes, .sparse_indices => |object| try collectReads(allocator, reads, metadata, names, object),
             .sparse_contains_index => |access| {
                 try collectReads(allocator, reads, metadata, names, access.object);
                 try collectReads(allocator, reads, metadata, names, access.index);
@@ -5039,7 +5039,7 @@ pub const method_use = struct {
                     if (range.start) |start| try stack.append(allocator, start);
                     if (range.end) |end| try stack.append(allocator, end);
                 },
-                .sequence_len, .sequence_clear, .sparse_len, .sparse_clear, .sparse_indices, .sequence_pop, .string_len, .string_is_empty, .string_bytes, .string_from, .slice_len, .slice_ptr => |value| try stack.append(allocator, value),
+                .sequence_len, .sequence_capacity, .sequence_clear, .sparse_len, .sparse_clear, .sparse_indices, .sequence_pop, .string_len, .string_is_empty, .string_bytes, .string_from, .slice_len, .slice_ptr => |value| try stack.append(allocator, value),
                 .index, .borrowed_index => |index| {
                     try stack.append(allocator, index.object);
                     try stack.append(allocator, index.index);

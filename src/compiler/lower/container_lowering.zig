@@ -2,7 +2,6 @@ const std = @import("std");
 const sir = @import("../sema/sir.zig");
 const identity = @import("../sema/identity.zig");
 const lir = @import("lir.zig");
-const ownership_lowering = @import("ownership_lowering.zig");
 const errors = @import("errors.zig");
 const LowerError = errors.Error;
 
@@ -192,6 +191,14 @@ pub fn lowerSequenceLenExpr(self: anytype, object: *sir.Expr, result_ty: lir.Typ
     return @TypeOf(self.*).emitSequenceLenValue(self, sequence.value, sequence.ty, result_ty);
 }
 
+pub fn lowerSequenceCapacityExpr(self: anytype, object: *sir.Expr, result_ty: lir.TypeId) LowerError!lir.ValueId {
+    const sequence = try @TypeOf(self.*).lowerReadableSequenceValue(self, object, .len_from_place);
+    return switch (self.mb.types.items[sequence.ty]) {
+        .dense_array => self.emit(.{ .dense_capacity = sequence.value }, result_ty),
+        else => error.LowerInvariantViolation,
+    };
+}
+
 pub fn lowerSparseLenExpr(self: anytype, object: *sir.Expr, result_ty: lir.TypeId) LowerError!lir.ValueId {
     const sparse = try @TypeOf(self.*).lowerReadableSequenceValue(self, object, .sparse_len_from_place);
     return self.emit(.{ .sparse_len = sparse.value }, result_ty);
@@ -206,12 +213,13 @@ pub fn lowerSequencePushExpr(self: anytype, push: sir.SequencePush) LowerError!l
     const sequence = try @TypeOf(self.*).lowerMutableSequencePlace(self, push.object, .push_from_place);
     const list_ty = sequence.ty;
     const item_ty = try @TypeOf(self.*).sequenceItemType(self, list_ty);
-    const item_value = try self.lowerExpr(push.value);
+    const item_value = try @TypeOf(self.*).lowerExprForTarget(self, push.value, item_ty);
     switch (self.mb.types.items[list_ty]) {
         .dense_array => {},
         else => return error.LowerInvariantViolation,
     }
-    return @TypeOf(self.*).emitSequencePushValue(self, sequence.ptr, list_ty, item_ty, item_value, push.value);
+    const move_item = (try self.mb.exprMetadata(push.value)).consumption.transfer == .move;
+    return @TypeOf(self.*).emitSequencePushValue(self, sequence.ptr, list_ty, item_ty, item_value, push.value, move_item);
 }
 
 pub fn lowerSequenceClearExpr(self: anytype, object: *sir.Expr) LowerError!lir.ValueId {
@@ -251,10 +259,10 @@ pub fn lowerSparseInsertExpr(self: anytype, insert: sir.SparseInsert) LowerError
     const sparse = try @TypeOf(self.*).lowerMutableSequencePlace(self, insert.object, .sparse_insert_from_place);
     const item_ty = try @TypeOf(self.*).sequenceItemType(self, sparse.ty);
     const index_value = try @TypeOf(self.*).lowerExprForTarget(self, insert.index, self.mb.i64_type);
-    const item_value = try self.lowerExpr(insert.value);
+    const item_value = try @TypeOf(self.*).lowerExprForTarget(self, insert.value, item_ty);
     const tmp_ptr = try self.emit(.{ .stack_alloc = item_ty }, item_ty);
     try self.emitVoid(.{ .store = .{ .ptr = tmp_ptr, .value = item_value } });
-    const move_item = try ownership_lowering.typeContainsOwnedRuntimeHandle(self.mb.allocator, self.mb.types.items, item_ty);
+    const move_item = (try self.mb.exprMetadata(insert.value)).consumption.transfer == .move;
     const elem_desc = try @TypeOf(self.*).emitTypeDesc(self, item_ty);
     const operation: lir.InstData = if (move_item) .{ .sparse_insert_move = .{
         .a = sparse.ptr,
@@ -344,19 +352,25 @@ pub fn emitSequencePushValue(
     item_ty: lir.TypeId,
     item_value: lir.ValueId,
     item_expr: ?*sir.Expr,
+    move_item: bool,
 ) LowerError!lir.ValueId {
     const tmp_ptr = try self.emit(.{ .stack_alloc = item_ty }, item_ty);
     try self.emitVoid(.{ .store = .{ .ptr = tmp_ptr, .value = item_value } });
     const elem_desc = try @TypeOf(self.*).emitTypeDesc(self, item_ty);
     const pushed = switch (self.mb.types.items[list_ty]) {
-        .dense_array => try self.emit(.{ .dense_push = .{
+        .dense_array => try self.emit(if (move_item) .{ .dense_push_move = .{
+            .a = list_ptr,
+            .b = tmp_ptr,
+            .c = elem_desc,
+        } } else .{ .dense_push = .{
             .a = list_ptr,
             .b = tmp_ptr,
             .c = elem_desc,
         } }, self.mb.void_type),
         else => return error.LowerInvariantViolation,
     };
-    try @TypeOf(self.*).dropEphemeralSharedAfterContainerCopy(self, item_expr, item_value, item_ty);
+    if (!move_item)
+        try @TypeOf(self.*).dropEphemeralSharedAfterContainerCopy(self, item_expr, item_value, item_ty);
     return pushed;
 }
 

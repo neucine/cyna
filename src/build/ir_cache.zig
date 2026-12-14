@@ -48,7 +48,9 @@ fn cachePaths(
     hasher.update(target.compiler_identity);
     hashString(&hasher, target.target orelse "native");
     hashString(&hasher, target.cpu orelse "");
+    hashStringSlice(&hasher, target.features);
     hashString(&hasher, @tagName(target.opt));
+    hashString(&hasher, if (target.vectorize) "vectorize" else "no-vectorize");
     hashString(&hasher, @tagName(target.output_kind));
     hashString(&hasher, if (target.leak_check) "leak-check" else "no-leak-check");
     hashStringSlice(&hasher, target.c_sources.sources);

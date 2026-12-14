@@ -616,7 +616,7 @@ pub struct List<T> {
         }
 
         self.storage.reserve(capacity);
-        self.capacity = capacity;
+        self.capacity = self.storage.capacity();
     }
 
     pub fn reserve(self: &List<T>, capacity: usize): void {
@@ -624,14 +624,8 @@ pub struct List<T> {
     }
 
     pub fn push(self: &List<T>, value: T): void {
-        if self.storage.len() == self.capacity {
-            var next_capacity = self.capacity * 2;
-            if next_capacity == 0 {
-                next_capacity = 4;
-            }
-            self.grow_to(next_capacity);
-        }
         self.storage.push(value);
+        self.capacity = self.storage.capacity();
     }
 
     pub fn pop(self: &List<T>): T {
@@ -705,6 +699,7 @@ impl<T: Clone> List<T>: Clone {
             out.storage.push(self.storage[index].clone());
             index = index + 1;
         }
+        out.capacity = out.storage.capacity();
         return out;
     }
 }
@@ -718,7 +713,7 @@ pub fn list<T>(): List<T> {
 
 @syntax.sequence_literal
 pub fn list_from<T>(items: [:]T): List<T> {
-    const capacity = items.len();
+    const capacity = items.capacity();
     return List<T> {
         storage: items,
         capacity: capacity

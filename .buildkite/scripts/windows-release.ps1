@@ -35,7 +35,8 @@ $env:PATH = "$shimDir;$env:PATH"
 if ((& python3 --version) -notmatch '^Python 3\.13\.') { throw 'Python 3 shim failed' }
 if ((& zig version) -ne '0.17.0') { throw 'Wrong Zig version' }
 
-$llvmRoot = Join-Path (Get-Location) '.tools\llvm\22.1.2'
+$llvmVersion = (& python .buildkite/scripts/current-llvm-version.py).Trim()
+$llvmRoot = Join-Path (Get-Location) ".tools\llvm\$llvmVersion"
 $llvmDir = Join-Path $llvmRoot 'llvm'
 $llvmBin = Join-Path $llvmDir 'bin'
 if (-not (Test-Path (Join-Path $llvmBin 'clang-ir.exe')) -or

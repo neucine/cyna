@@ -184,6 +184,7 @@ pub fn lower(self: anytype, expr: *sir.Expr) errors.Error!lir.ValueId {
         .builtin_print => |print| try @TypeOf(self.*).lowerBuiltinPrintExpr(self, print),
         .sequence_push => |push| try @TypeOf(self.*).lowerSequencePushExpr(self, push),
         .sequence_len => |object| try @TypeOf(self.*).lowerSequenceLenExpr(self, object, try self.mb.lowerCanonicalType(metadata.type_id)),
+        .sequence_capacity => |object| try @TypeOf(self.*).lowerSequenceCapacityExpr(self, object, try self.mb.lowerCanonicalType(metadata.type_id)),
         .sparse_len => |object| try @TypeOf(self.*).lowerSparseLenExpr(self, object, try self.mb.lowerCanonicalType(metadata.type_id)),
         .slice_len => |object| try @TypeOf(self.*).lowerSliceLenExpr(self, object, try self.mb.lowerCanonicalType(metadata.type_id)),
         .slice_ptr => |object| blk: {
@@ -1469,7 +1470,7 @@ pub fn lowerExprType(self: anytype, expr: *sir.Expr) LowerError!lir.TypeId {
         .indirect_call => |call| try self.mb.lowerCanonicalType(call.return_type_id),
         .builtin_print => self.mb.void_type,
         .sequence_push, .sequence_clear, .sparse_clear, .sparse_insert, .sequence_reserve => self.mb.void_type,
-        .sequence_len, .sparse_len => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),
+        .sequence_len, .sequence_capacity, .sparse_len => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),
         .sparse_contains_index => self.mb.bool_type,
         .slice_len => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),
         .slice_ptr => try self.mb.lowerCanonicalType((try self.mb.exprMetadata(expr)).type_id),

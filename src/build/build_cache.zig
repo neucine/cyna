@@ -170,8 +170,12 @@ fn cachePaths(
     hashString(&hasher, target.compiler_identity);
     hashString(&hasher, target.target orelse "native");
     hashString(&hasher, target.cpu orelse "");
+    hashStringSlice(&hasher, target.features);
     hashString(&hasher, @tagName(target.output_kind));
     hashString(&hasher, @tagName(target.opt));
+    hashString(&hasher, if (target.lto) "lto-thin" else "no-lto");
+    hashString(&hasher, if (target.single_module) "single-module" else "partitioned");
+    hashString(&hasher, if (target.vectorize) "vectorize" else "no-vectorize");
     hashString(&hasher, if (target.leak_check) "leak" else "no-leak");
     hashString(&hasher, output_path);
     hashString(&hasher, artifact_base_path);
@@ -268,6 +272,40 @@ test "build artifact cache restores unchanged inputs and rejects source changes"
 
     try compat.writeTextFile(source_path, "fn main(): i32 { return 1; }\n");
     try compat.deleteFile(output_path);
+    try std.testing.expect(!(try restore(allocator, target, output_path, output_path, .{}, "graph")));
+}
+
+test "build artifact cache distinguishes vectorization hints" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const allocator = std.testing.allocator;
+    const root = try compat.tmpDirRealpathAlloc(allocator, &tmp, ".");
+    defer allocator.free(root);
+    const source_path = try std.fs.path.join(allocator, &.{ root, "main.cy" });
+    defer allocator.free(source_path);
+    const output_path = try std.fs.path.join(allocator, &.{ root, "main.native" });
+    defer allocator.free(output_path);
+    try compat.writeTextFile(source_path, "fn main(): i32 { return 0; }\n");
+    try compat.writeTextFile(output_path, "native-artifact\n");
+
+    var target = build_model.BuildTarget{
+        .is_project = false,
+        .display_path = try allocator.dupe(u8, source_path),
+        .root_dir = try allocator.dupe(u8, root),
+        .source_path = try allocator.dupe(u8, source_path),
+        .name = try allocator.dupe(u8, "main"),
+    };
+    defer target.deinit(allocator);
+
+    try store(allocator, target, output_path, output_path, .{}, &.{source_path}, "graph");
+    try compat.deleteFile(output_path);
+
+    target.vectorize = true;
+    try std.testing.expect(!(try restore(allocator, target, output_path, output_path, .{}, "graph")));
+
+    target.vectorize = false;
+    try std.testing.expect(try restore(allocator, target, output_path, output_path, .{}, "graph"));
+    target.lto = true;
     try std.testing.expect(!(try restore(allocator, target, output_path, output_path, .{}, "graph")));
 }
 

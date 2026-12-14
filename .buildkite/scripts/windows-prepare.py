@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -19,8 +20,19 @@ ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ROOT / "dist/windows-inputs"
 LIBS_COMMIT = "a91b58271be94a4e402a856403fe0fa83add1709"
 ZIG_SHA256 = "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428"
-LLVM_SHA256 = "6550bcc308bf972f7f956001b73f6478da3d22f1ebd4b01653c978a6c7ff3698"
+LLVM_SHA256_BY_VERSION = {
+    "22.1.2": "6550bcc308bf972f7f956001b73f6478da3d22f1ebd4b01653c978a6c7ff3698",
+    "23.1.7": "3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0",
+}
 SUPPORT_SHA256 = "75be10a04f4390f26c0d36dbe0fea81d97b57b5e24df6d8ecb9c0bd4e7ac17db"
+_model = (ROOT / "src/build/model.zig").read_text(encoding="utf-8")
+_match = re.search(r'\.id = "llvm",\s*\.version = "([^"]+)"', _model, re.S)
+if _match is None:
+    raise SystemExit("LLVM bundle version is missing from model.zig")
+BUNDLE_VERSION = _match.group(1)
+LLVM_SHA256 = LLVM_SHA256_BY_VERSION.get(BUNDLE_VERSION)
+if LLVM_SHA256 is None:
+    raise SystemExit(f"no pinned Windows LLVM archive digest for version {BUNDLE_VERSION}")
 
 
 def digest(path: Path) -> str:
@@ -123,7 +135,7 @@ def stage_support(archive: Path) -> None:
                 continue
             if parts[1] == "targets":
                 relative = Path(*parts[1:])
-            elif parts[1:5] == ("llvm", "lib", "clang", "22") and "libclang_rt.builtins.a" == parts[-1]:
+            elif parts[1:4] == ("llvm", "lib", "clang") and "libclang_rt.builtins.a" == parts[-1]:
                 relative = Path("compiler-rt", *parts[6:])
             else:
                 continue
@@ -150,9 +162,9 @@ def prepare_tools() -> None:
     download("https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip",
              zig_archive, ZIG_SHA256)
     shutil.copy2(zig_archive, INPUTS / "windows-zig.zip")
-    llvm_name = "clang+llvm-22.1.2-x86_64-pc-windows-msvc.tar.xz"
+    llvm_name = f"clang+llvm-{BUNDLE_VERSION}-x86_64-pc-windows-msvc.tar.xz"
     llvm_archive = cache / llvm_name
-    download(f"https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.2/{llvm_name.replace('+', '%2B')}",
+    download(f"https://github.com/llvm/llvm-project/releases/download/llvmorg-{BUNDLE_VERSION}/{llvm_name.replace('+', '%2B')}",
              llvm_archive, LLVM_SHA256)
     llvm_subset = cache / "windows-llvm.zip"
     subset_marker = cache / "windows-llvm-source.sha256"

@@ -43,12 +43,16 @@ pub const Id = enum {
     assert_fail,
     assertion_fail,
     bounds_fail,
+    overflow_fail,
+    division_by_zero_fail,
     slice_swap,
     capacity_fail,
     arc_retain,
     arc_release,
     tracked_alloc,
     tracked_alloc_site,
+    tracked_realloc,
+    tracked_realloc_site,
     tracked_free,
     install_root_allocator,
     clear_root_allocator,
@@ -97,12 +101,16 @@ pub fn name(id: Id) []const u8 {
         .assert_fail => "cyna_rt_assert_fail",
         .assertion_fail => "cyna_rt_assertion_fail",
         .bounds_fail => "cyna_rt_bounds_fail",
+        .overflow_fail => "cyna_rt_overflow_fail",
+        .division_by_zero_fail => "cyna_rt_division_by_zero_fail",
         .slice_swap => "cyna_rt_slice_swap",
         .capacity_fail => "cyna_rt_capacity_fail",
         .arc_retain => "cyna_std_sync_arc_retain",
         .arc_release => "cyna_std_sync_arc_release",
         .tracked_alloc => "cyna_rt_tracked_alloc",
         .tracked_alloc_site => "cyna_rt_tracked_alloc_site",
+        .tracked_realloc => "cyna_rt_tracked_realloc",
+        .tracked_realloc_site => "cyna_rt_tracked_realloc_site",
         .tracked_free => "cyna_rt_tracked_free",
         .install_root_allocator => "cyna_rt_install_root_allocator",
         .clear_root_allocator => "cyna_rt_clear_root_allocator",
@@ -134,6 +142,8 @@ pub const fmt_append_float_symbol = name(.fmt_append_float);
 pub const assert_fail_symbol = name(.assert_fail);
 pub const assertion_fail_symbol = name(.assertion_fail);
 pub const bounds_fail_symbol = name(.bounds_fail);
+pub const overflow_fail_symbol = name(.overflow_fail);
+pub const division_by_zero_fail_symbol = name(.division_by_zero_fail);
 pub const capacity_fail_symbol = name(.capacity_fail);
 pub const TypeDescField = enum(u8) {
     size = 0,
@@ -178,15 +188,21 @@ pub const RuntimeDecl = struct {
     return_type: []const u8,
     signature: []const u8,
     always_emit: bool = false,
+    /// Space-separated LLVM return attributes emitted before the return type.
+    return_attributes: []const u8 = "",
+    /// Space-separated LLVM function attributes emitted on the declaration.
+    llvm_attributes: []const u8 = "",
 };
 
 // Runtime helpers that the backend may need to declare explicitly in LLVM IR.
 pub const container_runtime_decls = [_]RuntimeDecl{
-    .{ .id = .assert_fail, .return_type = "void", .signature = "()", .always_emit = true },
-    .{ .id = .assertion_fail, .return_type = "void", .signature = "()", .always_emit = true },
-    .{ .id = .bounds_fail, .return_type = "void", .signature = "(i64, i64)", .always_emit = true },
+    .{ .id = .assert_fail, .return_type = "void", .signature = "()", .always_emit = true, .llvm_attributes = "noreturn nounwind" },
+    .{ .id = .assertion_fail, .return_type = "void", .signature = "()", .always_emit = true, .llvm_attributes = "noreturn nounwind" },
+    .{ .id = .bounds_fail, .return_type = "void", .signature = "(i64, i64)", .always_emit = true, .llvm_attributes = "noreturn nounwind" },
+    .{ .id = .overflow_fail, .return_type = "void", .signature = "()", .always_emit = true, .llvm_attributes = "noreturn nounwind" },
+    .{ .id = .division_by_zero_fail, .return_type = "void", .signature = "()", .always_emit = true, .llvm_attributes = "noreturn nounwind" },
     .{ .id = .slice_swap, .return_type = "void", .signature = "(ptr, i64, i64, i64, ptr)" },
-    .{ .id = .capacity_fail, .return_type = "void", .signature = "(i64, i64)", .always_emit = true },
+    .{ .id = .capacity_fail, .return_type = "void", .signature = "(i64, i64)", .always_emit = true, .llvm_attributes = "noreturn nounwind" },
     .{ .id = .sequence_eq, .return_type = "i1", .signature = "(ptr, i64, ptr, i64, ptr)" },
     .{ .id = .sparse_eq, .return_type = "i1", .signature = "(ptr, ptr, i64, i64, ptr, ptr, i64, i64, ptr)" },
 };
@@ -225,8 +241,10 @@ pub const string_runtime_decls = [_]RuntimeDecl{
 };
 
 pub const infrastructure_runtime_decls = [_]RuntimeDecl{
-    .{ .id = .tracked_alloc, .return_type = "ptr", .signature = "(i64)", .always_emit = true },
-    .{ .id = .tracked_alloc_site, .return_type = "ptr", .signature = "(i64, ptr, i64, ptr)", .always_emit = true },
+    .{ .id = .tracked_alloc, .return_type = "ptr", .signature = "(i64)", .always_emit = true, .return_attributes = "noalias", .llvm_attributes = "allocsize(0) nounwind" },
+    .{ .id = .tracked_alloc_site, .return_type = "ptr", .signature = "(i64, ptr, i64, ptr)", .always_emit = true, .return_attributes = "noalias", .llvm_attributes = "allocsize(0) nounwind" },
+    .{ .id = .tracked_realloc, .return_type = "ptr", .signature = "(ptr, i64)", .always_emit = true, .llvm_attributes = "allocsize(1) nounwind" },
+    .{ .id = .tracked_realloc_site, .return_type = "ptr", .signature = "(ptr, i64, ptr, i64, ptr)", .always_emit = true, .llvm_attributes = "allocsize(1) nounwind" },
     .{ .id = .tracked_free, .return_type = "void", .signature = "(ptr)", .always_emit = true },
 };
 

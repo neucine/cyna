@@ -219,6 +219,49 @@ test "LIR lowers dense runtime-array capacity construction with reserve" {
     try std.testing.expect(std.mem.indexOf(u8, text, "dense_len") != null);
 }
 
+test "LIR moves owned values into dense storage after a checked handoff" {
+    const source =
+        \\fn main(): i32 {
+        \\    var source: [:]i32 = [7];
+        \\    var snapshots: [:][:]i32 = [];
+        \\    snapshots.push(source.clone());
+        \\    const named = source.clone();
+        \\    snapshots.push(named);
+        \\    return snapshots[0][0] + snapshots[1][0];
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_dense_owned_push.cy", source);
+    defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
+
+    try std.testing.expect(std.mem.count(u8, main_body, "dense_push_move") >= 2);
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, main_body, "dense_push %"));
+}
+
+test "LIR moves owned values into sparse storage after a checked handoff" {
+    const source =
+        \\fn main(): i32 {
+        \\    var source: [:]i32 = [7];
+        \\    var slots: [;][:]i32 = [; 2];
+        \\    slots.insert(0, source.clone());
+        \\    if slots[0] is value { return value[0]; }
+        \\    return 0;
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_sparse_owned_insert.cy", source);
+    defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..end];
+
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "sparse_insert_move") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "sparse_insert %") == null);
+}
+
 test "LIR lowers sparse storage construction with sparse runtime call" {
     const source =
         \\fn main(): i32 {

@@ -170,6 +170,7 @@ fn instUsesContainerRuntimeDecl(data: lir.InstData, name: []const u8) bool {
         .dense_new => false,
         .dense_copy => false,
         .dense_len => false,
+        .dense_capacity => false,
         .dense_clear => false,
         .dense_reserve => false,
         .dense_data => false,
@@ -220,6 +221,22 @@ pub fn moduleUsesAnyRuntimeCallNamed(module: lir.Module, reachability: ?Reachabi
     return false;
 }
 
+pub fn moduleUsesCheckedArithmetic(module: lir.Module, reachability: ?Reachability) bool {
+    for (module.functions, 0..) |function, index| {
+        if (!functionReachable(reachability, index)) continue;
+        for (function.blocks) |block| {
+            for (block.instructions) |inst| {
+                if (inst.data != .int_binop) continue;
+                switch (inst.data.int_binop.op) {
+                    .add, .sub, .mul, .div, .mod => return true,
+                    else => {},
+                }
+            }
+        }
+    }
+    return false;
+}
+
 pub fn moduleUsesAnyStdCallNamed(module: lir.Module, reachability: ?Reachability, decls: []const package_manifest.AbiDecl) bool {
     for (decls) |decl| {
         if (moduleUsesCallNamed(module, reachability, decl.name)) return true;
@@ -246,6 +263,7 @@ pub fn moduleArtifactDepsWithReachability(allocator: std.mem.Allocator, module: 
     if (moduleUsesStringCmp(module, reachability) or
         moduleUsesAnyRuntimeCallNamed(module, reachability, &symbols.string_runtime_decls) or
         moduleUsesAnyRuntimeCallNamed(module, reachability, &symbols.container_runtime_decls) or
+        moduleUsesCheckedArithmetic(module, reachability) or
         moduleUsesAnyCall(module, reachability, &symbols.runtime_support_symbols) or
         moduleUsesRuntimeBackedTypes(module, reachability))
     {
@@ -292,6 +310,7 @@ fn instDataNeedsRuntime(data: lir.InstData) bool {
         .dense_new,
         .dense_copy,
         .dense_len,
+        .dense_capacity,
         .dense_clear,
         .dense_reserve,
         .dense_data,

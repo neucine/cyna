@@ -547,6 +547,43 @@ test "optional payload capture preserves borrowed field precision" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "optional_payload_capture_preserves_borrowed_field_precision", "native_optional_payload_capture_preserves_borrowed_field_precision.cy", source, 42);
 }
 
+test "borrowed optional field tests presence without invalid IR" {
+    const source =
+        \\struct Cache { values: List<usize>; }
+        \\struct Holder { cache: ?Cache; }
+        \\
+        \\fn read(holder: &const Holder): usize {
+        \\    if &holder.cache is cached { return cached.values.len(); }
+        \\    return 0;
+        \\}
+        \\
+        \\fn absent(holder: &const Holder): bool {
+        \\    if &holder.cache is none { return true; }
+        \\    return false;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const missing = Holder { cache: none };
+        \\    if not absent(&missing) { return 1; }
+        \\    var values: List<usize> = list<usize>();
+        \\    values.push(5);
+        \\    values.push(6);
+        \\    const holder = Holder { cache: Cache { values: values } };
+        \\    if read(&holder) != 2 { return 2; }
+        \\    if read(&holder) != 2 { return 3; }
+        \\    const direct: ?Cache = Cache { values: [7, 8, 9] };
+        \\    if &direct is cached {
+        \\        if cached.values.len() != 3 { return 4; }
+        \\    } else {
+        \\        return 5;
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "borrowed_optional_field", "native_borrowed_optional_field.cy", source, 0);
+}
+
 test "error payload capture preserves borrowed field precision" {
     const source =
         \\struct Pair {

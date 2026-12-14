@@ -2883,17 +2883,20 @@ test "representative LLVM artifact remains stable" {
         \\
         \\declare void @llvm.trap()
         \\declare void @cyna_trace_release_abi(ptr, ptr)
-        \\declare void @cyna_rt_assert_fail()
-        \\declare void @cyna_rt_assertion_fail()
-        \\declare void @cyna_rt_bounds_fail(i64, i64)
-        \\declare void @cyna_rt_capacity_fail(i64, i64)
-        \\declare ptr @cyna_rt_tracked_alloc(i64)
-        \\declare ptr @cyna_rt_tracked_alloc_site(i64, ptr, i64, ptr)
+        \\declare void @cyna_rt_assert_fail() noreturn nounwind
+        \\declare void @cyna_rt_assertion_fail() noreturn nounwind
+        \\declare void @cyna_rt_bounds_fail(i64, i64) noreturn nounwind
+        \\declare void @cyna_rt_overflow_fail() noreturn nounwind
+        \\declare void @cyna_rt_division_by_zero_fail() noreturn nounwind
+        \\declare void @cyna_rt_capacity_fail(i64, i64) noreturn nounwind
+        \\declare noalias ptr @cyna_rt_tracked_alloc(i64) allocsize(0) nounwind
+        \\declare noalias ptr @cyna_rt_tracked_alloc_site(i64, ptr, i64, ptr) allocsize(0) nounwind
+        \\declare ptr @cyna_rt_tracked_realloc(ptr, i64) allocsize(1) nounwind
+        \\declare ptr @cyna_rt_tracked_realloc_site(ptr, i64, ptr, i64, ptr) allocsize(1) nounwind
         \\declare void @cyna_rt_tracked_free(ptr)
-        \\define i32 @main() !dbg !5 {
+        \\define i32 @main() nounwind !dbg !5 {
         \\bb0_bb0:
-        \\  call void asm sideeffect "", ""(), !dbg !6
-        \\  ret i32 42
+        \\  ret i32 42, !dbg !6
         \\}
         \\
         \\!llvm.dbg.cu = !{!0}

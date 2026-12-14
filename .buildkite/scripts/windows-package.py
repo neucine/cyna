@@ -15,6 +15,11 @@ version_match = re.search(r'const cyna_version = "([^"]+)"', (ROOT / "build.zig"
 if version_match is None:
     raise SystemExit("Cyna version is missing from build.zig")
 VERSION = version_match.group(1)
+bundle_match = re.search(r'\.id = "llvm",\s*\.version = "([^"]+)"', (ROOT / "src/build/model.zig").read_text(), re.S)
+if bundle_match is None:
+    raise SystemExit("LLVM bundle version is missing from model.zig")
+BUNDLE_VERSION = bundle_match.group(1)
+CLANG_MAJOR = BUNDLE_VERSION.split(".", 1)[0]
 SOURCE = ROOT
 INPUTS = ROOT / "dist/windows-inputs"
 STAGE = ROOT / "dist/distributions" / VERSION / HOST
@@ -102,12 +107,12 @@ def main() -> None:
     builtins = INPUTS / "support" / "compiler-rt"
     paths = []
     for archive in sorted(builtins.rglob("libclang_rt.builtins.a")):
-        rel = Path("lib/clang/22/lib") / archive.relative_to(builtins)
+        rel = Path(f"lib/clang/{CLANG_MAJOR}/lib") / archive.relative_to(builtins)
         copy_file(archive, llvm / rel)
         paths.append(rel.as_posix())
     tools = ("clang.exe", "llvm-ar.exe", "ld.lld.exe", "llvm-objcopy.exe")
     tool_keys = ("compiler", "archiver", "linker", "objcopy")
-    lines = ['id = "llvm"', 'version = "22.1.2"', 'family = "llvm"', f'host = "{HOST}"']
+    lines = ['id = "llvm"', f'version = "{BUNDLE_VERSION}"', 'family = "llvm"', f'host = "{HOST}"']
     for key, tool in zip(tool_keys, tools):
         path = llvm / "bin" / tool
         lines.extend((f'{key} = "bin/{tool}"', f'{key}_sha256 = "{digest(path)}"'))
@@ -126,7 +131,7 @@ def main() -> None:
     (STAGE / "BUILDINFO.txt").write_text(
         f"Cyna source commit: {subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()}\n"
         "zig-libs: a91b58271be94a4e402a856403fe0fa83add1709\n"
-        "LLVM: llvmorg-22.1.2 (official Windows x64 archive)\n",
+        f"LLVM: llvmorg-{BUNDLE_VERSION} (official Windows x64 archive)\n",
         encoding="utf-8",
     )
     archive = STAGE.parent / f"{HOST}.zip"

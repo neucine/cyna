@@ -41,6 +41,8 @@ pub fn earlyArtifactCacheIdentity(
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     hasher.update("cyna-early-artifact-v1\x00");
     plan.updateHash(&hasher);
+    hasher.update(if (target.lto) "lto-thin" else "no-lto");
+    hasher.update(if (target.single_module) "single-module" else "partitioned");
     var tools = try @import("../build/toolchain.zig").resolveDistributionToolsWithDiagnostics(allocator, target, diagnostic_context);
     defer tools.deinit(allocator);
     hasher.update(&tools.cache_identity);
@@ -321,9 +323,15 @@ fn compileModule(context: *ModuleWorkerContext, module_index: usize) ModuleResul
     defer lir_module.deinit(context.allocator);
 
     const module_deps = llvm_backend.moduleArtifactDepsForObject(context.allocator, lir_module);
+    const target_cpu = build_model.emissionTargetCpu(context.allocator, context.target) catch |err| {
+        return .{ .failure = .{ .err = err, .stage = .emit } };
+    };
+    defer if (target_cpu) |cpu| context.allocator.free(cpu);
     const llvm_ir = llvm_backend.emitModuleWithOptions(context.allocator, lir_module, .{
         .emit_all_functions = true,
         .partitioned = true,
+        .loop_vectorize = context.target.vectorize,
+        .target_cpu = target_cpu,
         .coff_comdat = if (context.target.target) |target_name|
             std.mem.indexOf(u8, target_name, "windows") != null or
                 (std.mem.eql(u8, target_name, "native") and @import("builtin").os.tag == .windows)

@@ -283,7 +283,12 @@ fn runTestRoot(
     // source-level main does not discover the test call edge.
     const artifact_deps = llvm_backend.moduleArtifactDepsForObject(allocator, lir_module);
     var emit_span = root_span.child(session, "emit.llvm", &.{});
-    const llvm_ir = llvm_backend.emitModule(allocator, lir_module) catch |err| {
+    const target_cpu = try build_model.emissionTargetCpu(allocator, target);
+    defer if (target_cpu) |cpu| allocator.free(cpu);
+    const llvm_ir = llvm_backend.emitModuleWithOptions(allocator, lir_module, .{
+        .loop_vectorize = target.vectorize,
+        .target_cpu = target_cpu,
+    }) catch |err| {
         try internal_error.emitFailure(diagnostic_context, root_path, .lir_to_llvm, err);
         return err;
     };
