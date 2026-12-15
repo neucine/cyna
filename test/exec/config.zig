@@ -56,7 +56,8 @@ fn appendConfigBulkFixture(allocator: std.mem.Allocator, out: *std.ArrayListUnma
     );
     index = 0;
     while (index < 256) : (index += 1) {
-        const access = try std.fmt.allocPrint(allocator,
+        const access = try std.fmt.allocPrint(
+            allocator,
             "        if s{d}.get() != {d} {{ return 10; }}\n" ++
                 "        s{d}.set({d});\n" ++
                 "        if s{d}.get() != {d} {{ return 13; }}\n",
