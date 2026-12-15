@@ -1,6 +1,7 @@
 #include "../../../src/runtime/cyna.h"
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,16 +12,26 @@ extern char **environ;
 #endif
 
 typedef struct {
-    uintptr_t raw;
-} CynaConfigArcHandle;
-
-extern CynaConfigArcHandle cyna_std_sync_arc_retain(CynaConfigArcHandle handle);
-extern int cyna_std_sync_arc_release(CynaConfigArcHandle handle);
-
-typedef struct {
     uint8_t is_some;
     CynaString value;
 } CynaOptionalString;
+
+typedef enum {
+    CYNA_CONFIG_BOOL = 0,
+    CYNA_CONFIG_I8,
+    CYNA_CONFIG_I16,
+    CYNA_CONFIG_I32,
+    CYNA_CONFIG_I64,
+    CYNA_CONFIG_ISIZE,
+    CYNA_CONFIG_U8,
+    CYNA_CONFIG_U16,
+    CYNA_CONFIG_U32,
+    CYNA_CONFIG_U64,
+    CYNA_CONFIG_USIZE,
+    CYNA_CONFIG_F32,
+    CYNA_CONFIG_F64,
+    CYNA_CONFIG_STRING,
+} CynaConfigKind;
 
 typedef struct ConfigEnvNode {
     char *key;
@@ -31,11 +42,29 @@ typedef struct ConfigEnvNode {
     struct ConfigEnvNode *next;
 } ConfigEnvNode;
 
+typedef union {
+    bool bool_value;
+    int8_t i8_value;
+    int16_t i16_value;
+    int32_t i32_value;
+    int64_t i64_value;
+    intptr_t isize_value;
+    uint8_t u8_value;
+    uint16_t u16_value;
+    uint32_t u32_value;
+    uint64_t u64_value;
+    uintptr_t usize_value;
+    float f32_value;
+    double f64_value;
+    CynaString string_value;
+} CynaConfigValue;
+
 typedef struct ConfigValueNode {
     char *key;
     size_t key_len;
-    uintptr_t raw;
     uint64_t hash;
+    int32_t kind;
+    CynaConfigValue value;
     struct ConfigValueNode *next;
 } ConfigValueNode;
 
@@ -82,6 +111,43 @@ static char *copy_bytes(const char *source, size_t length) {
     return copy;
 }
 
+static int scalar_kind(int32_t kind) {
+    return kind >= CYNA_CONFIG_BOOL && kind < CYNA_CONFIG_STRING;
+}
+
+static size_t scalar_size(int32_t kind) {
+    switch (kind) {
+        case CYNA_CONFIG_BOOL:
+            return sizeof(bool);
+        case CYNA_CONFIG_I8:
+            return sizeof(int8_t);
+        case CYNA_CONFIG_I16:
+            return sizeof(int16_t);
+        case CYNA_CONFIG_I32:
+            return sizeof(int32_t);
+        case CYNA_CONFIG_I64:
+            return sizeof(int64_t);
+        case CYNA_CONFIG_ISIZE:
+            return sizeof(intptr_t);
+        case CYNA_CONFIG_U8:
+            return sizeof(uint8_t);
+        case CYNA_CONFIG_U16:
+            return sizeof(uint16_t);
+        case CYNA_CONFIG_U32:
+            return sizeof(uint32_t);
+        case CYNA_CONFIG_U64:
+            return sizeof(uint64_t);
+        case CYNA_CONFIG_USIZE:
+            return sizeof(uintptr_t);
+        case CYNA_CONFIG_F32:
+            return sizeof(float);
+        case CYNA_CONFIG_F64:
+            return sizeof(double);
+        default:
+            return 0;
+    }
+}
+
 static void free_env_node(ConfigEnvNode *node) {
     free(node->key);
     free(node->value);
@@ -89,9 +155,8 @@ static void free_env_node(ConfigEnvNode *node) {
 }
 
 static void free_value_node(ConfigValueNode *node) {
-    if (node->raw != 0) {
-        const int ignored = cyna_std_sync_arc_release((CynaConfigArcHandle){ .raw = node->raw });
-        (void)ignored;
+    if (node->kind == CYNA_CONFIG_STRING) {
+        cyna_string_release(node->value.string_value);
     }
     free(node->key);
     free(node);
@@ -189,7 +254,12 @@ static int insert_value_node(ConfigValueTable *table, ConfigValueNode *node) {
     return 0;
 }
 
-static ConfigEnvNode *find_env_node(const ConfigEnvTable *table, const char *key, size_t key_len, uint64_t hash) {
+static ConfigEnvNode *find_env_node(
+    const ConfigEnvTable *table,
+    const char *key,
+    size_t key_len,
+    uint64_t hash
+) {
     if (table->bucket_count == 0) return NULL;
     const size_t index = (size_t)hash & (table->bucket_count - 1);
     for (ConfigEnvNode *node = table->buckets[index]; node != NULL; node = node->next) {
@@ -198,7 +268,12 @@ static ConfigEnvNode *find_env_node(const ConfigEnvTable *table, const char *key
     return NULL;
 }
 
-static ConfigValueNode *find_value_node(const ConfigValueTable *table, const char *key, size_t key_len, uint64_t hash) {
+static ConfigValueNode *find_value_node(
+    const ConfigValueTable *table,
+    const char *key,
+    size_t key_len,
+    uint64_t hash
+) {
     if (table->bucket_count == 0) return NULL;
     const size_t index = (size_t)hash & (table->bucket_count - 1);
     for (ConfigValueNode *node = table->buckets[index]; node != NULL; node = node->next) {
@@ -263,6 +338,25 @@ static int snapshot_environment(ConfigEnvTable *out) {
     return 0;
 }
 
+static ConfigValueNode *allocate_value_node(
+    CynaString key,
+    size_t key_length,
+    uint64_t hash,
+    int32_t kind
+) {
+    ConfigValueNode *node = (ConfigValueNode *)calloc(1, sizeof(ConfigValueNode));
+    if (node == NULL) return NULL;
+    node->key = copy_bytes(key.ptr, key_length);
+    if (node->key == NULL) {
+        free(node);
+        return NULL;
+    }
+    node->key_len = key_length;
+    node->hash = hash;
+    node->kind = kind;
+    return node;
+}
+
 uintptr_t cyna_std_config_session_begin(void) {
     ConfigSession *session = (ConfigSession *)calloc(1, sizeof(ConfigSession));
     if (session == NULL) return 0;
@@ -287,9 +381,14 @@ CynaOptionalString cyna_std_config_session_env(uintptr_t token, CynaString key) 
     };
 }
 
-int cyna_std_config_session_stage(uintptr_t token, CynaString key, uintptr_t raw) {
+int cyna_std_config_session_stage_scalar(
+    uintptr_t token,
+    CynaString key,
+    int32_t kind,
+    const void *raw
+) {
     ConfigSession *session = (ConfigSession *)(uintptr_t)token;
-    if (session == NULL || raw == 0) return 2;
+    if (session == NULL || raw == NULL || !scalar_kind(kind)) return 2;
     const int64_t key_length = cyna_string_logical_len(key);
     if (key_length <= 0) return 2;
     const uint64_t hash = hash_bytes(key.ptr, (size_t)key_length);
@@ -297,25 +396,34 @@ int cyna_std_config_session_stage(uintptr_t token, CynaString key, uintptr_t raw
         return 1;
     }
 
-    CynaConfigArcHandle retained = cyna_std_sync_arc_retain((CynaConfigArcHandle){ .raw = raw });
-    if (retained.raw == 0) return 2;
-    ConfigValueNode *node = (ConfigValueNode *)malloc(sizeof(ConfigValueNode));
-    if (node == NULL) {
-        const int ignored = cyna_std_sync_arc_release(retained);
-        (void)ignored;
+    ConfigValueNode *node = allocate_value_node(key, (size_t)key_length, hash, kind);
+    if (node == NULL) return 2;
+    memcpy(&node->value, raw, scalar_size(kind));
+    if (insert_value_node(&session->values, node) != 0) {
+        free_value_node(node);
         return 2;
     }
-    node->key = copy_bytes(key.ptr, (size_t)key_length);
-    if (node->key == NULL) {
-        free(node);
-        const int ignored = cyna_std_sync_arc_release(retained);
-        (void)ignored;
-        return 2;
+    return 0;
+}
+
+int cyna_std_config_session_stage_string(uintptr_t token, CynaString key, CynaString value) {
+    ConfigSession *session = (ConfigSession *)(uintptr_t)token;
+    if (session == NULL) return 2;
+    const int64_t key_length = cyna_string_logical_len(key);
+    if (key_length <= 0) return 2;
+    const uint64_t hash = hash_bytes(key.ptr, (size_t)key_length);
+    if (find_value_node(&session->values, key.ptr, (size_t)key_length, hash) != NULL) {
+        return 1;
     }
-    node->key_len = (size_t)key_length;
-    node->raw = retained.raw;
-    node->hash = hash;
-    node->next = NULL;
+
+    ConfigValueNode *node = allocate_value_node(
+        key,
+        (size_t)key_length,
+        hash,
+        CYNA_CONFIG_STRING
+    );
+    if (node == NULL) return 2;
+    node->value.string_value = cyna_string_share(value);
     if (insert_value_node(&session->values, node) != 0) {
         free_value_node(node);
         return 2;
@@ -348,60 +456,110 @@ void cyna_std_config_session_abort(uintptr_t token) {
     free(session);
 }
 
-int cyna_std_config_lookup(CynaString key, uintptr_t *out) {
-    if (out == NULL) return 2;
+int cyna_std_config_lookup_scalar(CynaString key, int32_t kind, void *out) {
+    if (out == NULL || !scalar_kind(kind)) return 2;
     const int64_t key_length = cyna_string_logical_len(key);
     if (key_length < 0) return 2;
     const uint64_t hash = hash_bytes(key.ptr, (size_t)key_length);
 
+    int status = 2;
     pthread_mutex_lock(&config_mutex);
-    if (!config_loaded) {
-        pthread_mutex_unlock(&config_mutex);
-        return 2;
+    if (config_loaded) {
+        const ConfigValueNode *node = find_value_node(
+            &active_values,
+            key.ptr,
+            (size_t)key_length,
+            hash
+        );
+        if (node == NULL) {
+            status = 1;
+        } else if (node->kind == kind) {
+            memcpy(out, &node->value, scalar_size(kind));
+            status = 0;
+        }
     }
-    const ConfigValueNode *node = find_value_node(&active_values, key.ptr, (size_t)key_length, hash);
-    if (node == NULL) {
-        pthread_mutex_unlock(&config_mutex);
-        return 1;
-    }
-    const CynaConfigArcHandle retained = cyna_std_sync_arc_retain((CynaConfigArcHandle){ .raw = node->raw });
-    *out = (uintptr_t)retained.raw;
     pthread_mutex_unlock(&config_mutex);
-    return retained.raw == 0 ? 2 : 0;
+    return status;
 }
 
-bool cyna_std_config_replace_value(CynaString key, uintptr_t raw) {
-    if (raw == 0) return 0;
+CynaOptionalString cyna_std_config_lookup_string(CynaString key) {
+    CynaOptionalString result = { .is_some = 0 };
     const int64_t key_length = cyna_string_logical_len(key);
-    if (key_length <= 0) return 0;
+    if (key_length < 0) return result;
     const uint64_t hash = hash_bytes(key.ptr, (size_t)key_length);
 
-    CynaConfigArcHandle replacement = cyna_std_sync_arc_retain((CynaConfigArcHandle){ .raw = raw });
-    if (replacement.raw == 0) return 0;
+    pthread_mutex_lock(&config_mutex);
+    if (config_loaded) {
+        const ConfigValueNode *node = find_value_node(
+            &active_values,
+            key.ptr,
+            (size_t)key_length,
+            hash
+        );
+        if (node != NULL && node->kind == CYNA_CONFIG_STRING) {
+            result.is_some = 1;
+            result.value = cyna_string_share(node->value.string_value);
+        }
+    }
+    pthread_mutex_unlock(&config_mutex);
+    return result;
+}
 
-    uintptr_t previous = 0;
+bool cyna_std_config_replace_scalar(CynaString key, int32_t kind, const void *raw) {
+    if (raw == NULL || !scalar_kind(kind)) return false;
+    const int64_t key_length = cyna_string_logical_len(key);
+    if (key_length <= 0) return false;
+    const uint64_t hash = hash_bytes(key.ptr, (size_t)key_length);
+    const size_t size = scalar_size(kind);
+
     int replaced = 0;
     pthread_mutex_lock(&config_mutex);
     if (config_loaded) {
-        ConfigValueNode *node = find_value_node(&active_values, key.ptr, (size_t)key_length, hash);
-        if (node != NULL) {
-            previous = node->raw;
-            node->raw = replacement.raw;
+        ConfigValueNode *node = find_value_node(
+            &active_values,
+            key.ptr,
+            (size_t)key_length,
+            hash
+        );
+        if (node != NULL && node->kind == kind) {
+            memcpy(&node->value, raw, size);
+            replaced = 1;
+        }
+    }
+    pthread_mutex_unlock(&config_mutex);
+    return replaced != 0;
+}
+
+bool cyna_std_config_replace_string(CynaString key, CynaString value) {
+    const int64_t key_length = cyna_string_logical_len(key);
+    if (key_length <= 0) return false;
+    const uint64_t hash = hash_bytes(key.ptr, (size_t)key_length);
+    const CynaString replacement = cyna_string_share(value);
+
+    CynaString previous = { 0 };
+    int replaced = 0;
+    pthread_mutex_lock(&config_mutex);
+    if (config_loaded) {
+        ConfigValueNode *node = find_value_node(
+            &active_values,
+            key.ptr,
+            (size_t)key_length,
+            hash
+        );
+        if (node != NULL && node->kind == CYNA_CONFIG_STRING) {
+            previous = node->value.string_value;
+            node->value.string_value = replacement;
             replaced = 1;
         }
     }
     pthread_mutex_unlock(&config_mutex);
 
     if (!replaced) {
-        const int ignored = cyna_std_sync_arc_release(replacement);
-        (void)ignored;
-        return 0;
+        cyna_string_release(replacement);
+        return false;
     }
-    if (previous != 0) {
-        const int ignored = cyna_std_sync_arc_release((CynaConfigArcHandle){ .raw = previous });
-        (void)ignored;
-    }
-    return 1;
+    cyna_string_release(previous);
+    return true;
 }
 
 CynaOptionalString cyna_std_config_raw_get(CynaString key) {

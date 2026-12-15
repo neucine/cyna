@@ -7,9 +7,9 @@ They provide the primitives needed by a Cyna port of Affon's compute adapter.
 
 Declare one `Setting<T>` for each application field. Each setting provides an
 environment name, a default value, an optional `key` when settings share an
-environment variable, and an optional `invalid_fallback`. `T` implements
-`FromString` to parse environment text and `Clone` so `get()` can return a
-copy. Use `get_shared()` when a read should not clone the cached value.
+environment variable, and an optional `invalid_fallback`. `T` must belong to the
+closed `ConfigValue` union: Boolean, integer and floating-point types, or
+`string`.
 
 Describe the complete schema in a function that adds each setting to the
 `Schema` builder, then call `std.config.load()` or `refresh()`. The library
@@ -20,10 +20,9 @@ not scan the schema or environment. Settings imported by other modules use the
 same process-wide cache.
 
 `Setting<T>.get()` is non-fallible after a successful load and reads the indexed
-cached value without touching the environment, then returns a copy made with
-`Clone`. `Setting<T>.get_shared()` is also non-fallible after loading and
-returns an `Arc<T>` that retains the cached value without cloning it. A shared
-handle keeps its original value valid across later `set()` and `refresh()`
+cached value without touching the environment. Scalars are copied directly;
+strings share their immutable backing storage without copying the bytes. A
+string returned by `get()` stays valid across later `set()` and `refresh()`
 calls. `Setting<T>.set()` replaces one indexed cached value without touching
 the environment. Use `std.process.setenv()` to change the real process
 environment, and `std.config.refresh()` to load that new environment into the

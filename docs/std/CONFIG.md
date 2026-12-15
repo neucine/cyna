@@ -77,38 +77,30 @@ schema or environment. A failed load leaves the previous cache unchanged.
 - `refresh()` explicitly reloads from the current process environment. It also
   discards values changed with `set()`.
 - `Setting.get()` is non-fallible after a successful load. It looks up the
-  cached value without reading the environment or parsing text, then returns a
-  copy made with `Clone`. For scalar types that copy is a machine value; for an
-  owned type such as `string`, it allocates a fresh value.
-- `Setting.get_shared()` is also non-fallible after loading and returns an
-  `Arc<T>` without copying the cached value. The handle retains the exact value
-  it was obtained from, so later `set()` or `refresh()` calls do not change or
-  free that value while the handle is alive.
-- Calling `get()` or `get_shared()` before a successful load, or for a setting
-  not in the loaded schema, is a programmer error and stops the program.
+  cached value without reading the environment or parsing text. Scalar values
+  are copied directly. A `string` read shares the immutable backing storage;
+  it does not copy the string bytes.
+- A string returned by `get()` remains valid after later `set()` or `refresh()`
+  calls. The caller owns one reference to its backing storage, separately from
+  the cache entry.
+- Calling `get()` before a successful load, or for a setting not in the loaded
+  schema, is a programmer error and stops the program.
 - `Setting.set(value)` changes only the cached value. It performs no operating
   system call, replaces only one indexed entry, and does not change the process
-  environment. Use `std.process.setenv()` when the real process environment
-  must change.
+  environment. Scalar replacement updates the stored value in place. String
+  replacement shares the new immutable value and releases the cache's previous
+  reference. Use `std.process.setenv()` when the real process environment must
+  change.
 - `get(key)` returns the raw text from the last loaded environment snapshot,
   or `none`. It shares that snapshot with typed settings and does not read the
   current process environment.
 
-The cache's lookup and replacement operations are mutex-protected.
-`get_shared()` avoids generic `Clone`, so it is the preferred way to share a
-cached value with code that accepts `Arc<T>`. `get()` still calls `T.clone()`,
-so its safety outside the main thread depends on that `Clone` implementation
-being safe for the intended sharing.
-
-## Reading without copying
-
-`get_shared()` returns a `std.own.Arc<T>` that owns one reference to the cached
-value. Use `borrow()` for a borrowed `&const T` while the handle is alive, or
-use the `Arc` callbacks to inspect it. The handle is independent of the cache
-slot: after `name.set(new_value)` or a `refresh()`, an earlier handle still
-reads the value it was taken from and releases it when dropped. This makes
-`get_shared()` useful for large settings and for code that needs the old value
-to remain valid across a configuration change.
+The cache's lookup and replacement operations are mutex-protected. Scalar
+reads and writes do not allocate. String reads and writes only adjust the
+string's shared reference count; they do not copy the bytes or allocate a
+per-setting box. A setting value is read and copied or shared because Cyna
+strings are immutable shared values, not because of an extra shared-value
+wrapper.
 
 ## Resolution and errors
 
@@ -121,21 +113,22 @@ When a setting is loaded:
 | Invalid, no fallback | `load()` fails with `ConfigError.invalid_value` |
 | Invalid, fallback set | `invalid_fallback` value |
 
-`FromString` errors become `ConfigError.invalid_value`. A fallback applies only
-to an invalid value. It never hides a missing schema entry, a duplicate
-setting, or a failure to read the environment.
+Parsing errors from the built-in `FromString` implementations become
+`ConfigError.invalid_value`. A fallback applies only to an invalid value. It
+never hides a missing schema entry, a duplicate setting, or a failure to read
+the environment.
 
 `ConfigError` has three cases:
 
 | Error | Meaning |
 | --- | --- |
-| `invalid_value` | `T.from_string` rejected an environment value. |
+| `invalid_value` | The built-in parser for `T` rejected an environment value. |
 | `environment` | The environment snapshot could not be created. |
 | `duplicate_setting` | Two settings in the schema have the same identity. |
 
 ## Schema values
 
-`Setting<T: FromString & Clone>` has public schema fields:
+`Setting<T: ConfigValue>` has public schema fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -144,9 +137,19 @@ setting, or a failure to read the environment.
 | `default_value` | `T` | Value used when the variable is absent. |
 | `invalid_fallback` | `?T` | Optional value used when parsing fails. Defaults to `none`. |
 
-`T` needs `FromString` to parse environment text and `Clone` because `get()`
-returns a copy of the cached value. The prelude provides both for integer and
-floating-point types, `bool`, `string`, and `char`.
+`ConfigValue` is a closed union containing the types intended for process
+settings:
+
+```cyna
+pub union ConfigValue =
+    bool | i8 | i16 | i32 | i64 | isize |
+    u8 | u16 | u32 | u64 | usize | f32 | f64 | string;
+```
+
+Each alternative has a built-in `FromString` implementation. Structs, arrays,
+collections, and user-defined types do not conform to `ConfigValue`, so using
+one in `Setting<T>` is a compile-time error. Primitive values are stored
+directly. A string uses Cyna's normal immutable shared backing.
 
 Settings are normally top-level `const` declarations. Their default and
 fallback values must therefore be valid static global initializers. Use a
@@ -192,8 +195,7 @@ schema.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `get` | `fn get(self: &const Setting<T>): T` | Returns a copy of the cached value. |
-| `get_shared` | `fn get_shared(self: &const Setting<T>): Arc<T>` | Retains and returns the cached value without copying it. |
+| `get` | `fn get(self: &const Setting<T>): T` | Copies a scalar or shares the cached string value. |
 | `set` | `fn set(self: &const Setting<T>, value: T): void` | Replaces the cached value without changing the environment. |
 
 ## Environment updates
@@ -214,9 +216,9 @@ settings.refresh_settings() catch (problem) {
 // settings.workers.get() now returns 9.
 ```
 
-`refresh()` overwrites earlier in-memory changes made with `set()`.
-An `Arc<T>` previously obtained with `get_shared()` continues to refer to its
-original value after either operation.
+`refresh()` overwrites earlier in-memory changes made with `set()`. A string
+previously obtained with `get()` continues to refer to its original immutable
+backing after either operation.
 
 See [`examples/config_settings.cy`](../../examples/config_settings.cy) for a
 runnable example.

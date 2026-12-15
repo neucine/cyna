@@ -3357,7 +3357,7 @@ Typed process-wide configuration with an environment snapshot.
 #### `Setting`
 
 ```cyna
-pub struct Setting<T: FromString & Clone>
+pub struct Setting<T: ConfigValue>
 ```
 
 **Fields**
@@ -3368,12 +3368,6 @@ pub struct Setting<T: FromString & Clone>
 - `pub invalid_fallback: ?T`
 
 **Methods**
-
-##### `Setting.get_shared`
-
-```cyna
-fn get_shared(self: &const Setting<T>): Arc<T>
-```
 
 ##### `Setting.get`
 
@@ -3398,7 +3392,7 @@ pub struct Schema
 ##### `Schema.add`
 
 ```cyna
-fn add<T: FromString & Clone>(self: &const Schema, setting: &const Setting<T>): void ! ConfigError
+fn add<T: ConfigValue>(self: &const Schema, setting: &const Setting<T>): void ! ConfigError
 ```
 
 #### `ConfigError`
@@ -3410,6 +3404,12 @@ pub enum ConfigError: i32
 - `invalid_value = 0`
 - `environment`
 - `duplicate_setting`
+
+#### `ConfigValue`
+
+```cyna
+pub union ConfigValue = bool | i8 | i16 | i32 | i64 | isize | u8 | u16 | u32 | u64 | usize | f32 | f64 | string;
+```
 
 ### Functions
 
