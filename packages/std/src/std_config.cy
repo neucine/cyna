@@ -31,7 +31,7 @@ pub struct Setting<T: FromString & Clone> {
         if status != 0 or raw == 0 {
             panic("std.config setting is missing from the loaded schema");
         }
-        return Arc<T>.from_raw(raw);
+        return Arc<T> .from_raw(raw);
     }
 
     pub fn get(self: &const Setting<T>): T {
@@ -40,7 +40,7 @@ pub struct Setting<T: FromString & Clone> {
     }
 
     pub fn set(self: &const Setting<T>, value: T): void {
-        const boxed = Arc<T>.init(value);
+        const boxed = Arc<T> .init(value);
         if not replace_value(self.identity(), boxed.raw()) {
             panic("std.config setting has not been loaded");
         }
@@ -54,7 +54,7 @@ pub struct Schema {
     pub fn add<T: FromString & Clone>(self: &const Schema, setting: &const Setting<T>): void ! ConfigError {
         const raw_text = session_env(self.token, setting.env_name);
         const value = resolve_setting<T>(setting, raw_text)!;
-        const boxed = Arc<T>.init(value);
+        const boxed = Arc<T> .init(value);
         const status = session_stage(self.token, setting.identity(), boxed.raw());
         if status == 1 {
             throw ConfigError.duplicate_setting;

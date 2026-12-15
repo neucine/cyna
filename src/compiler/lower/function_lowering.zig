@@ -883,8 +883,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
             else => {},
         }
         break :blk place.ptr_value;
-    }
-    else blk: {
+    } else blk: {
         const source_local = try self.defineLocal("__iter_source", iterable_ty);
         const source_value = try self.lowerExpr(for_stmt.iterable);
         try @TypeOf(self.*).captureExprValueInto(self, source_local.ptr_value, for_stmt.iterable, source_value, iterable_ty);

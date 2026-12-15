@@ -3238,7 +3238,64 @@ space, and embedded-style code. They should not be the everyday growable
 collection.
 
 `[N]T [ ... ]` is explicit fixed-array construction. A fixed array consumes
-positional elements. Empty brackets default-initialize all elements.
+positional elements. Empty brackets construct every element from the prelude
+`Default` protocol:
+
+```cyna
+var zeros = [4]i32 [];
+var empty_text = [3]string [];
+```
+
+The element type must implement `Default`:
+
+```cyna
+protocol Default {
+    fn default(): Self;
+}
+```
+
+The prelude provides `Default` for integer and floating-point types, `bool`,
+`char`, and `string`. Their defaults are zero, `false`, the zero scalar, and the
+empty string. Optional values default to `none`. A fixed array defaults when its
+element type defaults; each element is constructed from that element default.
+
+Nominal structs do not receive an implicit `Default`. A struct must declare
+one:
+
+```cyna
+struct User {
+    age: i32;
+    name: string;
+}
+
+impl User: Default {
+    fn default(): User {
+        return User { age: 0, name: "" };
+    }
+}
+
+var users: [2]User = [];
+```
+
+The `default()` call is what builds each element. Struct field defaults are not
+applied implicitly by `[]`.
+
+Conditional impl families work the same way. `[N]Box<T> = []` specializes the
+impl's `default()` method for its concrete type arguments.
+
+An enum has a default only when one of its declared cases has discriminant
+value `0`; that case is the default, and `Op.default()` returns it. An enum
+without a zero case does not conform to `Default`, so it cannot be used in an
+empty fixed-array construction.
+
+For element types whose default is all zero bytes, the compiler zeroes the
+whole array as a block. Other element types are constructed one slot at a time
+in place.
+
+At top level, a fixed array can use `[]` only when its default is known at
+compile time: primitives, strings, optionals, and zero-case enums. A `Default`
+implementation with a runtime body is not allowed in a top-level initializer.
+Construct that value inside a function instead.
 
 ```cyna
 var a = [4]i32 [1, 2, 3, 4];
@@ -3635,7 +3692,7 @@ Accepted forms by type:
 ```text
 Struct          T { field: value, ... }         or contextual { field: value, ... }
 Fixed array     [N]T [a, b, c]                  or contextual [a, b, c]
-Fixed array     [N]T []                         or contextual []      (default-initialize all N elements)
+Fixed array     [N]T []                         or contextual []      (Default-construct all N elements)
 Dense storage   [:]T [a, b, c]                  or contextual [a, b, c]
 Dense storage   [:]T []                         or contextual []      (empty dense storage)
 Dense storage   [: n] [a, b, c]                 explicit capacity plus initialized prefix
@@ -5588,6 +5645,36 @@ Concrete calls such as `u64.from_string("42")` are valid when exactly one
 accessible protocol method named `from_string` accepts the call. The qualified
 form `u64::FromString.from_string("42")` selects a specific protocol when more
 than one applies.
+
+The prelude also defines `Default` for values that have a well-defined starting
+value:
+
+```cyna
+protocol Default {
+    fn default(): Self;
+}
+```
+
+The prelude implements it for the built-in numeric types, `bool`, `char`, and
+`string`. A nominal type opts in with an ordinary source impl. Dense storage
+does not gain a default element; `[]` there still means empty storage.
+
+Generic code can use the bound directly:
+
+```cyna
+fn make<T: Default>(): T {
+    return T.default();
+}
+
+fn main(): i32 {
+    const zeros: [4]i32 = make<[4]i32>();
+    const absent: ?i32 = make<?i32>();
+    if absent == none {
+        return zeros[3];
+    }
+    return 1;
+}
+```
 
 `std.parse` provides the generic entry point:
 

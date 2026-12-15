@@ -11,7 +11,8 @@ fn appendConfigBulkFixture(allocator: std.mem.Allocator, out: *std.ArrayListUnma
     );
     var index: usize = 0;
     while (index < 256) : (index += 1) {
-        const declaration = try std.fmt.allocPrint(allocator,
+        const declaration = try std.fmt.allocPrint(
+            allocator,
             "const s{d}: Setting<usize> = {{ env_name: \"CYNA_CONFIG_BULK_{d}\", default_value: {d} }};\n",
             .{ index, index, index },
         );
