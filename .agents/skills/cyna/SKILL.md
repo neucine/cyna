@@ -93,6 +93,10 @@ in their own project backlogs.
   This is a projected binding, not an ownership transfer. Keep `&` when an
   alias is needed, such as a borrowed parameter; do not apply this rule to
   indexed elements, alias roots, temporaries, or checked payloads.
+- Treat `string` as an immutable shared value, not a uniquely owned buffer.
+  Ordinary binding, passing, returning, and insertion share its backing safely.
+  Call `.clone()` only when the code explicitly needs independent backing; do
+  not add defensive clones in getters, forwarding functions, or value caches.
 - Use `T!E` only as a function return form for typed failures; handle it with
   `try` or `catch`. Use `?T` for absence and explicit cleanup APIs with `defer`
   for external handles. Do not store the catch-scoped failure view or spell a
