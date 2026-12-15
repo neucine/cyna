@@ -41,6 +41,11 @@ completes fixed-array defaults through the `Default` protocol.
   callback-free fast path.
 - Release verification retries cyna.dev until the new version is live, and the
   build tool derives installed LLVM paths from the pinned bundle version.
+- `aarch64-none-elf` builds now use strict alignment, so LLVM cannot introduce
+  unaligned multi-byte accesses in early bare-metal code.
+- Assigning to a struct field now writes directly to that field instead of
+  copying and rewriting the whole value. This keeps large state updates from
+  overflowing small stacks.
 
 ## Upgrade notes
 

@@ -1580,7 +1580,7 @@ test "LLVM emits raw pointer writes inside unchecked" {
 
     try std.testing.expect(std.mem.indexOf(u8, text, "store { i32 } %") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "getelementptr inbounds { i32 }, ptr %") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "insertvalue { i32 } undef, i32 42, 0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "store i32 42, ptr %") != null);
 }
 
 test "LLVM emits volatile raw pointer loads and stores" {
@@ -1602,7 +1602,8 @@ test "LLVM emits volatile raw pointer loads and stores" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "store volatile { i32 } %") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "load volatile { i32 }, ptr %") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "store volatile i32 42, ptr %") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "load volatile i32, ptr %") != null);
 }
 
 test "LLVM emits integer to volatile raw pointer reinterpretation" {

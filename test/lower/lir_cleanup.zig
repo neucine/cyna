@@ -347,6 +347,29 @@ test "LIR drops old owned value before local reassignment" {
     try std.testing.expect(std.mem.indexOf(u8, text, "auto_drop values at return (") != null);
 }
 
+test "LIR drops an old owned projected field before direct reassignment" {
+    const source =
+        \\struct Bucket {
+        \\    values: List<i32>;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var bucket = Bucket { values: list_from<i32>([:]i32 [1]) };
+        \\    bucket.values = list_from<i32>([:]i32 [2]);
+        \\    return 42;
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_field_assign_drop_list.cy", source);
+    defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main") orelse return error.MissingMain;
+    const next_fn = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..next_fn];
+
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "field_ptr") != null);
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "dense_drop") != null);
+}
+
 test "LIR drops old union payload before local reassignment" {
     const source =
         \\struct User {
