@@ -1431,7 +1431,7 @@ fn appendTargetFlags(
             if (build_model.isFreestandingTarget(target.target)) {
                 try argv.append(allocator, try allocator.dupe(u8, "-ffreestanding"));
                 try appendFreestandingTargetCodeModelFlag(allocator, argv, normalized orelse target.target.?);
-                try appendFreestandingTargetRegisterFlags(allocator, argv, normalized orelse target.target.?);
+                try appendFreestandingTargetCodegenFlags(allocator, argv, normalized orelse target.target.?);
             }
             return;
         }
@@ -1445,7 +1445,7 @@ fn appendTargetFlags(
     if (build_model.isFreestandingTarget(target.target)) {
         try argv.append(allocator, try allocator.dupe(u8, "-ffreestanding"));
         try appendFreestandingTargetCodeModelFlag(allocator, argv, normalized orelse target.target.?);
-        try appendFreestandingTargetRegisterFlags(allocator, argv, normalized orelse target.target.?);
+        try appendFreestandingTargetCodegenFlags(allocator, argv, normalized orelse target.target.?);
     }
 }
 
@@ -1474,13 +1474,14 @@ fn appendFreestandingTargetCodeModelFlag(
     }
 }
 
-fn appendFreestandingTargetRegisterFlags(
+fn appendFreestandingTargetCodegenFlags(
     allocator: std.mem.Allocator,
     argv: *std.ArrayListUnmanaged([]const u8),
     normalized_target: []const u8,
 ) !void {
     if (std.mem.eql(u8, normalized_target, "aarch64-none-elf")) {
         try argv.append(allocator, try allocator.dupe(u8, "-mgeneral-regs-only"));
+        try argv.append(allocator, try allocator.dupe(u8, "-mstrict-align"));
     }
 }
 
@@ -1557,6 +1558,7 @@ fn isAllocatedCompileFlag(arg: []const u8) bool {
         std.mem.eql(u8, arg, "-isysroot") or
         std.mem.eql(u8, arg, "-ffreestanding") or
         std.mem.eql(u8, arg, "-mgeneral-regs-only") or
+        std.mem.eql(u8, arg, "-mstrict-align") or
         std.mem.eql(u8, arg, "-nostdlib") or
         std.mem.startsWith(u8, arg, "-fuse-ld=") or
         std.mem.startsWith(u8, arg, "-Wl,-syslibroot,");
@@ -2572,6 +2574,7 @@ fn freeOwnedLinkerFlags(allocator: std.mem.Allocator, argv: []const []const u8) 
             is_isysroot or
             std.mem.eql(u8, arg, "-ffreestanding") or
             std.mem.eql(u8, arg, "-mgeneral-regs-only") or
+            std.mem.eql(u8, arg, "-mstrict-align") or
             std.mem.eql(u8, arg, "-nostdlib") or
             std.mem.startsWith(u8, arg, "-fuse-ld=") or
             std.mem.startsWith(u8, arg, "-Wl,") or
@@ -3174,7 +3177,7 @@ test "append target flags applies the generic ARM atomic baseline" {
     try std.testing.expectEqualStrings("-ffreestanding", argv.items[2]);
 }
 
-test "append target flags disables AArch64 freestanding SIMD register allocation" {
+test "append target flags gives AArch64 freestanding builds safe code generation" {
     var argv: std.ArrayListUnmanaged([]const u8) = .empty;
     defer argv.deinit(std.testing.allocator);
 
@@ -3193,10 +3196,11 @@ test "append target flags disables AArch64 freestanding SIMD register allocation
         freeOwnedCompileFlags(std.testing.allocator, argv.items);
     }
 
-    try std.testing.expectEqual(@as(usize, 3), argv.items.len);
+    try std.testing.expectEqual(@as(usize, 4), argv.items.len);
     try std.testing.expectEqualStrings("--target=aarch64-none-elf", argv.items[0]);
     try std.testing.expectEqualStrings("-ffreestanding", argv.items[1]);
     try std.testing.expectEqualStrings("-mgeneral-regs-only", argv.items[2]);
+    try std.testing.expectEqualStrings("-mstrict-align", argv.items[3]);
 }
 
 test "AArch64 freestanding runtime excludes floating point ABI entry points" {

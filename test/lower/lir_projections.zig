@@ -40,6 +40,67 @@ test "LIR projected locals reuse owner field storage and cleanup" {
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, main_body, "  projected items\n"));
 }
 
+test "LIR field assignment writes only the projected field" {
+    const source =
+        \\struct Inner {
+        \\    value: i32;
+        \\}
+        \\
+        \\struct Outer {
+        \\    inner: Inner;
+        \\    marker: i32;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var outer = Outer {
+        \\        inner: Inner { value: 1 },
+        \\        marker: 2,
+        \\    };
+        \\    outer.inner.value = 42;
+        \\    return outer.inner.value;
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_field_assignment_projection.cy", source);
+    defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main") orelse return error.MissingMain;
+    const next_fn = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..next_fn];
+
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, main_body, "make_struct("));
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "field_ptr") != null);
+}
+
+test "LIR raw pointer field assignment writes through the projected field" {
+    const source =
+        \\struct Inner {
+        \\    value: i32;
+        \\}
+        \\
+        \\struct Outer {
+        \\    inner: Inner;
+        \\    marker: i32;
+        \\}
+        \\
+        \\fn set(pointer: *Outer, value: i32): void {
+        \\    unchecked {
+        \\        (*pointer).inner.value = value;
+        \\    }
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_raw_field_assignment_projection.cy", source);
+    defer std.testing.allocator.free(text);
+    const set_name_at = std.mem.indexOf(u8, text, "_set(") orelse return error.MissingSet;
+    const set_at = std.mem.lastIndexOf(u8, text[0..set_name_at], "fn ") orelse return error.MissingSet;
+    const next_fn = std.mem.indexOfPos(u8, text, set_at + 1, "\nfn ") orelse text.len;
+    const set_body = text[set_at..next_fn];
+
+    try std.testing.expect(std.mem.indexOf(u8, set_body, "make_struct(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, set_body, "field_ptr") != null);
+    try std.testing.expect(std.mem.indexOf(u8, set_body, "store %") != null);
+}
+
 test "LIR lowers optional local take into load clear and return" {
     const source =
         \\fn main(): i32 {

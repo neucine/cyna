@@ -21,7 +21,10 @@ pub fn lowerFieldExpr(self: anytype, field: sir.FieldAccess) LowerError!lir.Valu
             .struct_name = field.struct_name,
             .field = field.field,
         });
-        return self.emit(.{ .load = place.ptr_value }, place.ty);
+        return self.emit(if (exprPlaceAccessesVolatile(field.object))
+            .{ .volatile_load = place.ptr_value }
+        else
+            .{ .load = place.ptr_value }, place.ty);
     }
 
     const object = try self.lowerExpr(field.object);
@@ -33,7 +36,10 @@ pub fn lowerFieldExpr(self: anytype, field: sir.FieldAccess) LowerError!lir.Valu
                     .ptr = object,
                     .field_index = field_index,
                 } }, field_ptr_ty);
-                break :blk try self.emit(.{ .load = field_ptr }, field_ty);
+                break :blk try self.emit(if (exprPlaceAccessesVolatile(field.object))
+                    .{ .volatile_load = field_ptr }
+                else
+                    .{ .load = field_ptr }, field_ty);
             },
             else => error.LowerInvariantViolation,
         },
@@ -521,6 +527,17 @@ pub fn exprIsPlace(self: anytype, expr: *sir.Expr) LowerError!bool {
     return (try self.mb.exprMetadata(expr)).semantics.category == .place;
 }
 
+fn exprPlaceAccessesVolatile(expr: *sir.Expr) bool {
+    return switch (expr.*) {
+        .raw_deref => |deref| deref.is_volatile,
+        .ref_raw_deref => |deref| deref.is_volatile,
+        .field => |field| exprPlaceAccessesVolatile(field.object),
+        .tuple_field => |field| exprPlaceAccessesVolatile(field.object),
+        .index => |index| exprPlaceAccessesVolatile(index.object),
+        else => false,
+    };
+}
+
 pub fn exprIsAddressableProjectionSource(self: anytype, expr: *sir.Expr) LowerError!bool {
     const semantics = (try self.mb.exprMetadata(expr)).semantics;
     return semantics.category == .place or semantics.projected_read;
@@ -838,32 +855,14 @@ pub fn lowerDerefFieldAssignStmt(self: anytype, assign: sir.DerefFieldAssign) Lo
         .pointer => |pointee| pointee,
         else => return error.LowerInvariantViolation,
     };
-    if (assign.steps.len == 0) return error.LowerInvariantViolation;
-    const root_decl_id = assign.steps[0].struct_decl_id orelse return LowerError.InvalidIdentity;
-    if (!@TypeOf(self.*).typeIdsEqual(self, struct_ty, try self.mb.lowerStructTypeById(root_decl_id))) return LowerError.InvalidIdentity;
-    const final_step = assign.steps[assign.steps.len - 1];
-    const field_ty = try self.structFieldTypeResolved(final_step.struct_decl_id, final_step.struct_name, final_step.field);
-    const value = try @TypeOf(self.*).lowerExprForTarget(self, assign.value, field_ty);
-    const old_value = try self.emit(if (assign.is_volatile)
-        .{ .volatile_load = ptr_value }
-    else
-        .{ .load = ptr_value }, struct_ty);
-    const replacement = try @TypeOf(self.*).prepareCapturedExprValue(self, assign.value, value, field_ty);
-    const rebuilt = try @TypeOf(self.*).rebuildStructValueWithFieldPath(self, old_value, struct_ty, assign.steps, 0, replacement);
-    if (try @TypeOf(self.*).typeNeedsDrop(self, field_ty)) {
-        const old_field = try @TypeOf(self.*).extractStructFieldPathValue(self, old_value, struct_ty, assign.steps, 0);
-        try @TypeOf(self.*).emitDropValue(self, old_field, field_ty);
-    }
-    try self.emitVoid(if (assign.is_volatile)
-        .{ .volatile_store = .{
-            .ptr = ptr_value,
-            .value = rebuilt,
-        } }
-    else
-        .{ .store = .{
-            .ptr = ptr_value,
-            .value = rebuilt,
-        } });
+    try lowerStructFieldAssignToPlace(
+        self,
+        .{ .ptr_value = ptr_value, .ty = struct_ty },
+        assign.steps,
+        assign.value,
+        null,
+        assign.is_volatile,
+    );
 }
 
 pub fn lowerFieldAssignStmt(self: anytype, assign: sir.FieldAssign) LowerError!void {
@@ -889,34 +888,116 @@ pub fn lowerFieldAssignStmt(self: anytype, assign: sir.FieldAssign) LowerError!v
         };
     };
 
-    const root_decl_id = assign.steps[0].struct_decl_id orelse return LowerError.InvalidIdentity;
-    if (!@TypeOf(self.*).typeIdsEqual(self, root.ty, try self.mb.lowerStructTypeById(root_decl_id))) return LowerError.InvalidIdentity;
+    try lowerStructFieldAssignToPlace(
+        self,
+        root,
+        assign.steps,
+        assign.value,
+        assign.capture,
+        false,
+    );
+}
 
-    const final_step = assign.steps[assign.steps.len - 1];
-    const field_ty = try self.structFieldTypeResolved(final_step.struct_decl_id, final_step.struct_name, final_step.field);
-    const value = try @TypeOf(self.*).lowerExprForTarget(self, assign.value, field_ty);
-    const old_value = try self.emit(.{ .load = root.ptr_value }, root.ty);
-    const replacement = try @TypeOf(self.*).prepareCapturedExprValue(self, assign.value, value, field_ty);
-    const rebuilt = try @TypeOf(self.*).rebuildStructValueWithFieldPath(self, old_value, root.ty, assign.steps, 0, replacement);
-    if (assign.capture) |capture| {
-        const old_field = try @TypeOf(self.*).extractStructFieldPathValue(self, old_value, root.ty, assign.steps, 0);
-        try self.emitVoid(.{ .store = .{ .ptr = root.ptr_value, .value = rebuilt } });
-        const slot = try self.defineLocal(capture.name, field_ty);
-        try self.emitVoid(.{ .store = .{ .ptr = slot.ptr_value, .value = old_field } });
+fn lowerStructFieldAssignToPlace(
+    self: anytype,
+    root: PlacePointer,
+    steps: []const sir.StructFieldPathStep,
+    value_expr: *sir.Expr,
+    capture: ?sir.AssignmentCapture,
+    is_volatile: bool,
+) LowerError!void {
+    if (steps.len == 0) return error.LowerInvariantViolation;
+
+    var packed_path = false;
+    for (steps) |step| {
+        if (try @TypeOf(self.*).structIsPackedResolved(self, step.struct_decl_id, step.struct_name)) {
+            packed_path = true;
+            break;
+        }
+    }
+
+    if (packed_path) {
+        const final_step = steps[steps.len - 1];
+        const field_ty = try self.structFieldTypeResolved(final_step.struct_decl_id, final_step.struct_name, final_step.field);
+        const value = try @TypeOf(self.*).lowerExprForTarget(self, value_expr, field_ty);
+        const old_value = try self.emit(if (is_volatile)
+            .{ .volatile_load = root.ptr_value }
+        else
+            .{ .load = root.ptr_value }, root.ty);
+        const replacement = try @TypeOf(self.*).prepareCapturedExprValue(self, value_expr, value, field_ty);
+        const rebuilt = try @TypeOf(self.*).rebuildStructValueWithFieldPath(self, old_value, root.ty, steps, 0, replacement);
+        if (capture) |captured| {
+            const old_field = try @TypeOf(self.*).extractStructFieldPathValue(self, old_value, root.ty, steps, 0);
+            try self.emitVoid(if (is_volatile)
+                .{ .volatile_store = .{ .ptr = root.ptr_value, .value = rebuilt } }
+            else
+                .{ .store = .{ .ptr = root.ptr_value, .value = rebuilt } });
+            const slot = try self.defineLocal(captured.name, field_ty);
+            try self.emitVoid(.{ .store = .{ .ptr = slot.ptr_value, .value = old_field } });
+            self.markCleanupActive(slot);
+        } else if (try @TypeOf(self.*).typeNeedsDrop(self, field_ty)) {
+            const old_field = try @TypeOf(self.*).extractStructFieldPathValue(self, old_value, root.ty, steps, 0);
+            try @TypeOf(self.*).emitDropValue(self, old_field, field_ty);
+            try self.emitVoid(if (is_volatile)
+                .{ .volatile_store = .{ .ptr = root.ptr_value, .value = rebuilt } }
+            else
+                .{ .store = .{ .ptr = root.ptr_value, .value = rebuilt } });
+        } else {
+            try self.emitVoid(if (is_volatile)
+                .{ .volatile_store = .{ .ptr = root.ptr_value, .value = rebuilt } }
+            else
+                .{ .store = .{ .ptr = root.ptr_value, .value = rebuilt } });
+        }
+        return;
+    }
+
+    const place = try lowerStructFieldPathPlacePointer(self, root, steps);
+    const field_ty = place.ty;
+    const value = try @TypeOf(self.*).lowerExprForTarget(self, value_expr, field_ty);
+    const replacement = try @TypeOf(self.*).prepareCapturedExprValue(self, value_expr, value, field_ty);
+
+    if (capture) |captured| {
+        const old_value = try self.emit(if (is_volatile)
+            .{ .volatile_load = place.ptr_value }
+        else
+            .{ .load = place.ptr_value }, field_ty);
+        try self.emitVoid(if (is_volatile)
+            .{ .volatile_store = .{ .ptr = place.ptr_value, .value = replacement } }
+        else
+            .{ .store = .{ .ptr = place.ptr_value, .value = replacement } });
+        const slot = try self.defineLocal(captured.name, field_ty);
+        try self.emitVoid(.{ .store = .{ .ptr = slot.ptr_value, .value = old_value } });
         self.markCleanupActive(slot);
     } else if (try @TypeOf(self.*).typeNeedsDrop(self, field_ty)) {
-        const old_field = try @TypeOf(self.*).extractStructFieldPathValue(self, old_value, root.ty, assign.steps, 0);
-        try @TypeOf(self.*).emitDropValue(self, old_field, field_ty);
-        try self.emitVoid(.{ .store = .{
-            .ptr = root.ptr_value,
-            .value = rebuilt,
-        } });
+        const old_value = try self.emit(if (is_volatile)
+            .{ .volatile_load = place.ptr_value }
+        else
+            .{ .load = place.ptr_value }, field_ty);
+        try @TypeOf(self.*).emitDropValue(self, old_value, field_ty);
+        try self.emitVoid(if (is_volatile)
+            .{ .volatile_store = .{ .ptr = place.ptr_value, .value = replacement } }
+        else
+            .{ .store = .{ .ptr = place.ptr_value, .value = replacement } });
     } else {
-        try self.emitVoid(.{ .store = .{
-            .ptr = root.ptr_value,
-            .value = rebuilt,
-        } });
+        try self.emitVoid(if (is_volatile)
+            .{ .volatile_store = .{ .ptr = place.ptr_value, .value = replacement } }
+        else
+            .{ .store = .{ .ptr = place.ptr_value, .value = replacement } });
     }
+}
+
+fn lowerStructFieldPathPlacePointer(
+    self: anytype,
+    base: PlacePointer,
+    steps: []const sir.StructFieldPathStep,
+) LowerError!PlacePointer {
+    var place = base;
+    for (steps) |step| {
+        const struct_ty = try self.mb.lowerStructTypeById(step.struct_decl_id orelse return LowerError.InvalidIdentity);
+        if (!@TypeOf(self.*).typeIdsEqual(self, place.ty, struct_ty)) return LowerError.InvalidIdentity;
+        place = try @TypeOf(self.*).lowerFieldPlacePointer(self, place, step);
+    }
+    return place;
 }
 
 pub fn rebuildStructValueWithFieldPath(
