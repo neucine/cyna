@@ -1,4 +1,5 @@
 const c_abi = @import("c_abi.zig");
+const collections = @import("collections.zig");
 const config = @import("config.zig");
 const core = @import("core.zig");
 const crypto = @import("crypto.zig");
@@ -31,9 +32,11 @@ const refs_projection = @import("refs_projection.zig");
 const slices = @import("slices.zig");
 const storage = @import("storage.zig");
 const strings = @import("strings.zig");
+const telemetry = @import("telemetry.zig");
 
 test {
     _ = c_abi;
+    _ = collections;
     _ = config;
     _ = core;
     _ = crypto;
@@ -66,4 +69,5 @@ test {
     _ = slices;
     _ = storage;
     _ = strings;
+    _ = telemetry;
 }

@@ -346,8 +346,7 @@ used by public error/status APIs and by native bridge result records.
 | `BinaryError` | `truncated=0` |
 | `CopyError` | `destination_too_small=0` |
 | `FormatError` | `buffer_too_small=0` |
-| `ConfigError` | `invalid_value=0`, `startup_locked=1`, `readonly=2`, `environment=3` |
-| `Mutability` | `startup=0`, `runtime=1`, `readonly=2` |
+| `ConfigError` | `invalid_value=0`, `environment=1`, `duplicate_setting=2` |
 | `std.json.Error` | `unexpected_end=0`, `invalid_token=1`, `invalid_escape=2`, `invalid_unicode=3`, `trailing_data=4`, `duplicate_key=5`, `depth_exceeded=6`, `invalid_utf8=7` |
 | `HalError` | `unsupported=0`, `busy=1`, `timeout=2`, `invalid_config=3`, `bus=4`, `arbitration_lost=5`, `no_ack=6`, `overrun=7`, `underrun=8` |
 | `MetricKind` | `counter=0`, `gauge=1` |

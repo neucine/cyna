@@ -220,7 +220,7 @@ const ModuleBuilder = struct {
             const global_init: ?lir.GlobalInit = if (!is_local)
                 null
             else if (global.init) |global_expr|
-                try self.lowerGlobalInit(global.module_name, global_expr)
+                try self.coerceGlobalInitToType(ty, try self.lowerGlobalInit(global.module_name, global_expr))
             else
                 null;
             const symbol_name = try self.emittedGlobalName(global.module_name, global.owner, global.name, global.abi_name, global.is_extern);
@@ -583,12 +583,35 @@ const ModuleBuilder = struct {
                     const field_index = for (struct_decl.fields, 0..) |struct_field, index| {
                         if (std.mem.eql(u8, struct_field.name, field.name)) break index;
                     } else return error.LowerInvariantViolation;
-                    fields[field_index] = try self.lowerGlobalInitValue(current_module, field.value);
+                    const field_ty = struct_decl.fields[field_index].ty;
+                    fields[field_index] = try self.coerceGlobalInitToType(
+                        field_ty,
+                        try self.lowerGlobalInitValue(current_module, field.value),
+                    );
                     initialized[field_index] = true;
                 }
                 break :blk .{ .@"struct" = fields };
             },
             else => error.LowerInvariantViolation,
+        };
+    }
+
+    fn coerceGlobalInitToType(
+        self: *ModuleBuilder,
+        ty: lir.TypeId,
+        value: lir.GlobalInit,
+    ) LowerError!lir.GlobalInit {
+        return switch (self.types.items[ty]) {
+            .optional => |payload_ty| switch (value) {
+                .none, .some => value,
+                else => blk: {
+                    const payload = try self.allocator.create(lir.GlobalInit);
+                    errdefer self.allocator.destroy(payload);
+                    payload.* = try self.coerceGlobalInitToType(payload_ty, value);
+                    break :blk .{ .some = payload };
+                },
+            },
+            else => value,
         };
     }
 

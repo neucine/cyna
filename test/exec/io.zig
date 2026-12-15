@@ -59,6 +59,69 @@ test "fixed-buffer formatting shares width alignment and integer bases" {
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, "bounded_fmt_layout", "native_bounded_fmt_layout.cy", source, 42);
 }
 
+test "zero width formatting preserves multibyte text without padding" {
+    const source =
+        \\import std.fmt;
+        \\import { Alignment, FormatSpec } from std.fmt;
+        \\
+        \\fn main(): i32 {
+        \\    var buffer: [8]u8 = [];
+        \\    const text = "é名";
+        \\    const bytes = text.bytes();
+        \\
+        \\    const default_count = fmt.format(buffer[..], bytes) catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    if default_count != 5 or
+        \\       buffer[0] != 195 or buffer[1] != 169 or
+        \\       buffer[2] != 229 or buffer[3] != 144 or buffer[4] != 141 {
+        \\        return 2;
+        \\    }
+        \\
+        \\    const zero_count = fmt.format(buffer[..], bytes, FormatSpec {
+        \\        width: 0,
+        \\        alignment: Alignment.right
+        \\    }) catch (problem) {
+        \\        return 3;
+        \\    };
+        \\    if zero_count != 5 or buffer[0] != 195 or buffer[4] != 141 {
+        \\        return 4;
+        \\    }
+        \\
+        \\    var padded: [8]u8 = [];
+        \\    const padded_count = fmt.format(padded[..], bytes, FormatSpec {
+        \\        width: 4,
+        \\        alignment: Alignment.right
+        \\    }) catch (problem) {
+        \\        return 5;
+        \\    };
+        \\    if padded_count != 7 or
+        \\       padded[0] != 32 or padded[1] != 32 or
+        \\       padded[2] != 195 or padded[6] != 141 {
+        \\        return 6;
+        \\    }
+        \\
+        \\    var tiny: [4]u8 = [9, 8, 7, 6];
+        \\    const failed = fmt.format(tiny[..], bytes, FormatSpec {
+        \\        width: 0,
+        \\        alignment: Alignment.center
+        \\    }) catch (problem) => 0;
+        \\    if failed != 0 or tiny[0] != 9 or tiny[3] != 6 {
+        \\        return 7;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(
+        std.testing.allocator,
+        "bounded_fmt_zero_width_unicode",
+        "native_bounded_fmt_zero_width_unicode.cy",
+        source,
+        42,
+    );
+}
+
 test "interpolated formatting writes through caller storage" {
     const source =
         \\import std.fmt;

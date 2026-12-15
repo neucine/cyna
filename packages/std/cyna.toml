@@ -141,6 +141,7 @@ c = ["std_process.c"]
 name = "std.config"
 path = "std_config.cy"
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+c = ["std_config.c"]
 
 [[module]]
 name = "std.telemetry"

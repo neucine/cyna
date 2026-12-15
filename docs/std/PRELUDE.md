@@ -23,9 +23,10 @@ string slice endpoint outside the string or inside a UTF-8 character.
 
 A growable sequence with indexed access.
 
-### `Set<T: Equal>` and `Map<K: Equal, V>`
+### `Set<T: Equal & Hash>` and `Map<K: Equal & Hash, V>`
 
-Hash-based collections. Set elements and map keys must implement `Equal`.
+Hash-indexed collections. Set elements and map keys must implement `Equal` and
+`Hash`. Equal values must produce the same hash.
 
 ### `SlotMap<T>` and `SlotMapKey`
 
@@ -55,6 +56,11 @@ Floating-point `FromString` is available on hosted targets. Freestanding
 targets that do not support the C floating-point ABI report
 `ParseError.invalid` for float text.
 
+`Hash` is implemented for all common integer widths, `isize`/`usize`, `bool`,
+`string`, `char`, `f32`, and `f64`. Floating-point equality treats `0.0` and
+`-0.0` as equal, and their hashes agree. `NaN` is not a usable map key or set
+element because `NaN != NaN` breaks the equality contract.
+
 ### Iterator types
 
 `ListIter<T>`, `SetIter<T>`, `MapKeys<K, V>`, `MapValues<K, V>`, and the
@@ -76,8 +82,8 @@ constructors and associated functions.
 | `string.from` | `fn from(bytes: []const u8): string ! Utf8Error` | Validates bytes and creates owned string backing. |
 | `list` | `fn list<T>(): List<T>` | Creates an empty list. |
 | `list_from` | `fn list_from<T>(items: [:]T): List<T>` | Creates a list from dense storage. |
-| `set` | `fn set<T: Equal>(): Set<T>` | Creates an empty set. |
-| `map` | `fn map<K: Equal, V>(): Map<K, V>` | Creates an empty map. |
+| `set` | `fn set<T: Equal & Hash>(): Set<T>` | Creates an empty set. |
+| `map` | `fn map<K: Equal & Hash, V>(): Map<K, V>` | Creates an empty map. |
 | `slot_map` | `fn slot_map<T>(): SlotMap<T>` | Creates an empty slot map. |
 
 `print` and `println` use the `std.io` stdout channel. `eprint` and `eprintln` use stderr. [std.io](IO.md) can redirect each channel.
@@ -133,7 +139,12 @@ when emptiness is part of the caller's contract. `get_mut`, `index`, and
 | `clear` | `fn clear(self: &Set<T>): void` | Removes all elements. |
 | `contains` | `fn contains(self: &const Set<T>, value: T): bool` | Checks membership. |
 | `add` | `fn add(self: &Set<T>, value: T): void` | Adds an element. |
-| `index` | `fn index(self: &const Set<T>, index: usize): T` | Returns an element by iteration position. |
+| `remove` | `fn remove(self: &Set<T>, value: T): bool` | Removes an element and reports whether it was present. |
+| `index` | `fn index(self: &const Set<T>, index: usize): &const T` | Borrows an element by iteration position. |
+
+Use `for element in set` to visit borrowed elements without copying them.
+`Set.remove` releases the removed element and keeps existing slot positions
+stable.
 
 ### `Map<K, V>`
 
@@ -146,18 +157,25 @@ when emptiness is part of the caller's contract. `get_mut`, `index`, and
 | `find_index` | `fn find_index(self: &const Map<K, V>, key: K): ?usize` | Returns the slot position, or `none` when the key is absent. |
 | `keys` | `fn keys(self: &const Map<K, V>): MapKeys<K, V>` | Returns keys in iteration order. |
 | `values` | `fn values(self: &const Map<K, V>): MapValues<K, V>` | Returns values in iteration order. |
-| `index` | `fn index(self: &const Map<K, V>, key: K): V` | Returns a value by key. |
+| `index` | `fn index(self: &const Map<K, V>, key: K): &const V` | Borrows the value for a key. |
 | `index_set` | `fn index_set(self: &Map<K, V>, key: K, value: V): void` | Inserts or replaces through index syntax. |
 | `remove` | `fn remove(self: &Map<K, V>, key: K): ?V` | Removes an entry and returns its value, or `none` when the key is absent. |
 
-`Map.keys()` and `Map.values()` expose copies, not references into storage.
-`Map.remove` releases the stored key and returns the value, so it can be used
-for owned keys and values. `Map.index` returns a value copy. For borrowed
-access without copying, use `find_index` and read the matching slot entry
-through `&map.slots[index]`; `find_index` itself returns only the slot
-position. `Map.index` requires a present key; use `contains` or `find_index`
-when absence is expected. Lookup is a linear scan over slots, so it is not a
-hash-table operation.
+`Map.index` performs an indexed lookup and returns a borrowed `&const V`
+without copying the value. `find_index` returns the stable slot position for
+callers that need it, and `contains` checks membership without returning a
+value. `Map.index` requires a present key; use `contains` or `find_index` when
+absence is expected.
+
+Use `for entry in map` to visit borrowed entries directly; it does not build a
+key or value snapshot. `Map.keys()` and `Map.values()` still return snapshots
+ordered by slot positions, but they are sized for the current entry count
+rather than the historical sparse capacity. `Map.remove` releases the stored
+key and returns the value, so it can be used for owned keys and values.
+
+Lookup, insertion, and removal are hash-indexed. Average cost depends on the
+hash distribution; a custom key whose `Equal` and `Hash` cache poorly can
+collide with every other key.
 
 ### `SlotMap<T>`
 
@@ -175,10 +193,10 @@ hash-table operation.
 
 | Protocol | Meaning |
 | --- | --- |
-| `Equal` | Defines value equality for collection keys. |
+| `Equal` | Defines value equality. Values considered equal must return the same hash when used as map keys or set elements. |
 | `Order` | Defines a total order with `compare(other): Ordering`. Implemented for integers, `bool` (`false` before `true`), and `string` (lexicographic UTF-8 bytes). |
 | `Ordering` | Result of `Order.compare`: `less`, `equal`, or `greater`. |
-| `Hash` | Defines a hash for types used by hash-based APIs. |
+| `Hash` | Defines a hash for types used by hash-indexed APIs. Equal values must hash equally. |
 | `Clone` | Defines how a type produces another value with the same contents. |
 | `FromString` | `fn from_string(text: string): Self ! Self.Error` converts text to the subject type. Use the generic entry point in `std.parse`. |
 | `ToString` | `fn to_string(self: &const Self): string` produces the ordinary text used by interpolation. |

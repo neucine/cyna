@@ -9,3 +9,12 @@ test "native std.io byte stream helpers" {
         42,
     );
 }
+
+test "native std.io read_to_end handles boundaries and bounded growth" {
+    try helpers.expectNativeSourceExitCode(
+        std.testing.allocator,
+        "native_std_io_read_to_end.cy",
+        @embedFile("io_read_to_end_fixture.cy"),
+        42,
+    );
+}

@@ -55,7 +55,9 @@ Use the attribute constructors instead of filling all payload fields.
 
 ### `Backend` and `Scope`
 
-`Backend` holds the callback set and its context value. `Scope` represents an
+`Backend` holds the callback set, its context value, and an `enabled` flag that
+defaults to `true`. Set `enabled` to `false`, or use `disabled()`, to make
+emission methods return before callbacks or clock reads. `Scope` represents an
 open span and carries the backend that will receive its records.
 
 `SpanKind` has the cases `internal`, `server`, `client`, `producer`, and
@@ -80,17 +82,26 @@ Call these through the module or an imported name.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `add` | `fn add(self: Backend, metric: Metric, delta: i64): void` | Adds to a counter or gauge. |
-| `set` | `fn set(self: Backend, metric: Metric, value: i64): void` | Sets a gauge value. |
-| `start_span` | `fn start_span(self: Backend, parent: TraceContext, name: string, kind: SpanKind, attributes: []const Attribute): Scope` | Starts a span. |
+| `add` | `fn add(self: Backend, metric: Metric, delta: i64): void` | Adds to a counter or gauge. Does nothing when disabled. |
+| `set` | `fn set(self: Backend, metric: Metric, value: i64): void` | Sets a gauge value. Does nothing when disabled. |
+| `start_span` | `fn start_span(self: Backend, parent: TraceContext, name: string, kind: SpanKind, attributes: []const Attribute): Scope` | Starts a span. When disabled, returns a zero handle with `parent` as its context. |
 
 ### `Scope`
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `event` | `fn event(self: Scope, name: string, attributes: []const Attribute): void` | Records an event in the span. |
-| `child` | `fn child(self: Scope, name: string, kind: SpanKind, attributes: []const Attribute): Scope` | Starts a child span. |
-| `end` | `fn end(self: Scope, status: SpanStatus): void` | Ends the span. |
+| `event` | `fn event(self: Scope, name: string, attributes: []const Attribute): void` | Records an event in the span. Does nothing when disabled. |
+| `child` | `fn child(self: Scope, name: string, kind: SpanKind, attributes: []const Attribute): Scope` | Starts a child span. When disabled, returns a zero handle with the same parent context. |
+| `end` | `fn end(self: Scope, status: SpanStatus): void` | Ends the span. Does nothing when disabled. |
+
+## Disabled backends
+
+`disabled()` sets `Backend.enabled` to `false`. Disabled `add()` and `set()`
+return before invoking their callbacks. Disabled `start_span()` does not call
+the clock or the span callback; it returns a `Scope` whose handle has `id = 0`
+and the supplied parent context. `Scope.child()` uses `start_span()`, so it
+inherits that behavior and context. Disabled `event()` and `end()` return
+before taking timestamps or invoking callbacks.
 
 ## Example
 
@@ -111,6 +122,7 @@ fn record_work(backend: telemetry.Backend): void {
 }
 ```
 
-Use `disabled()` when telemetry is not configured. Attribute slices are borrowed
-only for the duration of a callback. Pass `TraceContext` explicitly; there is no
-implicit thread-local context.
+Use `disabled()` when telemetry is not configured; the disabled path avoids
+clock reads and callbacks. Attribute slices are borrowed only for the duration
+of a callback. Pass `TraceContext` explicitly; there is no implicit thread-local
+context.

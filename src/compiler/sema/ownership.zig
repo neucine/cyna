@@ -1794,11 +1794,16 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     .root_token = root_name.token,
                     .root_type_id = local.type_id,
                     .access = placeRootAccess(mutable_context, local, expr),
-                    .roots = if (local.is_param)
+                    .roots = if (local.is_borrowed_capture and local.borrowed_place.hasBorrow())
+                        local.borrowed_place.roots
+                    else if (local.is_param)
                         NormalizedBorrowRoots.paramOwnerValue(root_name.text)
                     else
                         NormalizedBorrowRoots.localValue(root_name.text),
-                    .projection = projection,
+                    .projection = if (local.is_borrowed_capture and local.borrowed_place.hasBorrow())
+                        PlaceProjectionPath.conservativeRoot()
+                    else
+                        projection,
                     .addressability = if (projection.step_count == 0) .root else .projected_candidate,
                 };
             }

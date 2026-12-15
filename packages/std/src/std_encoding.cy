@@ -31,20 +31,10 @@ fn hex_digit_value(byte: u8): u8 {
     return byte - 87;
 }
 
-// The UTF-8 constructor cannot fail because this function emits ASCII only.
+extern c fn encode_hex_raw(bytes: []const u8): string;
+
 pub fn encode_hex(bytes: []const u8): string {
-    var encoded = list<u8>();
-    var index: usize = 0;
-    while index < bytes.len() {
-        const byte = bytes[index];
-        encoded.push(lower_hex_digit(byte >> 4));
-        encoded.push(lower_hex_digit(byte & 15));
-        index = index + 1;
-    }
-    return string.from(encoded.view()) catch (problem) {
-        const ignored = problem;
-        panic("encode_hex produced invalid UTF-8");
-    };
+    return encode_hex_raw(bytes);
 }
 
 pub fn decode_hex(text: string): List<u8> !HexError {

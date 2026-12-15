@@ -3464,24 +3464,26 @@ and `&users[i]` forms a read-only alias to that element. Writable element
 access is explicit through `users.get_mut(i)`, while mutable slice access is
 explicit through `users.view_mut()`. `users.view()` returns `[]const T`.
 
-### 15.7 Map<K: Equal, V> and Set<T: Equal>
+### 15.7 Map<K: Equal & Hash, V> and Set<T: Equal & Hash>
 
 Common containers are core standard library types:
 
 ```cyna
-Map<K: Equal, V>
-Set<T: Equal>
+Map<K: Equal & Hash, V>
+Set<T: Equal & Hash>
 ```
 
 Their standard-library home is the prelude surface.
 
 No explicit module import is required for these types in the v1 surface.
 
-Set elements and Map keys must explicitly implement `Equal`. Collection lookup,
-membership, duplicate detection, and replacement call `Equal.equal` through borrowed
-references. They do not make `==` protocol-backed, and a type supported by
-concrete `==` is not a valid collection key unless it also has an explicit
-core or user-declared `Equal` conformance.
+Set elements and Map keys must explicitly implement both `Equal` and `Hash`, and
+equal values must produce the same hash. Collection lookup, membership,
+duplicate detection, and replacement use `Hash.hash` to find candidates and
+`Equal.equal` to confirm equality through borrowed references. They do not make
+`==` protocol-backed, and a type supported by concrete `==` is not a valid
+collection key unless it also has explicit core or user-declared `Equal` and
+`Hash` conformances.
 
 They are ordinary library types, not syntax primitives like `i32`, `*T`,
 `[N]T`, `[:]T`, or `[;]T`. Like `List<T>`, they are owned values in the
@@ -5314,10 +5316,11 @@ is an explicit protocol bound: a generic function that calls `value.clone()`
 on `T` declares `T: Clone`, and each concrete instantiation must conform.
 
 Operator requirements are likewise checked from the generic body after
-instantiation; they are not inferred as protocol constraints. `Set<T: Equal>` and
-`Map<K: Equal, V>` declare their equality requirement explicitly and call
-`.equal(...)`; this does not change the separate rule that `==` is compiler-known
-and not protocol-backed in v1.
+instantiation; they are not inferred as protocol constraints.
+`Set<T: Equal & Hash>` and `Map<K: Equal & Hash, V>` declare their equality and
+hashing requirements explicitly and call `.equal(...)` and `.hash(...)`; this
+does not change the separate rule that `==` is compiler-known and not
+protocol-backed in v1.
 
 The compiler retains inferred operations and declared protocol method uses as
 separate structured SIR facts, so the contract is reviewable without forcing an

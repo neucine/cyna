@@ -2553,8 +2553,19 @@ pub fn Owner(comptime host: anytype) type {
                     var binding = try localBinding(context, name, capture_type.?, false, false);
                     if (is_test.kind == .optional_some) binding.generic_shape = try loweredProjectionShape(context, subject.generic_shape, capture_type, .payload);
                     binding.generic_origin = try payloadOrigin(context, capture_type, subject);
+                    binding.is_borrowed_capture = subject.kind(context) == .ref or is_test.subject.* == .address_of;
                     binding.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, subject.provenance.derived());
                     binding.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, binding.provenance);
+                    if (binding.is_borrowed_capture) {
+                        const source = if (is_test.subject.* == .address_of) is_test.subject.address_of.expr else is_test.subject;
+                        if (resolvePlace(context, program, current_module, globals, locals.items, source)) |place| {
+                            if (place.roots.hasAny()) {
+                                binding.borrowed_place.roots = place.roots;
+                                binding.borrowed_place.projection = ownership_owner.PlaceProjectionPath.conservativeRoot();
+                                binding.borrowed_place.mode = .alias;
+                            }
+                        }
+                    }
                     binding.projection_origin = is_test.subject;
                     if (is_test.capture_token) |capture_token| {
                         try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, capture_token, name, binding.type_id, binding.provenance);
@@ -7916,8 +7927,19 @@ pub fn Owner(comptime host: anytype) type {
                 var binding = try localBinding(context, capture_name, capture_type.?, false, false);
                 if (is_test.kind == .optional_some) binding.generic_shape = try loweredProjectionShape(context, subject.generic_shape, capture_type, .payload);
                 binding.generic_origin = try payloadOrigin(context, capture_type, subject);
+                binding.is_borrowed_capture = subject.kind(context) == .ref or is_test.subject.* == .address_of;
                 binding.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, subject.provenance.derived());
                 binding.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, binding.provenance);
+                if (binding.is_borrowed_capture) {
+                    const source = if (is_test.subject.* == .address_of) is_test.subject.address_of.expr else is_test.subject;
+                    if (resolvePlace(context, program, current_module, globals, locals.items, source)) |place| {
+                        if (place.roots.hasAny()) {
+                            binding.borrowed_place.roots = place.roots;
+                            binding.borrowed_place.projection = ownership_owner.PlaceProjectionPath.conservativeRoot();
+                            binding.borrowed_place.mode = .alias;
+                        }
+                    }
+                }
                 binding.projection_origin = is_test.subject;
                 if (is_test.capture_token) |capture_token| {
                     try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, capture_token, capture_name, binding.type_id, binding.provenance);
@@ -8444,6 +8466,7 @@ pub fn Owner(comptime host: anytype) type {
             expected_type_id: ?semantic_types.TypeId,
         ) SemaError!?TypedExpr {
             const subject = (try typeSubjectForProtocolCall(context, path, program, current_module, call)) orelse return null;
+            if (try lowerBuiltinDefaultCall(context, path, program, current_module, globals, out, call, subject)) |value| return value;
             if (canonicalGenericParameterOf(context, subject) != null) {
                 return try lowerGenericTypeSubjectProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, subject, expected_type_id);
             }
@@ -8515,6 +8538,60 @@ pub fn Owner(comptime host: anytype) type {
                 return try lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, method_call, selected.protocol.id);
             }
             return try lowerConcreteReceiverlessProtocolCall(context, allocator, path, program, current_module, globals, locals, out, call, subject, selected);
+        }
+
+        /// `Default.default()` is a compiler-known factory for arrays and
+        /// optionals. Lower it directly so a synthesized array conformance can
+        /// serve concrete and specialized generic calls without a source
+        /// function body.
+        fn lowerBuiltinDefaultCall(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            out: *sir.Expr,
+            call: ast.Call,
+            subject: semantic_types.TypeId,
+        ) SemaError!?TypedExpr {
+            if (!std.mem.eql(u8, call.callee, "default")) return null;
+            if (call.protocol_qualifier) |name| {
+                if (!std.mem.eql(u8, name, "Default")) return null;
+            }
+            if (call.args.len != 0 or call.type_args.len != 0) return null;
+            switch (canonicalTypeNode(context, subject).*) {
+                .array => |array| {
+                    try lowerFixedArrayDefault(context, path, program, current_module, globals, out, array.len, array.item, call.callee_token);
+                    return makeTypedExprFromId(out, subject);
+                },
+                .optional => {
+                    out.* = .none;
+                    return makeTypedExprFromId(out, subject);
+                },
+                .nominal => |nominal| {
+                    const type_id = if (nominal.kind == .type_alias)
+                        nominal.underlying orelse return null
+                    else
+                        subject;
+                    const case_name = (try zeroValuedEnumCaseName(context, program, type_id)) orelse return null;
+                    _ = try lowerEnumCaseForType(context, path, program, out, type_id, case_name, call.callee_token);
+                    return makeTypedExprFromId(out, subject);
+                },
+                else => return null,
+            }
+        }
+
+        fn zeroValuedEnumCaseName(context: *SemaContext, program: ast.Program, type_id: semantic_types.TypeId) SemaError!?[]const u8 {
+            const node = canonicalTypeNode(context, type_id);
+            if (node.* != .nominal or node.nominal.kind != .@"enum") return null;
+            const decl = lookupEnumDeclById(context, program, node.nominal.decl_id) orelse return null;
+            var next: i64 = 0;
+            for (decl.cases) |case| {
+                const value = case.value orelse next;
+                if (value == 0) return case.name;
+                next = value + 1;
+            }
+            return null;
         }
 
         fn resolveProtocolMethodForReceiverCall(
@@ -12651,14 +12728,7 @@ pub fn Owner(comptime host: anytype) type {
             }
             const array_type = try canonicalArrayTypeId(context, construct.len, item_type);
             if (construct.items.len == 0) {
-                if (!try typeIsDefaultInitializable(context, path, program, item_type)) {
-                    try context.diagnostic_context.emitToken(path, construct.item_type.token, "fixed array empty construction requires a default-initializable item type", .{});
-                    return SemaError.SemanticFailed;
-                }
-                out.* = .{ .array_default = .{
-                    .len = construct.len,
-                    .item_type_id = item_type,
-                } };
+                try lowerFixedArrayDefault(context, path, program, current_module, globals, out, construct.len, item_type, construct.item_type.token);
                 return try makeTypedExpr(context, out, array_type);
             }
             if (construct.items.len != construct.len) {
@@ -12732,14 +12802,7 @@ pub fn Owner(comptime host: anytype) type {
                 .array => |array_type| {
                     const item_type_id = array_type.item;
                     if (literal.items.len == 0) {
-                        if (!try typeIsDefaultInitializable(context, path, program, item_type_id)) {
-                            try context.diagnostic_context.emitToken(path, literal.token, "fixed array empty construction requires a default-initializable item type", .{});
-                            return SemaError.SemanticFailed;
-                        }
-                        out.* = .{ .array_default = .{
-                            .len = array_type.len,
-                            .item_type_id = item_type_id,
-                        } };
+                        try lowerFixedArrayDefault(context, path, program, current_module, globals, out, array_type.len, item_type_id, literal.token);
                         return makeTypedExprFromId(out, target_type_id);
                     }
                     if (literal.items.len != array_type.len) {
@@ -13589,14 +13652,7 @@ pub fn Owner(comptime host: anytype) type {
             const array_type = canonicalTypeNode(context, array_type_id).array;
             const item_type_id = array_type.item;
             if (literal.items.len == 0) {
-                if (!try typeIsDefaultInitializable(context, path, program, item_type_id)) {
-                    try context.diagnostic_context.emitToken(path, literal.token, "fixed array empty construction requires a default-initializable item type", .{});
-                    return SemaError.SemanticFailed;
-                }
-                out.* = .{ .array_default = .{
-                    .len = array_type.len,
-                    .item_type_id = item_type_id,
-                } };
+                try lowerFixedArrayDefault(context, path, program, current_module, globals, out, array_type.len, item_type_id, literal.token);
                 return makeTypedExprFromId(out, array_type_id);
             }
             if (literal.items.len != array_type.len) {
@@ -17315,33 +17371,6 @@ pub fn Owner(comptime host: anytype) type {
                 else => false,
             };
         }
-        pub fn canonicalTypeIsDefaultInitializable(
-            context: *SemaContext,
-            path: []const u8,
-            program: ast.Program,
-            type_id: semantic_types.TypeId,
-        ) SemaError!bool {
-            return switch (canonicalTypeNode(context, type_id).*) {
-                .primitive => |primitive| primitive == .bool or primitive == .string,
-                .inferred_integer, .inferred_float, .integer, .float => true,
-                .nominal => |nominal| switch (nominal.kind) {
-                    .@"enum" => true,
-                    .@"struct" => try allCanonicalAggregateFieldTypesSatisfy(context, path, program, type_id, canonicalTypeIsDefaultInitializable),
-                    .type_alias => if (nominal.underlying) |underlying|
-                        try canonicalTypeIsDefaultInitializable(context, path, program, underlying)
-                    else
-                        false,
-                    else => false,
-                },
-                .generic_instance => |instance| switch (instance.kind) {
-                    .@"struct" => try allCanonicalAggregateFieldTypesSatisfy(context, path, program, type_id, canonicalTypeIsDefaultInitializable),
-                    else => false,
-                },
-                .optional => true,
-                .array => |array| try canonicalTypeIsDefaultInitializable(context, path, program, array.item),
-                else => false,
-            };
-        }
         pub fn receiverRefSourceProvenance(
             context: *SemaContext,
             program: ast.Program,
@@ -18853,8 +18882,149 @@ pub fn Owner(comptime host: anytype) type {
         pub fn typeHasStorageLifetime(context: *SemaContext, path: []const u8, program: ast.Program, type_id: semantic_types.TypeId) SemaError!bool {
             return canonicalTypeHasStorageLifetime(context, path, program, type_id);
         }
-        pub fn typeIsDefaultInitializable(context: *SemaContext, path: []const u8, program: ast.Program, type_id: semantic_types.TypeId) SemaError!bool {
-            return canonicalTypeIsDefaultInitializable(context, path, program, type_id);
+        const DefaultFunctionLookup = union(enum) {
+            found: sir.FunctionRef,
+            missing,
+        };
+        fn defaultFunctionRef(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            globals: []const GlobalBinding,
+            type_id: semantic_types.TypeId,
+            protocol_id: identity.DeclId,
+            token: lexer.Token,
+        ) SemaError!DefaultFunctionLookup {
+            const protocol_context = protocols.contextFromSession(SemaContext, context);
+            const resolved = protocols.resolveSourceProtocolWitness(protocol_context, program, type_id, protocol_id, 0) orelse return .missing;
+            if (resolved.generic_params) |params| {
+                const impl_decl = resolved.impl_decl orelse return .missing;
+                const struct_name = canonicalNominalDeclName(context, program, type_id) orelse return .missing;
+                const concrete_owner = try concreteGenericImplOwner(context, impl_decl.method_owner, struct_name);
+                const concrete = try instantiateGenericStructMethodForCall(
+                    context,
+                    allocator,
+                    path,
+                    program,
+                    globals,
+                    concrete_owner,
+                    token,
+                    resolved.decl,
+                    params,
+                    resolved.generic_args orelse return .missing,
+                );
+                return .{ .found = .{
+                    .decl_id = concrete.decl_id,
+                    .module_name = concrete.module_name,
+                    .owner = concrete.owner,
+                    .name = concrete.name,
+                } };
+            }
+            return .{ .found = .{
+                .decl_id = resolved.id,
+                .module_name = resolved.decl.module_name,
+                .owner = resolved.decl.owner,
+                .name = resolved.decl.name,
+            } };
+        }
+        fn collectDefaultFunctions(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            globals: []const GlobalBinding,
+            type_id: semantic_types.TypeId,
+            protocol_id: identity.DeclId,
+            token: lexer.Token,
+            functions: *std.ArrayListUnmanaged(sir.DefaultFunction),
+        ) SemaError!void {
+            switch (canonicalTypeNode(context, type_id).*) {
+                .primitive => |primitive| switch (primitive) {
+                    .bool, .rune, .string => {},
+                    else => return SemaError.SemanticFailed,
+                },
+                .inferred_integer, .inferred_float, .integer, .float => {},
+                .optional => {},
+                .array => |array| try collectDefaultFunctions(context, path, program, globals, array.item, protocol_id, token, functions),
+                .nominal => |nominal| switch (nominal.kind) {
+                    .@"enum" => {},
+                    .@"struct" => {
+                        const function = switch (try defaultFunctionRef(context, context.allocator, path, program, globals, type_id, protocol_id, token)) {
+                            .found => |found| found,
+                            .missing => return SemaError.SemanticFailed,
+                        };
+                        for (functions.items) |existing| {
+                            if (existing.type_id == type_id) return;
+                        }
+                        try functions.append(context.allocator, .{ .type_id = type_id, .function = function });
+                    },
+                    .type_alias => {
+                        const underlying = nominal.underlying orelse return SemaError.SemanticFailed;
+                        try collectDefaultFunctions(context, path, program, globals, underlying, protocol_id, token, functions);
+                    },
+                    else => return SemaError.SemanticFailed,
+                },
+                .generic_instance => |instance| switch (instance.kind) {
+                    .@"struct" => {
+                        const function = switch (try defaultFunctionRef(context, context.allocator, path, program, globals, type_id, protocol_id, token)) {
+                            .found => |found| found,
+                            .missing => return SemaError.SemanticFailed,
+                        };
+                        for (functions.items) |existing| {
+                            if (existing.type_id == type_id) return;
+                        }
+                        try functions.append(context.allocator, .{ .type_id = type_id, .function = function });
+                    },
+                    else => return SemaError.SemanticFailed,
+                },
+                else => return SemaError.SemanticFailed,
+            }
+        }
+        pub fn lowerFixedArrayDefault(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            out: *sir.Expr,
+            len: usize,
+            item_type_id: semantic_types.TypeId,
+            token: lexer.Token,
+        ) SemaError!void {
+            const default_protocol = declarations.resolution.protocolInModule(program, "std.prelude", "Default") orelse
+                findProtocol(context, program, current_module, "Default") orelse {
+                // Standalone semantic tests can build a program without the
+                // prelude. There is no protocol to check in that mode, so keep
+                // the historical zero-value construction.
+                out.* = .{ .array_default = .{
+                    .len = len,
+                    .item_type_id = item_type_id,
+                } };
+                return;
+            };
+            const registry = if (context.declarations.registry) |*value| value else return SemaError.SemanticFailed;
+            const protocol_id = try declarations.registration.find(registry, default_protocol.module_name, null, default_protocol.name, .protocol);
+            const resolved: protocols.ResolvedProtocolDecl = .{ .id = protocol_id, .decl = default_protocol };
+            try protocols.expectProtocolConformance(
+                SemaContext,
+                typeIsOwnedForProtocol,
+                context,
+                path,
+                program,
+                current_module,
+                token,
+                item_type_id,
+                resolved,
+                null,
+            );
+            var functions: std.ArrayListUnmanaged(sir.DefaultFunction) = .empty;
+            errdefer functions.deinit(context.allocator);
+            try collectDefaultFunctions(context, path, program, globals, item_type_id, protocol_id, token, &functions);
+            out.* = .{ .array_default = .{
+                .len = len,
+                .item_type_id = item_type_id,
+                .default_functions = try functions.toOwnedSlice(context.allocator),
+            } };
         }
     };
 }

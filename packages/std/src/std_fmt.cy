@@ -94,10 +94,12 @@ fn write_padded(
     width: usize,
     alignment: Alignment
 ): usize ! FormatError {
-    const content_width = scalar_count(value);
     var padding: usize = 0;
-    if width > content_width {
-        padding = width - content_width;
+    if width != 0 {
+        const content_width = scalar_count(value);
+        if width > content_width {
+            padding = width - content_width;
+        }
     }
     var left_padding = 0;
     var right_padding = padding;

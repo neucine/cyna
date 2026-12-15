@@ -129,6 +129,8 @@ pub struct Shared<T> {
         return shared_unlock(self.handle);
     }
 
+    /// Locks the value, runs `action`, then unlocks it before returning.
+    /// Do not call methods on this `Shared` from `action`; the lock is not reentrant.
     pub fn with<U>(self: Shared<T>, context: U, action: fn (&T, U): void): SyncStatus {
         const lock_status = self.lock();
         if lock_status != SyncStatus.ok {
@@ -140,6 +142,8 @@ pub struct Shared<T> {
         return self.unlock();
     }
 
+    /// Locks the value, returns the result of `action`, then unlocks it.
+    /// Do not call methods on this `Shared` from `action`; the lock is not reentrant.
     pub fn with_result<U, R>(self: Shared<T>, context: U, action: fn (&T, U): R): R ! SyncStatus {
         const lock_status = self.lock();
         if lock_status != SyncStatus.ok {
@@ -188,6 +192,8 @@ pub struct Locked<T> {
         return self.shared.is_valid();
     }
 
+    /// Locks the value, runs `action`, then unlocks it before returning.
+    /// Do not call methods on this `Locked` from `action`; the lock is not reentrant.
     pub fn with<U>(self: Locked<T>, context: U, action: fn (&T, U): void): SyncStatus {
         const lock_status = self.shared.lock();
         if lock_status != SyncStatus.ok {
@@ -199,6 +205,8 @@ pub struct Locked<T> {
         return self.shared.unlock();
     }
 
+    /// Locks the value, returns the result of `action`, then unlocks it.
+    /// Do not call methods on this `Locked` from `action`; the lock is not reentrant.
     pub fn with_result<U, R>(self: Locked<T>, context: U, action: fn (&T, U): R): R ! SyncStatus {
         const lock_status = self.shared.lock();
         if lock_status != SyncStatus.ok {
@@ -226,6 +234,9 @@ pub fn locked<T>(value: T): Locked<T> {
     };
 }
 
+/// Each method call takes its own lock. Batch related reads or writes in one
+/// `with` or `with_result` callback. Do not call methods on this wrapper from
+/// the callback; the lock is not reentrant.
 @concurrency.sendable
 pub struct ConcurrentList<T> {
     shared: Shared<List<T>>;
@@ -334,6 +345,8 @@ pub struct ConcurrentList<T> {
         }
     }
 
+    /// Runs `action` while holding the lock for the whole callback.
+    /// Do not call methods on this wrapper from `action`.
     pub fn with<U>(self: ConcurrentList<T>, context: U, action: fn (&List<T>, U): void): SyncStatus {
         const lock_status = self.shared.lock();
         if lock_status != SyncStatus.ok {
@@ -345,6 +358,8 @@ pub struct ConcurrentList<T> {
         return self.shared.unlock();
     }
 
+    /// Runs `action` while holding the lock and returns its result.
+    /// Do not call methods on this wrapper from `action`.
     pub fn with_result<U, R>(self: ConcurrentList<T>, context: U, action: fn (&List<T>, U): R): R ! SyncStatus {
         const lock_status = self.shared.lock();
         if lock_status != SyncStatus.ok {
@@ -376,6 +391,9 @@ pub fn concurrent_list<T>(): ConcurrentList<T> {
     };
 }
 
+/// Each method call takes its own lock. Batch related reads or writes in one
+/// `with` or `with_result` callback. Do not call methods on this wrapper from
+/// the callback; the lock is not reentrant.
 @concurrency.sendable
 pub struct ConcurrentSlotMap<T> {
     shared: Shared<SlotMap<T>>;
@@ -439,6 +457,8 @@ pub struct ConcurrentSlotMap<T> {
         }
     }
 
+    /// Runs `action` while holding the lock for the whole callback.
+    /// Do not call methods on this wrapper from `action`.
     pub fn with<U>(self: ConcurrentSlotMap<T>, context: U, action: fn (&SlotMap<T>, U): void): SyncStatus {
         const lock_status = self.shared.lock();
         if lock_status != SyncStatus.ok {
@@ -450,6 +470,8 @@ pub struct ConcurrentSlotMap<T> {
         return self.shared.unlock();
     }
 
+    /// Runs `action` while holding the lock and returns its result.
+    /// Do not call methods on this wrapper from `action`.
     pub fn with_result<U, R>(self: ConcurrentSlotMap<T>, context: U, action: fn (&SlotMap<T>, U): R): R ! SyncStatus {
         const lock_status = self.shared.lock();
         if lock_status != SyncStatus.ok {

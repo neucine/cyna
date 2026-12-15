@@ -16,6 +16,34 @@ const lowerModuleWithOptions = compiler.lower.lowerModuleWithOptions;
 
 const lir_support = @import("lir_support.zig");
 
+test "LIR lowers empty fixed arrays through block zero and Default calls" {
+    const source =
+        \\struct User {
+        \\    age: i32;
+        \\}
+        \\
+        \\impl User: Default {
+        \\    fn default(): User {
+        \\        return User { age: 7 };
+        \\    }
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var zeros: [1000]i32 = [];
+        \\    var users: [2]User = [];
+        \\    return zeros[0] + users[0].age;
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_fixed_array_default_fill.cy", source);
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "zero_value [1000]i32") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "default_fill_body") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "stack_alloc [2]User") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call ") != null);
+}
+
 test "LIR lowers self-referential nominal struct fields" {
     const source =
         \\struct Node {
@@ -472,7 +500,7 @@ test "LIR lowers for loops over array list slice and set" {
     try std.testing.expect(std.mem.indexOf(u8, text, "dense_data") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_fn_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "sparse_indices") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_get") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_payload_ptr") != null);
 }
 
 test "LIR lowers for loops over sparse storage as optional slots" {
@@ -526,7 +554,7 @@ test "LIR lowers map iteration through prelude methods and sparse storage" {
     try std.testing.expect(std.mem.indexOf(u8, text, "Map<string, i32>") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_fn_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "sparse_indices") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_get") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_payload_ptr") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "dense_new") != null);
 }
 
@@ -544,7 +572,7 @@ test "LIR lowers direct map indexed reads through prelude methods" {
 
     try std.testing.expect(std.mem.indexOf(u8, text, "call cyna_fn_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "sparse_indices") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_get") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "sparse_payload_ptr") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "load %") != null);
 }
 

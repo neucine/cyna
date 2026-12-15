@@ -3271,6 +3271,16 @@ pub fn emitInstruction(
                 }
             }
         },
+        .zero_value => |ty| {
+            const llvm_ty = try types.llvmScalarType(allocator, module, ty);
+            defer allocator.free(llvm_ty);
+            const slot_id = nextTempId(next_temp_id);
+            try writer.print("  %v{} = alloca {s}\n", .{ slot_id, llvm_ty });
+            try writer.print("  store {s} zeroinitializer, ptr %v{}\n", .{ llvm_ty, slot_id });
+            try writer.print("  %v{} = load {s}, ptr %v{}", .{ inst.id.?, llvm_ty, slot_id });
+            try emitTypeAlignment(writer, module, ty);
+            try writer.writeByte('\n');
+        },
         .make_slice => |slice| {
             try writer.print("  %v{}_ptr = insertvalue {{ ptr, i64 }} undef, ptr ", .{inst.id.?});
             try common.writeValueRef(writer, module, info, slice.ptr);

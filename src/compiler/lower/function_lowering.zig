@@ -875,17 +875,29 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
     if (for_stmt.iterable_index_decl_id != null and for_stmt.iterable_index_intrinsic_id != .syntax_iter_item) {
         return LowerError.InvalidIdentity;
     }
-    const source_local = try self.defineLocal("__iter_source", iterable_ty);
-    const source_value = try self.lowerExpr(for_stmt.iterable);
-    try @TypeOf(self.*).copyValueInto(self, source_local.ptr_value, source_value, iterable_ty);
-    self.markCleanupActive(source_local);
+    const source_ptr = if (try @TypeOf(self.*).exprIsPlace(self, for_stmt.iterable)) blk: {
+        const place = try @TypeOf(self.*).lowerAddressablePlacePointer(self, for_stmt.iterable);
+        switch (self.mb.types.items[place.ty]) {
+            .pointer => |pointee| if (self.mb.typeIdsEqual(pointee, iterable_ty))
+                break :blk try self.emit(.{ .load = place.ptr_value }, place.ty),
+            else => {},
+        }
+        break :blk place.ptr_value;
+    }
+    else blk: {
+        const source_local = try self.defineLocal("__iter_source", iterable_ty);
+        const source_value = try self.lowerExpr(for_stmt.iterable);
+        try @TypeOf(self.*).captureExprValueInto(self, source_local.ptr_value, for_stmt.iterable, source_value, iterable_ty);
+        self.markCleanupActive(source_local);
+        break :blk source_local.ptr_value;
+    };
 
     const iter_ty = try self.mb.lowerCanonicalType(for_stmt.iterator_state_type_id);
     const iter_local = try self.defineLocal("__iter_state", iter_ty);
     const iter_value = try emitIteratorInitCall(
         self,
         init_use.method_declaration_id,
-        source_local.ptr_value,
+        source_ptr,
         iterable_ty,
     );
     try @TypeOf(self.*).copyValueInto(self, iter_local.ptr_value, iter_value, iter_ty);
@@ -925,7 +937,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
     const has_next = try emitIteratorHasNextCall(
         self,
         has_next_use.method_declaration_id,
-        source_local.ptr_value,
+        source_ptr,
         iterable_ty,
         iter_local.ptr_value,
     );
@@ -939,7 +951,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
     const cursor_value = try emitIteratorNextCall(
         self,
         next_use.method_declaration_id,
-        source_local.ptr_value,
+        source_ptr,
         iterable_ty,
         iter_local.ptr_value,
         cursor_ty,
@@ -949,14 +961,14 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
         try emitIterableIndexHookCall(
             self,
             item_record.method_declaration_id,
-            source_local.ptr_value,
+            source_ptr,
             iterable_ty,
             cursor_local.ptr_value,
             cursor_ty,
         )
     else blk: {
         const cursor_value_for_index = try self.emit(.{ .load = cursor_local.ptr_value }, cursor_ty);
-        break :blk try @TypeOf(self.*).lowerIndexFromPointerValue(self, source_local.ptr_value, iterable_ty, cursor_value_for_index);
+        break :blk try @TypeOf(self.*).lowerIndexFromPointerValue(self, source_ptr, iterable_ty, cursor_value_for_index);
     };
     if (item_local) |local| {
         if (item_init_slot) |init_slot| {

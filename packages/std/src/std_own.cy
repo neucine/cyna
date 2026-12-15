@@ -37,7 +37,27 @@ pub struct Arc<T> {
         }
     }
 
-    fn ptr(self: Arc<T>): *T {
+    pub fn raw(self: &const Arc<T>): c_ulong {
+        return self.handle.raw;
+    }
+
+    pub fn from_raw(raw: c_ulong): Arc<T> {
+        unchecked {
+            return Arc<T> {
+                handle: ArcHandle {
+                    raw: raw
+                }
+            };
+        }
+    }
+
+    pub fn borrow(self: &const Arc<T>): &const T {
+        unchecked {
+            return &*self.ptr();
+        }
+    }
+
+    fn ptr(self: &const Arc<T>): *T {
         unchecked {
             return arc_ptr(self.handle) as~ *T;
         }

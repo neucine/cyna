@@ -286,6 +286,7 @@ pub const Module = struct {
             },
             .extract_field => |value| try verifyValueRef(value_types, value.value),
             .make_array => |value| try verifyValueRefs(value_types, value.items),
+            .zero_value => {},
             .make_slice => |value| {
                 try verifyValueRef(value_types, value.ptr);
                 try verifyValueRef(value_types, value.len);
@@ -867,6 +868,9 @@ pub const InstData = union(enum) {
     extract_slice_ptr: ValueId,
     extract_slice_len: ValueId,
     make_array: MakeArray,
+    /// Zero-initialized aggregate value. Codegen stores `zeroinitializer` into
+    /// a stack slot and loads it back, keeping large fills out of SSA chains.
+    zero_value: TypeId,
     make_slice: MakeSlice,
     make_some: ValueId,
     make_none,
@@ -1029,6 +1033,10 @@ pub const InstData = union(enum) {
                     try writer.print("%{}", .{item});
                 }
                 try writer.writeByte(')');
+            },
+            .zero_value => |ty| {
+                try writer.writeAll("zero_value ");
+                try dumpType(writer, module, ty);
             },
             .make_slice => |slice| try writer.print("make_slice %{}, %{}", .{ slice.ptr, slice.len }),
             .make_some => |value| try writer.print("make_some %{}", .{value}),

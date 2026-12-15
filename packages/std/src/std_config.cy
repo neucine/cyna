@@ -1,131 +1,124 @@
-//! Typed runtime configuration and environment-backed values.
+//! Typed process-wide configuration with an environment snapshot.
 
-import { Env } from std.process;
+import { Arc } from std.own;
 
 pub enum ConfigError: i32 {
     invalid_value = 0,
-    startup_locked,
-    readonly,
     environment,
+    duplicate_setting,
 }
 
-pub enum Mutability: i32 {
-    startup = 0,
-    runtime,
-    readonly,
-}
+pub struct Setting<T: FromString & Clone> {
+    pub key: string = "";
+    pub env_name: string;
+    pub default_value: T;
+    pub invalid_fallback: ?T = none;
 
-// A setting owns its value and loads its environment text through the subject
-// type's FromString. Applications group settings in an ordinary struct.
-pub struct Setting<T: FromString> {
-    value: T;
-    env_name: string;
-    mutability: Mutability;
-    locked: bool;
+    fn identity(self: &const Setting<T>): string {
+        if self.key.len() > 0 {
+            return self.key;
+        }
+        return self.env_name;
+    }
+
+    pub fn get_shared(self: &const Setting<T>): Arc<T> {
+        var raw_storage: [1]c_ulong = [0];
+        const status = lookup(self.identity(), raw_storage[0..].ptr as~ *c_ulong);
+        if status == 2 {
+            panic("std.config has not been loaded");
+        }
+        const raw = raw_storage[0];
+        if status != 0 or raw == 0 {
+            panic("std.config setting is missing from the loaded schema");
+        }
+        return Arc<T>.from_raw(raw);
+    }
 
     pub fn get(self: &const Setting<T>): T {
-        return self.value;
+        const cached = self.get_shared();
+        return cached.borrow().clone();
     }
 
-    pub fn set(self: &Setting<T>, value: T): void ! ConfigError {
-        if self.mutability == Mutability.readonly {
-            throw ConfigError.readonly;
+    pub fn set(self: &const Setting<T>, value: T): void {
+        const boxed = Arc<T>.init(value);
+        if not replace_value(self.identity(), boxed.raw()) {
+            panic("std.config setting has not been loaded");
         }
-        if self.mutability == Mutability.startup and self.locked {
-            throw ConfigError.startup_locked;
-        }
-        self.value = value;
+        return;
     }
+}
 
-    pub fn load_env(self: &Setting<T>): bool ! ConfigError {
-        if self.mutability == Mutability.startup and self.locked {
-            throw ConfigError.startup_locked;
+pub struct Schema {
+    token: c_ulong;
+
+    pub fn add<T: FromString & Clone>(self: &const Schema, setting: &const Setting<T>): void ! ConfigError {
+        const raw_text = session_env(self.token, setting.env_name);
+        const value = resolve_setting<T>(setting, raw_text)!;
+        const boxed = Arc<T>.init(value);
+        const status = session_stage(self.token, setting.identity(), boxed.raw());
+        if status == 1 {
+            throw ConfigError.duplicate_setting;
         }
-        if self.mutability == Mutability.readonly and self.locked {
-            throw ConfigError.readonly;
-        }
-        const env = Env.load() catch (problem) {
-            const ignored = problem;
+        if status != 0 {
             throw ConfigError.environment;
-        };
-        const raw = env[self.env_name];
-        if raw is none {
-            return false;
         }
-        const parsed = T.from_string(raw) catch (problem) {
+        return;
+    }
+}
+
+pub fn load(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError {
+    return apply_schema(describe);
+}
+
+pub fn refresh(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError {
+    return apply_schema(describe);
+}
+
+pub fn get(key: string): ?string {
+    return raw_get(key);
+}
+
+fn apply_schema(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError {
+    const token = session_begin();
+    if token == 0 {
+        throw ConfigError.environment;
+    }
+    const schema = Schema {
+        token: token
+    };
+    describe(&schema) catch (problem) {
+        session_abort(token);
+        throw problem;
+    };
+    session_commit(token);
+    return;
+}
+
+fn resolve_setting<T: FromString & Clone>(setting: &const Setting<T>, raw_text: ?string): T ! ConfigError {
+    if raw_text is text {
+        return T.from_string(text) catch (problem) {
             const ignored = problem;
+            if setting.invalid_fallback is fallback {
+                return fallback.clone();
+            }
             throw ConfigError.invalid_value;
         };
-        // The first load populates a readonly value; later loads and set() fail.
-        self.value = parsed;
-        if self.mutability == Mutability.readonly {
-            self.locked = true;
-        }
-        return true;
     }
-
-    // Load with a parser that adds checks on top of T.from_string, such as a
-    // positive-number rule. The parser error is returned unchanged.
-    pub fn load_env_with(self: &Setting<T>, parser: fn (string): T ! ConfigError): bool ! ConfigError {
-        if self.mutability == Mutability.startup and self.locked {
-            throw ConfigError.startup_locked;
-        }
-        if self.mutability == Mutability.readonly and self.locked {
-            throw ConfigError.readonly;
-        }
-        const env = Env.load() catch (problem) {
-            const ignored = problem;
-            throw ConfigError.environment;
-        };
-        const raw = env[self.env_name];
-        if raw is none {
-            return false;
-        }
-        const parsed = parser(raw)!;
-        // The first load populates a readonly value; later loads and set() fail.
-        self.value = parsed;
-        if self.mutability == Mutability.readonly {
-            self.locked = true;
-        }
-        return true;
-    }
-
-    pub fn freeze(self: &Setting<T>): void {
-        if self.mutability == Mutability.startup {
-            self.locked = true;
-        }
-    }
+    return setting.default_value.clone();
 }
 
-pub fn startup<T: FromString>(env_name: string, default_value: T): Setting<T> {
-    return Setting<T> {
-        value: default_value,
-        env_name: env_name,
-        mutability: Mutability.startup,
-        locked: false
-    };
-}
+extern c fn session_begin(): c_ulong;
+extern c fn session_env(token: c_ulong, key: string): ?string;
+extern c fn session_stage(token: c_ulong, key: string, raw: c_ulong): i32;
+extern c fn session_commit(token: c_ulong): void;
+extern c fn session_abort(token: c_ulong): void;
+@concurrency.trusted_extern
+extern c fn lookup(key: string, raw: *c_ulong): i32;
+@concurrency.trusted_extern
+extern c fn replace_value(key: string, raw: c_ulong): bool;
+@concurrency.trusted_extern
+extern c fn raw_get(key: string): ?string;
 
-pub fn runtime<T: FromString>(env_name: string, default_value: T): Setting<T> {
-    return Setting<T> {
-        value: default_value,
-        env_name: env_name,
-        mutability: Mutability.runtime,
-        locked: false
-    };
-}
-
-pub fn readonly<T: FromString>(env_name: string, default_value: T): Setting<T> {
-    return Setting<T> {
-        value: default_value,
-        env_name: env_name,
-        mutability: Mutability.readonly,
-        locked: false
-    };
-}
-
-// Validation parsers for load_env_with. Plain conversion now lives in
-// FromString, so these only add the extra rule.
 pub fn parse_positive_usize(raw: string): usize ! ConfigError {
     const bytes = raw.bytes();
     if bytes.len() == 0 {

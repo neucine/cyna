@@ -800,7 +800,7 @@ pub struct ListIter<T>
 #### `Set`
 
 ```cyna
-pub struct Set<T: Equal>
+pub struct Set<T: Equal & Hash>
 ```
 
 **Fields**
@@ -841,10 +841,16 @@ fn contains(self: &const Set<T>, value: T): bool
 fn add(self: &Set<T>, value: T): void
 ```
 
+##### `Set.remove`
+
+```cyna
+fn remove(self: &Set<T>, value: T): bool
+```
+
 ##### `Set.index`
 
 ```cyna
-fn index(self: &const Set<T>, index: usize): T
+fn index(self: &const Set<T>, index: usize): &const T
 ```
 
 ##### `Set.iter`
@@ -868,7 +874,7 @@ fn iter_next(self: &const Set<T>, state: &SetIter<T>): usize
 ##### `Set.iter_item`
 
 ```cyna
-fn iter_item(self: &const Set<T>, cursor: usize): T
+fn iter_item(self: &const Set<T>, cursor: usize): &const T
 ```
 
 #### `SetIter`
@@ -879,7 +885,6 @@ pub struct SetIter<T>
 
 **Fields**
 
-- `pub positions: [:]usize`
 - `pub index: usize`
 
 #### `SlotMapKey`
@@ -984,7 +989,7 @@ fn len(self: &const MapKeys<K, V>): usize
 ##### `MapKeys.index`
 
 ```cyna
-fn index(self: &const MapKeys<K, V>, index: usize): K
+fn index(self: &const MapKeys<K, V>, index: usize): &const K
 ```
 
 ##### `MapKeys.iter`
@@ -1008,7 +1013,7 @@ fn iter_next(self: &const MapKeys<K, V>, state: &MapKeysIter<K, V>): usize
 ##### `MapKeys.iter_item`
 
 ```cyna
-fn iter_item(self: &const MapKeys<K, V>, cursor: usize): K
+fn iter_item(self: &const MapKeys<K, V>, cursor: usize): &const K
 ```
 
 #### `MapKeysIter`
@@ -1019,7 +1024,6 @@ pub struct MapKeysIter<K, V>
 
 **Fields**
 
-- `pub positions: [:]usize`
 - `pub index: usize`
 
 #### `MapValues`
@@ -1045,7 +1049,7 @@ fn len(self: &const MapValues<K, V>): usize
 ##### `MapValues.index`
 
 ```cyna
-fn index(self: &const MapValues<K, V>, index: usize): V
+fn index(self: &const MapValues<K, V>, index: usize): &const V
 ```
 
 ##### `MapValues.iter`
@@ -1069,7 +1073,7 @@ fn iter_next(self: &const MapValues<K, V>, state: &MapValuesIter<K, V>): usize
 ##### `MapValues.iter_item`
 
 ```cyna
-fn iter_item(self: &const MapValues<K, V>, cursor: usize): V
+fn iter_item(self: &const MapValues<K, V>, cursor: usize): &const V
 ```
 
 #### `MapValuesIter`
@@ -1080,13 +1084,12 @@ pub struct MapValuesIter<K, V>
 
 **Fields**
 
-- `pub positions: [:]usize`
 - `pub index: usize`
 
 #### `Map`
 
 ```cyna
-pub struct Map<K: Equal, V>
+pub struct Map<K: Equal & Hash, V>
 ```
 
 **Fields**
@@ -1148,7 +1151,7 @@ fn values(self: &const Map<K, V>): MapValues<K, V>
 ##### `Map.index`
 
 ```cyna
-fn index(self: &const Map<K, V>, key: K): V
+fn index(self: &const Map<K, V>, key: K): &const V
 ```
 
 ##### `Map.index_set`
@@ -1156,6 +1159,40 @@ fn index(self: &const Map<K, V>, key: K): V
 ```cyna
 fn index_set(self: &Map<K, V>, key: K, value: V): void
 ```
+
+##### `Map.iter`
+
+```cyna
+fn iter(self: &const Map<K, V>): MapIter
+```
+
+##### `Map.iter_has_next`
+
+```cyna
+fn iter_has_next(self: &const Map<K, V>, state: &const MapIter): bool
+```
+
+##### `Map.iter_next`
+
+```cyna
+fn iter_next(self: &const Map<K, V>, state: &MapIter): usize
+```
+
+##### `Map.iter_item`
+
+```cyna
+fn iter_item(self: &const Map<K, V>, cursor: usize): &const MapEntry<K, V>
+```
+
+#### `MapIter`
+
+```cyna
+pub struct MapIter
+```
+
+**Fields**
+
+- `pub index: usize`
 
 #### `Utf8Error`
 
@@ -1296,6 +1333,19 @@ fn from_string(text: string): Self ! Error
 ```
 
 
+#### `Default`
+
+```cyna
+pub protocol Default
+```
+
+##### `Default.default`
+
+```cyna
+fn default(): Self
+```
+
+
 ### Functions
 
 ##### `print_string`
@@ -1415,7 +1465,7 @@ fn list_from<T>(items: [:]T): List<T>
 ##### `set`
 
 ```cyna
-fn set<T: Equal>(): Set<T>
+fn set<T: Equal & Hash>(): Set<T>
 ```
 
 ##### `slot_map`
@@ -1427,7 +1477,7 @@ fn slot_map<T>(): SlotMap<T>
 ##### `map`
 
 ```cyna
-fn map<K: Equal, V>(): Map<K, V>
+fn map<K: Equal & Hash, V>(): Map<K, V>
 ```
 
 ## `std.alloc`
@@ -2958,91 +3008,6 @@ pub struct EnvPair
 - `pub key: string`
 - `pub value: string`
 
-#### `Env`
-
-```cyna
-pub struct Env
-```
-
-**Methods**
-
-##### `Env.load`
-
-```cyna
-fn load(): Env ! ProcessError
-```
-
-##### `Env.refresh`
-
-```cyna
-fn refresh(self: &Env): void ! ProcessError
-```
-
-##### `Env.clear`
-
-```cyna
-fn clear(self: &Env): void ! ProcessError
-```
-
-##### `Env.unset`
-
-```cyna
-fn unset(self: &Env, key: string): void ! ProcessError
-```
-
-##### `Env.index`
-
-```cyna
-fn index(self: &const Env, key: string): ?string
-```
-
-##### `Env.set`
-
-```cyna
-fn set(self: &Env, key: string, value: string): void ! ProcessError
-```
-
-##### `Env.view`
-
-```cyna
-fn view(self: &const Env): []const EnvPair
-```
-
-##### `Env.iter`
-
-```cyna
-fn iter(self: &const Env): EnvIter
-```
-
-##### `Env.iter_has_next`
-
-```cyna
-fn iter_has_next(self: &const Env, state: &const EnvIter): bool
-```
-
-##### `Env.iter_next`
-
-```cyna
-fn iter_next(self: &const Env, state: &EnvIter): usize
-```
-
-##### `Env.iter_item`
-
-```cyna
-fn iter_item(self: &const Env, cursor: usize): &const EnvPair
-```
-
-#### `EnvIter`
-
-```cyna
-pub struct EnvIter
-```
-
-**Fields**
-
-- `pub length: usize`
-- `pub index: usize`
-
 #### `ExitStatus`
 
 ```cyna
@@ -3283,6 +3248,46 @@ pub enum Stdio: i32
 
 ### Functions
 
+##### `getenv`
+
+```cyna
+fn getenv(key: string): ?string
+```
+
+Reads one variable from the current process environment.
+
+##### `setenv`
+
+```cyna
+fn setenv(key: string, value: string): void ! ProcessError
+```
+
+Sets one process environment variable.
+
+##### `unsetenv`
+
+```cyna
+fn unsetenv(key: string): void ! ProcessError
+```
+
+Removes one process environment variable.
+
+##### `clear_environment`
+
+```cyna
+fn clear_environment(): void ! ProcessError
+```
+
+Removes every variable from the current process environment.
+
+##### `environment`
+
+```cyna
+fn environment(): List<EnvPair> ! ProcessError
+```
+
+Returns an owned snapshot of the current process environment.
+
 ##### `cwd`
 
 ```cyna
@@ -3334,7 +3339,7 @@ fn exit(code: i32): void
 ##### `args`
 
 ```cyna
-fn args(): List<string>
+fn args(): []const string
 ```
 
 ##### `command`
@@ -3345,17 +3350,30 @@ fn command(program: string): CommandBuilder
 
 ## `std.config`
 
-Typed runtime configuration and environment-backed values.
+Typed process-wide configuration with an environment snapshot.
 
 ### Types
 
 #### `Setting`
 
 ```cyna
-pub struct Setting<T: FromString>
+pub struct Setting<T: FromString & Clone>
 ```
 
+**Fields**
+
+- `pub key: string`
+- `pub env_name: string`
+- `pub default_value: T`
+- `pub invalid_fallback: ?T`
+
 **Methods**
+
+##### `Setting.get_shared`
+
+```cyna
+fn get_shared(self: &const Setting<T>): Arc<T>
+```
 
 ##### `Setting.get`
 
@@ -3366,25 +3384,21 @@ fn get(self: &const Setting<T>): T
 ##### `Setting.set`
 
 ```cyna
-fn set(self: &Setting<T>, value: T): void ! ConfigError
+fn set(self: &const Setting<T>, value: T): void
 ```
 
-##### `Setting.load_env`
+#### `Schema`
 
 ```cyna
-fn load_env(self: &Setting<T>): bool ! ConfigError
+pub struct Schema
 ```
 
-##### `Setting.load_env_with`
+**Methods**
+
+##### `Schema.add`
 
 ```cyna
-fn load_env_with(self: &Setting<T>, parser: fn(string): T ! ConfigError): bool ! ConfigError
-```
-
-##### `Setting.freeze`
-
-```cyna
-fn freeze(self: &Setting<T>): void
+fn add<T: FromString & Clone>(self: &const Schema, setting: &const Setting<T>): void ! ConfigError
 ```
 
 #### `ConfigError`
@@ -3394,38 +3408,27 @@ pub enum ConfigError: i32
 ```
 
 - `invalid_value = 0`
-- `startup_locked`
-- `readonly`
 - `environment`
-
-#### `Mutability`
-
-```cyna
-pub enum Mutability: i32
-```
-
-- `startup = 0`
-- `runtime`
-- `readonly`
+- `duplicate_setting`
 
 ### Functions
 
-##### `startup`
+##### `load`
 
 ```cyna
-fn startup<T: FromString>(env_name: string, default_value: T): Setting<T>
+fn load(describe: fn(&const Schema): void ! ConfigError): void ! ConfigError
 ```
 
-##### `runtime`
+##### `refresh`
 
 ```cyna
-fn runtime<T: FromString>(env_name: string, default_value: T): Setting<T>
+fn refresh(describe: fn(&const Schema): void ! ConfigError): void ! ConfigError
 ```
 
-##### `readonly`
+##### `get`
 
 ```cyna
-fn readonly<T: FromString>(env_name: string, default_value: T): Setting<T>
+fn get(key: string): ?string
 ```
 
 ##### `parse_positive_usize`
@@ -3511,6 +3514,7 @@ pub struct Backend
 - `pub span_start: fn(usize, TraceContext, i64, string, SpanKind, []const Attribute): SpanHandle`
 - `pub span_event: fn(usize, usize, i64, string, []const Attribute): void`
 - `pub span_end: fn(usize, usize, i64, SpanStatus): void`
+- `pub enabled: bool`
 
 **Methods**
 
@@ -4038,11 +4042,17 @@ fn unlock(self: Shared<T>): SyncStatus
 fn with<U>(self: Shared<T>, context: U, action: fn(&T, U): void): SyncStatus
 ```
 
+Locks the value, runs `action`, then unlocks it before returning.
+Do not call methods on this `Shared` from `action`; the lock is not reentrant.
+
 ##### `Shared.with_result`
 
 ```cyna
 fn with_result<U, R>(self: Shared<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
 ```
+
+Locks the value, returns the result of `action`, then unlocks it.
+Do not call methods on this `Shared` from `action`; the lock is not reentrant.
 
 ##### `Shared.destroy`
 
@@ -4076,11 +4086,17 @@ fn is_valid(self: Locked<T>): bool
 fn with<U>(self: Locked<T>, context: U, action: fn(&T, U): void): SyncStatus
 ```
 
+Locks the value, runs `action`, then unlocks it before returning.
+Do not call methods on this `Locked` from `action`; the lock is not reentrant.
+
 ##### `Locked.with_result`
 
 ```cyna
 fn with_result<U, R>(self: Locked<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
 ```
+
+Locks the value, returns the result of `action`, then unlocks it.
+Do not call methods on this `Locked` from `action`; the lock is not reentrant.
 
 ##### `Locked.destroy`
 
@@ -4093,6 +4109,10 @@ fn destroy(self: Locked<T>): SyncStatus
 ```cyna
 pub struct ConcurrentList<T>
 ```
+
+Each method call takes its own lock. Batch related reads or writes in one
+`with` or `with_result` callback. Do not call methods on this wrapper from
+the callback; the lock is not reentrant.
 
 **Methods**
 
@@ -4150,11 +4170,17 @@ fn with_index_result<U, R>(self: ConcurrentList<T>, index: usize, context: U, ac
 fn with<U>(self: ConcurrentList<T>, context: U, action: fn(&List<T>, U): void): SyncStatus
 ```
 
+Runs `action` while holding the lock for the whole callback.
+Do not call methods on this wrapper from `action`.
+
 ##### `ConcurrentList.with_result`
 
 ```cyna
 fn with_result<U, R>(self: ConcurrentList<T>, context: U, action: fn(&List<T>, U): R): R ! SyncStatus
 ```
+
+Runs `action` while holding the lock and returns its result.
+Do not call methods on this wrapper from `action`.
 
 ##### `ConcurrentList.destroy`
 
@@ -4167,6 +4193,10 @@ fn destroy(self: ConcurrentList<T>): SyncStatus
 ```cyna
 pub struct ConcurrentSlotMap<T>
 ```
+
+Each method call takes its own lock. Batch related reads or writes in one
+`with` or `with_result` callback. Do not call methods on this wrapper from
+the callback; the lock is not reentrant.
 
 **Methods**
 
@@ -4206,11 +4236,17 @@ fn insert(self: ConcurrentSlotMap<T>, value: T): SlotMapKey ! SyncStatus
 fn with<U>(self: ConcurrentSlotMap<T>, context: U, action: fn(&SlotMap<T>, U): void): SyncStatus
 ```
 
+Runs `action` while holding the lock for the whole callback.
+Do not call methods on this wrapper from `action`.
+
 ##### `ConcurrentSlotMap.with_result`
 
 ```cyna
 fn with_result<U, R>(self: ConcurrentSlotMap<T>, context: U, action: fn(&SlotMap<T>, U): R): R ! SyncStatus
 ```
+
+Runs `action` while holding the lock and returns its result.
+Do not call methods on this wrapper from `action`.
 
 ##### `ConcurrentSlotMap.destroy`
 
@@ -4500,6 +4536,24 @@ fn with<U>(self: Arc<T>, context: U, action: fn(&T, U): void): SyncStatus
 
 ```cyna
 fn with_result<U, R>(self: Arc<T>, context: U, action: fn(&T, U): R): R ! SyncStatus
+```
+
+##### `Arc.raw`
+
+```cyna
+fn raw(self: &const Arc<T>): c_ulong
+```
+
+##### `Arc.from_raw`
+
+```cyna
+fn from_raw(raw: c_ulong): Arc<T>
+```
+
+##### `Arc.borrow`
+
+```cyna
+fn borrow(self: &const Arc<T>): &const T
 ```
 
 ### Functions

@@ -1523,7 +1523,7 @@ test "LLVM emits slice map and set function signatures" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.indexOf(u8, text, "define i32 ") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "ptr sret({ { ptr, ptr, i64, i64 }, i64, i64 })") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "ptr sret({ { ptr, ptr, i64, i64 }, i64, i64, { ptr, i64, i64 }, { ptr, i64, i64 }, i64, i64 })") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_fn_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call i32 @cyna_fn_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call i64 @cyna_fn_") != null);
@@ -2539,7 +2539,7 @@ test "LLVM emits for loops over array list slice and set" {
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_sparse_indices") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_rt_tracked_alloc_site(i64 %") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call i1 @cyna_sparse_get_copy") == null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "_copy_fn") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "_copy_fn") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "extractvalue { ptr, i64, i64 }") != null);
 }
 
@@ -2590,7 +2590,9 @@ test "LLVM emits direct map indexed reads through prelude methods" {
     const text = try lowerLlvmText(std.testing.allocator, "llvm_map_read.cy", source);
     defer std.testing.allocator.free(text);
 
-    try std.testing.expect(std.mem.indexOf(u8, text, "call i32 @cyna_fn_") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_fn_") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "_index(ptr ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "load i32, ptr %") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_sparse_indices") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call i1 @cyna_sparse_get_copy") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "_copy_fn") != null);

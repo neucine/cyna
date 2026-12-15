@@ -35,116 +35,42 @@ impl EnvPair: Clone {
     }
 }
 
-pub struct Env {
-    pairs: List<EnvPair>;
-
-    pub fn load(): Env ! ProcessError {
-        return Env {
-            pairs: load_env_pairs()!
-        };
-    }
-
-    pub fn refresh(self: &Env): void ! ProcessError {
-        self.pairs = load_env_pairs()!;
-        return;
-    }
-
-    pub fn clear(self: &Env): void ! ProcessError {
-        self.refresh()!;
-        var index: usize = 0;
-        while index < self.pairs.len() {
-            env_unset(self.pairs[index].key)!;
-            index = index + 1;
-        }
-        self.pairs.clear();
-        return;
-    }
-
-    pub fn unset(self: &Env, key: string): void ! ProcessError {
-        env_unset(key)!;
-        if find_env_pair(&self.pairs, key) is found {
-            remove_env_pair(&self.pairs, found);
-        }
-        return;
-    }
-
-    @syntax.index
-    pub fn index(self: &const Env, key: string): ?string {
-        if find_env_pair(&self.pairs, key) is found {
-            return self.pairs.storage[found].value.clone();
-        }
-        return none;
-    }
-
-    pub fn set(self: &Env, key: string, value: string): void ! ProcessError {
-        env_set(key, value)!;
-        if find_env_pair(&self.pairs, key) is found {
-            self.pairs.index_set(found, EnvPair {
-                key: key,
-                value: value
-            });
-        } else {
-            self.pairs.push(EnvPair {
-                key: key,
-                value: value
-            });
-        }
-        return;
-    }
-
-    @syntax.slice_view
-    pub fn view(self: &const Env): []const EnvPair {
-        return self.pairs.view();
-    }
-
-    @syntax.iter
-    pub fn iter(self: &const Env): EnvIter {
-        return EnvIter {
-            length: self.pairs.len(),
-            index: 0
-        };
-    }
-
-    @syntax.iter_has_next
-    pub fn iter_has_next(self: &const Env, state: &const EnvIter): bool {
-        return state.index < state.length;
-    }
-
-    @syntax.iter_next
-    pub fn iter_next(self: &const Env, state: &EnvIter): usize {
-        const value = state.index;
-        state.index = state.index + 1;
-        return value;
-    }
-
-    @syntax.iter_item
-    pub fn iter_item(self: &const Env, cursor: usize): &const EnvPair {
-        return &self.pairs.storage[cursor];
-    }
+/// Reads one variable from the current process environment.
+pub fn getenv(key: string): ?string {
+    return env_get(key);
 }
 
-pub struct EnvIter {
-    pub length: usize;
-    pub index: usize;
+/// Sets one process environment variable.
+pub fn setenv(key: string, value: string): void ! ProcessError {
+    env_set(key, value)!;
+    return;
 }
 
-fn find_env_pair(pairs: &const List<EnvPair>, key: string): ?usize {
+/// Removes one process environment variable.
+pub fn unsetenv(key: string): void ! ProcessError {
+    env_unset(key)!;
+    return;
+}
+
+/// Removes every variable from the current process environment.
+pub fn clear_environment(): void ! ProcessError {
+    const pairs = environment()!;
     var index: usize = 0;
     while index < pairs.len() {
-        if pairs.storage[index].key == key {
-            return index;
-        }
+        unsetenv(pairs[index].key)!;
         index = index + 1;
     }
-    return none;
+    return;
 }
 
-fn load_env_pairs(): List<EnvPair> !ProcessError {
+/// Returns an owned snapshot of the current process environment.
+pub fn environment(): List<EnvPair> !ProcessError {
     const entries = env_entries_dense()!;
     if entries.len() % 2 != 0 {
         throw ProcessError.io_error;
     }
-    var pairs: List<EnvPair> = [];
+    var pairs: List<EnvPair> = list<EnvPair>();
+    pairs.reserve(entries.len() / 2);
     var index: usize = 0;
     while index < entries.len() {
         pairs.push(EnvPair {
@@ -154,13 +80,6 @@ fn load_env_pairs(): List<EnvPair> !ProcessError {
         index = index + 2;
     }
     return pairs;
-}
-
-fn remove_env_pair(pairs: &List<EnvPair>, index: usize): void {
-    const last = pairs.pop();
-    if index < pairs.len() {
-        pairs.storage[index] = last;
-    }
 }
 
 pub struct ExitStatus {
@@ -216,142 +135,60 @@ pub struct CommandBuilder {
     pub stderr_configured: bool;
 
     pub fn arg(self: CommandBuilder, value: string): CommandBuilder {
-        var next_argv = self.argv.clone();
-        next_argv.push(value);
-        return CommandBuilder {
-            program: self.program,
-            argv: next_argv,
-            cwd_path: self.cwd_path,
-            env_pairs: self.env_pairs.clone(),
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: self.stderr_configured,
-        };
+        var next = self;
+        next.argv.push(value);
+        return next;
     }
 
     pub fn args(self: CommandBuilder, values: []const string): CommandBuilder {
-        var next_argv = self.argv.clone();
+        var next = self;
         for value in values {
-            next_argv.push(value);
+            next.argv.push(value);
         }
-        return CommandBuilder {
-            program: self.program,
-            argv: next_argv,
-            cwd_path: self.cwd_path,
-            env_pairs: self.env_pairs.clone(),
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: self.stderr_configured,
-        };
+        return next;
     }
 
     pub fn cwd(self: CommandBuilder, path: string): CommandBuilder {
-        return CommandBuilder {
-            program: self.program,
-            argv: self.argv.clone(),
-            cwd_path: path,
-            env_pairs: self.env_pairs.clone(),
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: self.stderr_configured,
-        };
+        var next = self;
+        next.cwd_path = path;
+        return next;
     }
 
     pub fn env(self: CommandBuilder, key: string, value: string): CommandBuilder {
-        var next_env_pairs = self.env_pairs.clone();
-        next_env_pairs.push(EnvPair {
+        var next = self;
+        next.env_pairs.push(EnvPair {
             key: key,
             value: value,
         });
-        return CommandBuilder {
-            program: self.program,
-            argv: self.argv.clone(),
-            cwd_path: self.cwd_path,
-            env_pairs: next_env_pairs,
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: self.stderr_configured,
-        };
+        return next;
     }
 
     pub fn clear_env(self: CommandBuilder): CommandBuilder {
-        return CommandBuilder {
-            program: self.program,
-            argv: self.argv.clone(),
-            cwd_path: self.cwd_path,
-            env_pairs: [],
-            clear_env_flag: true,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: self.stderr_configured,
-        };
+        var next = self;
+        next.env_pairs.clear();
+        next.clear_env_flag = true;
+        return next;
     }
 
     pub fn stdin(self: CommandBuilder, mode: Stdio): CommandBuilder {
-        return CommandBuilder {
-            program: self.program,
-            argv: self.argv.clone(),
-            cwd_path: self.cwd_path,
-            env_pairs: self.env_pairs.clone(),
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: true,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: self.stderr_configured,
-        };
+        var next = self;
+        next.stdin_mode = mode;
+        next.stdin_configured = true;
+        return next;
     }
 
     pub fn stdout(self: CommandBuilder, mode: Stdio): CommandBuilder {
-        return CommandBuilder {
-            program: self.program,
-            argv: self.argv.clone(),
-            cwd_path: self.cwd_path,
-            env_pairs: self.env_pairs.clone(),
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: mode,
-            stderr_mode: self.stderr_mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: true,
-            stderr_configured: self.stderr_configured,
-        };
+        var next = self;
+        next.stdout_mode = mode;
+        next.stdout_configured = true;
+        return next;
     }
 
     pub fn stderr(self: CommandBuilder, mode: Stdio): CommandBuilder {
-        return CommandBuilder {
-            program: self.program,
-            argv: self.argv.clone(),
-            cwd_path: self.cwd_path,
-            env_pairs: self.env_pairs.clone(),
-            clear_env_flag: self.clear_env_flag,
-            stdin_mode: self.stdin_mode,
-            stdout_mode: self.stdout_mode,
-            stderr_mode: mode,
-            stdin_configured: self.stdin_configured,
-            stdout_configured: self.stdout_configured,
-            stderr_configured: true,
-        };
+        var next = self;
+        next.stderr_mode = mode;
+        next.stderr_configured = true;
+        return next;
     }
 
     pub fn run(self: CommandBuilder, input: ?[]const u8 = none): ExitStatus ! ProcessError {
@@ -545,6 +382,7 @@ pub extern c fn cwd(): string ! ProcessError;
 pub extern c fn exe_path(): string ! ProcessError;
 pub extern c fn pid(): u32 ! ProcessError;
 pub extern c fn parent_pid(): ?u32 ! ProcessError;
+extern c fn env_get(key: string): ?string;
 extern c fn env_set(key: string, value: string): void ! ProcessError;
 extern c fn env_unset(key: string): void ! ProcessError;
 pub extern c fn stdin_is_tty(): bool ! ProcessError;
@@ -553,7 +391,7 @@ pub extern c fn stderr_is_tty(): bool ! ProcessError;
 pub extern c fn exit(code: i32): void;
 
 extern {
-    c fn args_dense(): [:]string;
+    c fn args_view(): []const string;
     c fn env_entries_dense(): [:]string ! ProcessError;
     c fn run_raw(command: RawCommandBuilder): ExitStatus ! ProcessError;
     c fn run_with_input_raw(command: RawCommandBuilder, input: []const u8): ExitStatus ! ProcessError;
@@ -578,13 +416,8 @@ extern {
     c fn pipe_drop_raw(pipe: c_size_t): void;
 }
 
-pub fn args(): List<string> {
-    const storage = args_dense();
-    const capacity = storage.len();
-    return List<string> {
-        storage: storage,
-        capacity: capacity,
-    };
+pub fn args(): []const string {
+    return args_view();
 }
 
 pub fn command(program: string): CommandBuilder {

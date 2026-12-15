@@ -64,8 +64,9 @@ pub struct Object {
     }
 
     pub fn bool(self: &const Object, key: string): ?bool {
-        if self.has(key) {
-            switch self[key] {
+        if self.find_index(key) is index {
+            const value: &const Value = &self.members[index].value;
+            switch value {
                 .bool(flag) => {
                     return flag;
                 }
@@ -82,8 +83,9 @@ pub struct Object {
     }
 
     pub fn i64(self: &const Object, key: string): ?i64 {
-        if self.has(key) {
-            switch self[key] {
+        if self.find_index(key) is index {
+            const value: &const Value = &self.members[index].value;
+            switch value {
                 .number(number) => {
                     const parsed = i64.from_string(number.spelling) catch (problem) {
                         const ignored = problem;
@@ -100,8 +102,9 @@ pub struct Object {
     }
 
     pub fn float(self: &const Object, key: string): ?f64 {
-        if self.has(key) {
-            switch self[key] {
+        if self.find_index(key) is index {
+            const value: &const Value = &self.members[index].value;
+            switch value {
                 .number(number) => {
                     const parsed = f64.from_string(number.spelling) catch (problem) {
                         const ignored = problem;
@@ -118,8 +121,9 @@ pub struct Object {
     }
 
     pub fn string(self: &const Object, key: string): ?string {
-        if self.has(key) {
-            switch self[key] {
+        if self.find_index(key) is index {
+            const value: &const Value = &self.members[index].value;
+            switch value {
                 .string(text) => {
                     return text;
                 }
@@ -236,6 +240,95 @@ pub union Value {
 const max_depth: usize = 256;
 const quote: u8 = 34;
 const backslash: u8 = 92;
+const key_index_threshold: usize = 8;
+
+fn zero_json_index_buffer(capacity: usize): [:]usize {
+    var out: [:]usize = [: capacity]usize;
+    var index: usize = 0;
+    while index < capacity {
+        out.push(0);
+        index = index + 1;
+    }
+    return out;
+}
+
+fn next_key_bucket_count(count: usize): usize {
+    var capacity: usize = 16;
+    while capacity < count * 2 {
+        capacity = capacity * 2;
+    }
+    return capacity;
+}
+
+fn find_member_key_index(
+    members: &const List<Member>,
+    buckets: &const [:]usize,
+    links: &const [:]usize,
+    key: &const string,
+    hash: usize
+): ?usize {
+    const bucket = hash & (buckets.len() - 1);
+    var encoded = buckets[bucket];
+    while encoded != 0 {
+        const slot = encoded - 1;
+        if members[slot].key.equal(key) {
+            return slot;
+        }
+        encoded = links[slot];
+    }
+    return none;
+}
+
+fn rebuild_member_key_index(
+    members: &const List<Member>,
+    buckets: &[:]usize,
+    links: &[:]usize
+): void {
+    var slot: usize = 0;
+    while slot < members.len() {
+        const hash = members[slot].key.hash() as usize;
+        const bucket = hash & (buckets.len() - 1);
+        links[slot] = buckets[bucket];
+        buckets[bucket] = slot + 1;
+        slot = slot + 1;
+    }
+    return;
+}
+
+fn find_seen_key_index(
+    keys: &const List<string>,
+    buckets: &const [:]usize,
+    links: &const [:]usize,
+    key: &const string,
+    hash: usize
+): ?usize {
+    const bucket = hash & (buckets.len() - 1);
+    var encoded = buckets[bucket];
+    while encoded != 0 {
+        const slot = encoded - 1;
+        if keys[slot].equal(key) {
+            return slot;
+        }
+        encoded = links[slot];
+    }
+    return none;
+}
+
+fn rebuild_seen_key_index(
+    keys: &const List<string>,
+    buckets: &[:]usize,
+    links: &[:]usize
+): void {
+    var slot: usize = 0;
+    while slot < keys.len() {
+        const hash = keys[slot].hash() as usize;
+        const bucket = hash & (buckets.len() - 1);
+        links[slot] = buckets[bucket];
+        buckets[bucket] = slot + 1;
+        slot = slot + 1;
+    }
+    return;
+}
 
 fn is_json_whitespace(byte: u8): bool {
     return byte == 32 or byte == 9 or byte == 10 or byte == 13;
@@ -337,6 +430,7 @@ fn validate_utf8_bytes(text: []const u8): void ! Error {
 struct Parser {
     text: string;
     pos: usize;
+    validate_only: bool;
 
     fn skip_whitespace(self: &Parser): void {
         const bytes = self.text.bytes();
@@ -407,7 +501,7 @@ struct Parser {
         }
     }
 
-    fn parse_string(self: &Parser): string ! Error {
+    fn parse_string(self: &Parser, keep: bool): string ! Error {
         const source = self.text.bytes();
         if self.pos >= source.len() or source[self.pos] != quote {
             throw Error.invalid_token;
@@ -419,10 +513,13 @@ struct Parser {
             const byte = source[self.pos];
             if byte == quote {
                 self.pos = self.pos + 1;
-                return string.from(decoded.view()) catch (code) {
-                    const ignored = code;
-                    throw Error.invalid_utf8;
-                };
+                if keep {
+                    return string.from(decoded.view()) catch (code) {
+                        const ignored = code;
+                        throw Error.invalid_utf8;
+                    };
+                }
+                return "";
             }
 
             if byte == backslash {
@@ -434,21 +531,37 @@ struct Parser {
                 const escaped = source[self.pos];
                 self.pos = self.pos + 1;
                 if escaped == quote {
-                    self.append_byte(&decoded, quote);
+                    if keep {
+                        self.append_byte(&decoded, quote);
+                    }
                 } else if escaped == backslash {
-                    self.append_byte(&decoded, backslash);
+                    if keep {
+                        self.append_byte(&decoded, backslash);
+                    }
                 } else if escaped == 47 {
-                    self.append_byte(&decoded, 47);
+                    if keep {
+                        self.append_byte(&decoded, 47);
+                    }
                 } else if escaped == 98 {
-                    self.append_byte(&decoded, 8);
+                    if keep {
+                        self.append_byte(&decoded, 8);
+                    }
                 } else if escaped == 102 {
-                    self.append_byte(&decoded, 12);
+                    if keep {
+                        self.append_byte(&decoded, 12);
+                    }
                 } else if escaped == 110 {
-                    self.append_byte(&decoded, 10);
+                    if keep {
+                        self.append_byte(&decoded, 10);
+                    }
                 } else if escaped == 114 {
-                    self.append_byte(&decoded, 13);
+                    if keep {
+                        self.append_byte(&decoded, 13);
+                    }
                 } else if escaped == 116 {
-                    self.append_byte(&decoded, 9);
+                    if keep {
+                        self.append_byte(&decoded, 9);
+                    }
                 } else if escaped == 117 {
                     var codepoint = self.parse_hex_quad()!;
                     if codepoint >= 55296 and codepoint <= 56319 {
@@ -464,7 +577,9 @@ struct Parser {
                     } else if codepoint >= 56320 and codepoint <= 57343 {
                         throw Error.invalid_unicode;
                     }
-                    self.append_codepoint(&decoded, codepoint);
+                    if keep {
+                        self.append_codepoint(&decoded, codepoint);
+                    }
                 } else {
                     throw Error.invalid_escape;
                 }
@@ -472,7 +587,9 @@ struct Parser {
                 if byte < 32 {
                     throw Error.invalid_escape;
                 }
-                self.append_byte(&decoded, byte);
+                if keep {
+                    self.append_byte(&decoded, byte);
+                }
                 self.pos = self.pos + 1;
             }
         }
@@ -545,7 +662,9 @@ struct Parser {
 
         while true {
             const value = self.parse_value(depth + 1)!;
-            items.push(value);
+            if not self.validate_only {
+                items.push(value);
+            }
             self.skip_whitespace();
             if self.pos >= self.text.len() {
                 throw Error.unexpected_end;
@@ -567,11 +686,23 @@ struct Parser {
         throw Error.invalid_token;
     }
 
-    fn has_member(self: &const Parser, members: &const List<Member>, key: string): bool {
+    fn has_member(self: &const Parser, members: &const List<Member>, key: &const string): bool {
         const ignored = self;
         var index: usize = 0;
         while index < members.len() {
-            if members[index].key == key {
+            if members[index].key.equal(key) {
+                return true;
+            }
+            index = index + 1;
+        }
+        return false;
+    }
+
+    fn has_seen_key(self: &const Parser, keys: &const List<string>, key: &const string): bool {
+        const ignored = self;
+        var index: usize = 0;
+        while index < keys.len() {
+            if keys[index].equal(key) {
                 return true;
             }
             index = index + 1;
@@ -583,6 +714,9 @@ struct Parser {
         self.pos = self.pos + 1;
         self.skip_whitespace();
         var members: List<Member> = list<Member>();
+        var seen_keys: List<string> = list<string>();
+        var buckets: [:]usize = zero_json_index_buffer(0);
+        var links: [:]usize = zero_json_index_buffer(0);
 
         if self.pos < self.text.len() and self.text.bytes()[self.pos] == 125 {
             self.pos = self.pos + 1;
@@ -592,8 +726,37 @@ struct Parser {
         }
 
         while true {
-            const key = self.parse_string()!;
-            if self.has_member(&members, key) {
+            const key = self.parse_string(true)!;
+            const hash = key.hash() as usize;
+            var prior_count = members.len();
+            if self.validate_only {
+                prior_count = seen_keys.len();
+            }
+            var duplicate = false;
+            if prior_count >= key_index_threshold {
+                const desired_buckets = next_key_bucket_count(prior_count + 1);
+                if buckets.len() < desired_buckets {
+                    buckets = zero_json_index_buffer(desired_buckets);
+                    if links.len() < prior_count {
+                        links = zero_json_index_buffer(prior_count);
+                    }
+                    if self.validate_only {
+                        rebuild_seen_key_index(&seen_keys, &buckets, &links);
+                    } else {
+                        rebuild_member_key_index(&members, &buckets, &links);
+                    }
+                }
+                if self.validate_only {
+                    duplicate = find_seen_key_index(&seen_keys, &buckets, &links, &key, hash) != none;
+                } else {
+                    duplicate = find_member_key_index(&members, &buckets, &links, &key, hash) != none;
+                }
+            } else if self.validate_only {
+                duplicate = self.has_seen_key(&seen_keys, &key);
+            } else {
+                duplicate = self.has_member(&members, &key);
+            }
+            if duplicate {
                 throw Error.duplicate_key;
             }
             self.skip_whitespace();
@@ -604,10 +767,22 @@ struct Parser {
             self.skip_whitespace();
 
             const value = self.parse_value(depth + 1)!;
-            members.push(Member {
-                key: key,
-                value: value
-            });
+            if self.validate_only {
+                seen_keys.push(key);
+            } else {
+                members.push(Member {
+                    key: key,
+                    value: value
+                });
+            }
+            if buckets.len() != 0 {
+                if links.len() <= prior_count {
+                    links.push(0);
+                }
+                const bucket = hash & (buckets.len() - 1);
+                links[prior_count] = buckets[bucket];
+                buckets[bucket] = prior_count + 1;
+            }
             self.skip_whitespace();
             if self.pos >= self.text.len() {
                 throw Error.unexpected_end;
@@ -649,7 +824,7 @@ struct Parser {
             return value;
         }
         if byte == quote {
-            const text = self.parse_string()!;
+            const text = self.parse_string(not self.validate_only)!;
             const value: Value = .string(text);
             return value;
         }
@@ -674,10 +849,11 @@ struct Parser {
     }
 }
 
-fn parse_utf8(text: string): Value ! Error {
+fn parse_utf8_mode(text: string, validate_only: bool): Value ! Error {
     var parser = Parser {
         text: text,
-        pos: 0
+        pos: 0,
+        validate_only: validate_only
     };
     parser.skip_whitespace();
     const value = parser.parse_value(0)!;
@@ -686,6 +862,10 @@ fn parse_utf8(text: string): Value ! Error {
         throw Error.trailing_data;
     }
     return value;
+}
+
+fn parse_utf8(text: string): Value ! Error {
+    return parse_utf8_mode(text, false);
 }
 
 fn parse_bytes(text: []const u8): Value ! Error {
@@ -701,7 +881,7 @@ pub union JSONText = string | []u8 | []const u8;
 
 pub fn parse<T: JSONText>(text: T): Value ! Error {
     if (T == string) {
-        return parse_bytes(text.bytes())!;
+        return parse_utf8(text)!;
     } else {
         const bytes: []const u8 = text;
         return parse_bytes(bytes)!;
@@ -709,7 +889,17 @@ pub fn parse<T: JSONText>(text: T): Value ! Error {
 }
 
 pub fn validate<T: JSONText>(text: T): void ! Error {
-    const ignored = parse(text)!;
+    if (T == string) {
+        const ignored = parse_utf8_mode(text, true)!;
+    } else {
+        const bytes: []const u8 = text;
+        validate_utf8_bytes(bytes)!;
+        const decoded = string.from(bytes) catch (code) {
+            const ignored = code;
+            throw Error.invalid_utf8;
+        };
+        const ignored = parse_utf8_mode(decoded, true)!;
+    }
     return;
 }
 

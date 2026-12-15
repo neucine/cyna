@@ -1,26 +1,26 @@
-import { Env, ProcessError } from std.process;
+import { clear_environment, environment, getenv, setenv, unsetenv, ProcessError } from std.process;
 
 fn main(): i32 {
-    var env = Env.load() catch (problem) {
+    const initial = environment() catch (problem) {
         return (problem as i32) + 20;
     };
 
-    const initial_count = env[..].len();
+    const initial_count = initial.len();
     if initial_count == 0 {
         return 1;
     }
 
-    env.set("CYNA=INVALID", "value") catch (problem) {
+    setenv("CYNA=INVALID", "value") catch (problem) {
         if problem != ProcessError.invalid_argument {
             return 12;
         }
         const ignored = problem;
     };
 
-    env.set("CYNA_ENV_FIXTURE", "first") catch (problem) {
+    setenv("CYNA_ENV_FIXTURE", "first") catch (problem) {
         return (problem as i32) + 30;
     };
-    if env["CYNA_ENV_FIXTURE"] is value {
+    if getenv("CYNA_ENV_FIXTURE") is value {
         if value != "first" {
             return 2;
         }
@@ -28,58 +28,83 @@ fn main(): i32 {
         return 3;
     }
 
-    env.set("CYNA_ENV_FIXTURE", "second") catch (problem) {
+    setenv("CYNA_ENV_FIXTURE", "second") catch (problem) {
         return (problem as i32) + 40;
     };
 
+    const before_change = environment() catch (problem) {
+        return (problem as i32) + 50;
+    };
+    if before_change.len() != initial_count + 1 {
+        return 4;
+    }
     var seen = false;
-    for pair in env {
+    for pair in before_change {
         if pair.key == "CYNA_ENV_FIXTURE" {
             if pair.value != "second" {
-                return 4;
+                return 5;
             }
             seen = true;
         }
     }
     if not seen {
-        return 5;
-    }
-
-    if env[..].len() != initial_count + 1 {
         return 6;
     }
 
-    env.unset("CYNA_ENV_FIXTURE") catch (problem) {
-        return (problem as i32) + 70;
+    setenv("CYNA_ENV_FIXTURE", "changed") catch (problem) {
+        return (problem as i32) + 60;
     };
-    if env["CYNA_ENV_FIXTURE"] is value {
-        const ignored = value;
-        return 7;
-    }
-
-    env.set("CYNA_ENV_FIXTURE", "refreshed") catch (problem) {
-        return (problem as i32) + 80;
-    };
-    env.refresh() catch (problem) {
-        return (problem as i32) + 90;
-    };
-    if env["CYNA_ENV_FIXTURE"] is value {
-        if value != "refreshed" {
-            return 8;
+    if getenv("CYNA_ENV_FIXTURE") is value {
+        if value != "changed" {
+            return 7;
         }
     } else {
-        return 9;
+        return 8;
     }
-
-    env.clear() catch (problem) {
-        return (problem as i32) + 100;
-    };
-    if env[..].len() != 0 {
+    var snapshot_kept_second = false;
+    for pair in before_change {
+        if pair.key == "CYNA_ENV_FIXTURE" {
+            if pair.value != "second" {
+                return 9;
+            }
+            snapshot_kept_second = true;
+        }
+    }
+    if not snapshot_kept_second {
         return 10;
     }
-    if env["CYNA_ENV_FIXTURE"] is value {
+
+    unsetenv("CYNA_ENV_FIXTURE") catch (problem) {
+        return (problem as i32) + 70;
+    };
+    if getenv("CYNA_ENV_FIXTURE") is value {
         const ignored = value;
         return 11;
+    }
+
+    setenv("CYNA_ENV_FIXTURE", "refreshed") catch (problem) {
+        return (problem as i32) + 80;
+    };
+    if getenv("CYNA_ENV_FIXTURE") is value {
+        if value != "refreshed" {
+            return 12;
+        }
+    } else {
+        return 13;
+    }
+
+    clear_environment() catch (problem) {
+        return (problem as i32) + 100;
+    };
+    const cleared = environment() catch (problem) {
+        return (problem as i32) + 110;
+    };
+    if cleared.len() != 0 {
+        return 14;
+    }
+    if getenv("CYNA_ENV_FIXTURE") is value {
+        const ignored = value;
+        return 15;
     }
     return 0;
 }

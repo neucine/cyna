@@ -186,6 +186,11 @@ test "lsp keeps collection bound and ownership failures on the user operation" {
             \\        return self.id == other.id;
             \\    }
             \\}
+            \\impl Key: Hash {
+            \\    fn hash(self: &const Key): u64 {
+            \\        return self.id as u64;
+            \\    }
+            \\}
             \\fn main(): i32 {
             \\    var values: Map<Key, i32> = map<Key, i32>();
             \\    const keys = values.keys();
@@ -193,7 +198,7 @@ test "lsp keeps collection bound and ownership failures on the user operation" {
             \\}
             ,
             .expected = "method `keys` is unavailable for receiver",
-            .expected_line = 12,
+            .expected_line = 17,
             .expects_definition_diagnostic = true,
         },
     };

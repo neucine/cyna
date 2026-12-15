@@ -11,6 +11,7 @@ pub extern c fn eprint_newline(): void;
 pub extern c fn int_to_string(value: i64, signed: bool): string;
 pub extern c fn bool_to_string(value: bool): string;
 extern c fn char_to_string(value: char): string;
+extern c fn hash_char(value: char): u64;
 extern c fn parse_f64(text: []const u8, out: *c_double): c_int;
 extern c fn parse_f32(text: []const u8, out: *c_float): c_int;
 @concurrency.trusted_extern
@@ -74,6 +75,10 @@ pub enum ParseError: i32 {
 pub protocol FromString {
     type Error;
     fn from_string(text: string): Self ! Self.Error;
+}
+
+pub protocol Default {
+    fn default(): Self;
 }
 
 impl string: Clone {
@@ -265,6 +270,82 @@ impl bool: Clone {
 impl char: Clone {
     fn clone(self: &const char): char {
         return self;
+    }
+}
+
+impl i8: Default {
+    fn default(): i8 {
+        return 0;
+    }
+}
+impl i16: Default {
+    fn default(): i16 {
+        return 0;
+    }
+}
+impl i32: Default {
+    fn default(): i32 {
+        return 0;
+    }
+}
+impl i64: Default {
+    fn default(): i64 {
+        return 0;
+    }
+}
+impl u8: Default {
+    fn default(): u8 {
+        return 0;
+    }
+}
+impl u16: Default {
+    fn default(): u16 {
+        return 0;
+    }
+}
+impl u32: Default {
+    fn default(): u32 {
+        return 0;
+    }
+}
+impl u64: Default {
+    fn default(): u64 {
+        return 0;
+    }
+}
+impl isize: Default {
+    fn default(): isize {
+        return 0;
+    }
+}
+impl usize: Default {
+    fn default(): usize {
+        return 0;
+    }
+}
+impl f32: Default {
+    fn default(): f32 {
+        return 0.0;
+    }
+}
+impl f64: Default {
+    fn default(): f64 {
+        return 0.0;
+    }
+}
+impl bool: Default {
+    fn default(): bool {
+        return false;
+    }
+}
+impl string: Default {
+    fn default(): string {
+        return "";
+    }
+}
+impl char: Default {
+    fn default(): char {
+        return 0 as char;
     }
 }
 
@@ -592,6 +673,39 @@ impl string: Hash {
         return result;
     }
 }
+impl char: Hash {
+    fn hash(self: &const char): u64 {
+        return hash_char(self);
+    }
+}
+impl f32: Hash {
+    fn hash(self: &const f32): u64 {
+        var bits = self as~ u32;
+        if bits == 0x80000000 {
+            bits = 0;
+        }
+        return bits as u64;
+    }
+}
+impl f64: Hash {
+    fn hash(self: &const f64): u64 {
+        var bits = self as~ u64;
+        if bits == 0x8000000000000000 {
+            bits = 0;
+        }
+        return bits;
+    }
+}
+
+fn zero_index_buffer(capacity: usize): [:]usize {
+    var out: [:]usize = [: capacity]usize;
+    var index: usize = 0;
+    while index < capacity {
+        out.push(0);
+        index = index + 1;
+    }
+    return out;
+}
 
 // Prelude-owned growable dense container layered over `[:]T`.
 pub struct List<T> {
@@ -691,9 +805,9 @@ impl<T: Clone> List<T>: Clone {
     fn clone(self: &const List<T>): List<T> {
         var out = List<T> {
             storage: [:]T[],
-            capacity: self.capacity
+            capacity: self.storage.len()
         };
-        out.storage.reserve(self.capacity);
+        out.storage.reserve(self.storage.len());
         var index: usize = 0;
         while index < self.storage.len() {
             out.storage.push(self.storage[index].clone());
@@ -725,10 +839,38 @@ pub struct ListIter<T> {
     pub index: usize;
 }
 
-pub struct Set<T: Equal> {
+pub struct Set<T: Equal & Hash> {
     pub slots: [;]T;
     pub count: usize;
     pub capacity: usize;
+    links: [:]usize;
+    buckets: [:]usize;
+    free_head: usize;
+    next_slot: usize;
+
+    fn rebuild_buckets(self: &Set<T>): void {
+        if self.links.len() != self.capacity {
+            self.links = zero_index_buffer(self.capacity);
+        }
+        var bucket_capacity: usize = self.capacity * 2;
+        if bucket_capacity < 8 {
+            bucket_capacity = 8;
+        }
+        self.buckets = zero_index_buffer(bucket_capacity);
+        var idx: usize = 0;
+        while idx < self.capacity {
+            var slot_hash: usize = 0;
+            if &self.slots[idx] is current {
+                slot_hash = current.hash() as usize;
+            }
+            if self.slots.contains_index(idx) {
+                const bucket = slot_hash & (self.buckets.len() - 1);
+                self.links[idx] = self.buckets[bucket];
+                self.buckets[bucket] = idx + 1;
+            }
+            idx = idx + 1;
+        }
+    }
 
     fn grow(self: &Set<T>): void {
         var new_capacity: usize = self.capacity * 2;
@@ -737,15 +879,14 @@ pub struct Set<T: Equal> {
         }
 
         var grown = [; new_capacity]T;
-        var next: usize = 0;
         for idx in self.slots.indices() {
             if take self.slots[idx] is current {
-                grown.insert(next, current);
-                next = next + 1;
+                grown.insert(idx, current);
             }
         }
         self.slots = grown;
         self.capacity = new_capacity;
+        self.rebuild_buckets();
     }
 
     pub fn len(self: &const Set<T>): usize {
@@ -759,109 +900,198 @@ pub struct Set<T: Equal> {
     pub fn clear(self: &Set<T>): void {
         self.slots.clear();
         self.count = 0;
+        self.free_head = 0;
+        self.next_slot = 0;
+        var bucket: usize = 0;
+        while bucket < self.buckets.len() {
+            self.buckets[bucket] = 0;
+            bucket = bucket + 1;
+        }
     }
 
-    fn contains_ref(self: &const Set<T>, value: &const T): bool {
-        for idx in self.slots.indices() {
-            if &self.slots[idx] is current {
+    fn find_index_ref(self: &const Set<T>, value: &const T, hash: usize): ?usize {
+        if self.buckets.len() == 0 {
+            return none;
+        }
+        const bucket = hash & (self.buckets.len() - 1);
+        var encoded = self.buckets[bucket];
+        while encoded != 0 {
+            const slot = encoded - 1;
+            if &self.slots[slot] is current {
                 if current.equal(value) {
-                    return true;
+                    return slot;
                 }
             }
+            encoded = self.links[slot];
         }
-        return false;
+        return none;
     }
 
     pub fn contains(self: &const Set<T>, value: T): bool {
         var query = value;
-        return self.contains_ref(&query);
+        const hash = query.hash() as usize;
+        if self.find_index_ref(&query, hash) is idx {
+            const ignored = idx;
+            return true;
+        }
+        return false;
     }
 
-    fn insert_at(self: &Set<T>, index: usize, value: T): void {
-        self.slots.insert(index, value);
-        self.count = self.count + 1;
+    fn allocate_slot(self: &Set<T>): usize {
+        if self.free_head != 0 {
+            const slot = self.free_head - 1;
+            self.free_head = self.links[slot];
+            return slot;
+        }
+        const slot = self.next_slot;
+        self.next_slot = self.next_slot + 1;
+        return slot;
     }
 
     pub fn add(self: &Set<T>, value: T): void {
         var item = value;
-        if self.contains_ref(&item) {
+        const hash = item.hash() as usize;
+        if self.find_index_ref(&item, hash) is idx {
+            const ignored = idx;
             return;
         }
-        if self.count == self.capacity {
+        if self.free_head == 0 and self.next_slot == self.capacity {
             self.grow();
         }
-        var idx: usize = 0;
-        while idx < self.capacity {
-            if self.slots[idx] is none {
-                self.insert_at(idx, item);
+        const slot = self.allocate_slot();
+        self.slots.insert(slot, item);
+        const bucket = hash & (self.buckets.len() - 1);
+        self.links[slot] = self.buckets[bucket];
+        self.buckets[bucket] = slot + 1;
+        self.count = self.count + 1;
+    }
+
+    fn unlink(self: &Set<T>, hash: usize, slot: usize): void {
+        const bucket = hash & (self.buckets.len() - 1);
+        var encoded = self.buckets[bucket];
+        var previous: usize = 0;
+        while encoded != 0 {
+            const current = encoded - 1;
+            if current == slot {
+                if previous == 0 {
+                    self.buckets[bucket] = self.links[current];
+                } else {
+                    self.links[previous] = self.links[current];
+                }
                 return;
             }
-            idx = idx + 1;
+            previous = current;
+            encoded = self.links[current];
         }
     }
 
+    pub fn remove(self: &Set<T>, value: T): bool {
+        var query = value;
+        const hash = query.hash() as usize;
+        if self.find_index_ref(&query, hash) is slot {
+            self.unlink(hash, slot);
+            if take self.slots[slot] is removed {
+                const ignored = removed;
+            }
+            self.links[slot] = self.free_head;
+            self.free_head = slot + 1;
+            self.count = self.count - 1;
+            return true;
+        }
+        return false;
+    }
+
     @syntax.index
-    pub fn index(self: &const Set<T>, index: usize): T {
-        return self.slots[index] as T;
+    pub fn index(self: &const Set<T>, index: usize): &const T {
+        if &self.slots[index] is current {
+            return &current;
+        }
+        panic("Set index is empty");
     }
 
     @syntax.iter
     pub fn iter(self: &const Set<T>): SetIter<T> {
-        var positions = [: self.count]usize;
-        for idx in self.slots.indices() {
-            if self.slots[idx] is current {
-                const ignored = current;
-                positions.push(idx);
-            }
-        }
         return SetIter<T> {
-            positions: positions,
             index: 0
         };
     }
     @syntax.iter_has_next
     pub fn iter_has_next(self: &const Set<T>, state: &const SetIter<T>): bool {
-        return state.index < state.positions.len();
+        var idx = state.index;
+        while idx < self.capacity {
+            if self.slots.contains_index(idx) {
+                return true;
+            }
+            idx = idx + 1;
+        }
+        return false;
     }
     @syntax.iter_next
     pub fn iter_next(self: &const Set<T>, state: &SetIter<T>): usize {
-        const value = state.positions[state.index];
-        state.index = state.index + 1;
-        return value;
+        var idx = state.index;
+        while idx < self.capacity {
+            if self.slots.contains_index(idx) {
+                state.index = idx + 1;
+                return idx;
+            }
+            idx = idx + 1;
+        }
+        state.index = self.capacity;
+        return self.capacity;
     }
     @syntax.iter_item
-    pub fn iter_item(self: &const Set<T>, cursor: usize): T {
-        return self.slots[cursor] as T;
+    pub fn iter_item(self: &const Set<T>, cursor: usize): &const T {
+        if &self.slots[cursor] is current {
+            return &current;
+        }
+        panic("Set iterator cursor is empty");
     }
 
 }
 
-impl<T: Equal & Clone> Set<T>: Clone {
+impl<T: Equal & Hash & Clone> Set<T>: Clone {
     fn clone(self: &const Set<T>): Set<T> {
         var out = Set<T> {
             slots: [; self.capacity]T,
-            count: self.count,
-            capacity: self.capacity
+            count: 0,
+            capacity: self.capacity,
+            links: zero_index_buffer(self.capacity),
+            buckets: zero_index_buffer(0),
+            free_head: 0,
+            next_slot: 0
         };
-        for idx in self.slots.indices() {
+        var idx: usize = 0;
+        while idx < self.capacity {
             if &self.slots[idx] is current {
                 out.slots.insert(idx, current.clone());
+                out.count = out.count + 1;
+                out.next_slot = idx + 1;
+            } else {
+                out.links[idx] = out.free_head;
+                out.free_head = idx + 1;
             }
+            idx = idx + 1;
+        }
+        if self.capacity > 0 {
+            out.rebuild_buckets();
         }
         return out;
     }
 }
 
-pub fn set<T: Equal>(): Set<T> {
+pub fn set<T: Equal & Hash>(): Set<T> {
     return Set<T> {
         slots: [; 0]T,
         count: 0,
-        capacity: 0
+        capacity: 0,
+        links: zero_index_buffer(0),
+        buckets: zero_index_buffer(0),
+        free_head: 0,
+        next_slot: 0
     };
 }
 
 pub struct SetIter<T> {
-    pub positions: [:]usize;
     pub index: usize;
 }
 
@@ -1020,43 +1250,40 @@ pub struct MapKeys<K, V> {
     }
 
     @syntax.index
-    pub fn index(self: &const MapKeys<K, V>, index: usize): K {
-        return self.slots[index] as K;
+    pub fn index(self: &const MapKeys<K, V>, index: usize): &const K {
+        if &self.slots[index] is key {
+            return &key;
+        }
+        panic("MapKeys index is empty");
     }
 
     @syntax.iter
     pub fn iter(self: &const MapKeys<K, V>): MapKeysIter<K, V> {
-        var positions = [: self.count]usize;
-        for idx in self.slots.indices() {
-            if self.slots[idx] is key {
-                const ignored = key;
-                positions.push(idx);
-            }
-        }
         return MapKeysIter<K, V> {
-            positions: positions,
             index: 0
         };
     }
     @syntax.iter_has_next
     pub fn iter_has_next(self: &const MapKeys<K, V>, state: &const MapKeysIter<K, V>): bool {
-        return state.index < state.positions.len();
+        return state.index < self.count;
     }
     @syntax.iter_next
     pub fn iter_next(self: &const MapKeys<K, V>, state: &MapKeysIter<K, V>): usize {
-        const value = state.positions[state.index];
+        const value = state.index;
         state.index = state.index + 1;
         return value;
     }
     @syntax.iter_item
-    pub fn iter_item(self: &const MapKeys<K, V>, cursor: usize): K {
-        return self.slots[cursor] as K;
+    pub fn iter_item(self: &const MapKeys<K, V>, cursor: usize): &const K {
+        if &self.slots[cursor] is key {
+            return &key;
+        }
+        panic("MapKeys iterator cursor is empty");
     }
 
 }
 
 pub struct MapKeysIter<K, V> {
-    pub positions: [:]usize;
     pub index: usize;
 }
 
@@ -1070,50 +1297,75 @@ pub struct MapValues<K, V> {
     }
 
     @syntax.index
-    pub fn index(self: &const MapValues<K, V>, index: usize): V {
-        return self.slots[index] as V;
+    pub fn index(self: &const MapValues<K, V>, index: usize): &const V {
+        if &self.slots[index] is value {
+            return &value;
+        }
+        panic("MapValues index is empty");
     }
 
     @syntax.iter
     pub fn iter(self: &const MapValues<K, V>): MapValuesIter<K, V> {
-        var positions = [: self.count]usize;
-        for idx in self.slots.indices() {
-            if self.slots[idx] is value {
-                const ignored = value;
-                positions.push(idx);
-            }
-        }
         return MapValuesIter<K, V> {
-            positions: positions,
             index: 0
         };
     }
     @syntax.iter_has_next
     pub fn iter_has_next(self: &const MapValues<K, V>, state: &const MapValuesIter<K, V>): bool {
-        return state.index < state.positions.len();
+        return state.index < self.count;
     }
     @syntax.iter_next
     pub fn iter_next(self: &const MapValues<K, V>, state: &MapValuesIter<K, V>): usize {
-        const value = state.positions[state.index];
+        const value = state.index;
         state.index = state.index + 1;
         return value;
     }
     @syntax.iter_item
-    pub fn iter_item(self: &const MapValues<K, V>, cursor: usize): V {
-        return self.slots[cursor] as V;
+    pub fn iter_item(self: &const MapValues<K, V>, cursor: usize): &const V {
+        if &self.slots[cursor] is value {
+            return &value;
+        }
+        panic("MapValues iterator cursor is empty");
     }
 
 }
 
 pub struct MapValuesIter<K, V> {
-    pub positions: [:]usize;
     pub index: usize;
 }
 
-pub struct Map<K: Equal, V> {
+pub struct Map<K: Equal & Hash, V> {
     pub slots: [;]MapEntry<K, V>;
     pub count: usize;
     pub capacity: usize;
+    links: [:]usize;
+    buckets: [:]usize;
+    free_head: usize;
+    next_slot: usize;
+
+    fn rebuild_buckets(self: &Map<K, V>): void {
+        if self.links.len() != self.capacity {
+            self.links = zero_index_buffer(self.capacity);
+        }
+        var bucket_capacity: usize = self.capacity * 2;
+        if bucket_capacity < 8 {
+            bucket_capacity = 8;
+        }
+        self.buckets = zero_index_buffer(bucket_capacity);
+        var idx: usize = 0;
+        while idx < self.capacity {
+            var slot_hash: usize = 0;
+            if &self.slots[idx] is entry {
+                slot_hash = entry.key.hash() as usize;
+            }
+            if self.slots.contains_index(idx) {
+                const bucket = slot_hash & (self.buckets.len() - 1);
+                self.links[idx] = self.buckets[bucket];
+                self.buckets[bucket] = idx + 1;
+            }
+            idx = idx + 1;
+        }
+    }
 
     fn grow(self: &Map<K, V>): void {
         var new_capacity: usize = self.capacity * 2;
@@ -1129,6 +1381,7 @@ pub struct Map<K: Equal, V> {
         }
         self.slots = grown;
         self.capacity = new_capacity;
+        self.rebuild_buckets();
     }
 
     pub fn len(self: &const Map<K, V>): usize {
@@ -1142,22 +1395,37 @@ pub struct Map<K: Equal, V> {
     pub fn clear(self: &Map<K, V>): void {
         self.slots.clear();
         self.count = 0;
+        self.free_head = 0;
+        self.next_slot = 0;
+        var bucket: usize = 0;
+        while bucket < self.buckets.len() {
+            self.buckets[bucket] = 0;
+            bucket = bucket + 1;
+        }
     }
 
-    fn find_index_ref(self: &const Map<K, V>, key: &const K): ?usize {
-        for idx in self.slots.indices() {
-            if &self.slots[idx] is entry {
+    fn find_index_ref(self: &const Map<K, V>, key: &const K, hash: usize): ?usize {
+        if self.buckets.len() == 0 {
+            return none;
+        }
+        const bucket = hash & (self.buckets.len() - 1);
+        var encoded = self.buckets[bucket];
+        while encoded != 0 {
+            const slot = encoded - 1;
+            if &self.slots[slot] is entry {
                 if entry.key.equal(key) {
-                    return idx;
+                    return slot;
                 }
             }
+            encoded = self.links[slot];
         }
         return none;
     }
 
     pub fn find_index(self: &const Map<K, V>, key: K): ?usize {
         var query = key;
-        return self.find_index_ref(&query);
+        const hash = query.hash() as usize;
+        return self.find_index_ref(&query, hash);
     }
 
     pub fn contains(self: &const Map<K, V>, key: K): bool {
@@ -1168,9 +1436,33 @@ pub struct Map<K: Equal, V> {
         return false;
     }
 
+    fn unlink(self: &Map<K, V>, hash: usize, slot: usize): void {
+        const bucket = hash & (self.buckets.len() - 1);
+        var encoded = self.buckets[bucket];
+        var previous: usize = 0;
+        while encoded != 0 {
+            const current = encoded - 1;
+            if current == slot {
+                if previous == 0 {
+                    self.buckets[bucket] = self.links[current];
+                } else {
+                    self.links[previous] = self.links[current];
+                }
+                return;
+            }
+            previous = current;
+            encoded = self.links[current];
+        }
+    }
+
     pub fn remove(self: &Map<K, V>, key: K): ?V {
-        if self.find_index(key) is idx {
-            if take self.slots[idx] is entry {
+        var query = key;
+        const hash = query.hash() as usize;
+        if self.find_index_ref(&query, hash) is slot {
+            self.unlink(hash, slot);
+            if take self.slots[slot] is entry {
+                self.links[slot] = self.free_head;
+                self.free_head = slot + 1;
                 self.count = self.count - 1;
                 const removed_value = entry.value;
                 return removed_value;
@@ -1179,75 +1471,86 @@ pub struct Map<K: Equal, V> {
         return none;
     }
 
+    fn allocate_slot(self: &Map<K, V>): usize {
+        if self.free_head != 0 {
+            const slot = self.free_head - 1;
+            self.free_head = self.links[slot];
+            return slot;
+        }
+        const slot = self.next_slot;
+        self.next_slot = self.next_slot + 1;
+        return slot;
+    }
+
     fn put(self: &Map<K, V>, key: K, value: V): void {
         var item_key = key;
         var item_value = value;
-        if self.find_index_ref(&item_key) is idx {
-            self.slots.insert(idx, MapEntry<K, V> {
+        const hash = item_key.hash() as usize;
+        if self.find_index_ref(&item_key, hash) is slot {
+            self.slots.insert(slot, MapEntry<K, V> {
                 key: item_key,
                 value: item_value
             });
             return;
         }
 
-        if self.count == self.capacity {
+        if self.free_head == 0 and self.next_slot == self.capacity {
             self.grow();
         }
 
-        var idx: usize = 0;
-        while idx < self.capacity {
-            if self.slots[idx] is none {
-                self.slots.insert(idx, MapEntry<K, V> {
-                    key: item_key,
-                    value: item_value
-                });
-                self.count = self.count + 1;
-                return;
-            }
-            idx = idx + 1;
-        }
+        const slot = self.allocate_slot();
+        self.slots.insert(slot, MapEntry<K, V> {
+            key: item_key,
+            value: item_value
+        });
+        const bucket = hash & (self.buckets.len() - 1);
+        self.links[slot] = self.buckets[bucket];
+        self.buckets[bucket] = slot + 1;
+        self.count = self.count + 1;
     }
 
     pub fn keys(self: &const Map<K, V>): MapKeys<K, V> {
-        var snapshot = [; self.capacity]K;
+        var snapshot = [; self.count]K;
+        var next: usize = 0;
         for idx in self.slots.indices() {
             if &self.slots[idx] is entry {
-                snapshot.insert(idx, entry.key);
+                snapshot.insert(next, entry.key);
+                next = next + 1;
             }
         }
         return MapKeys<K, V> {
             slots: snapshot,
             count: self.count,
-            capacity: self.capacity
+            capacity: self.count
         };
     }
 
     pub fn values(self: &const Map<K, V>): MapValues<K, V> {
-        var snapshot = [; self.capacity]V;
+        var snapshot = [; self.count]V;
+        var next: usize = 0;
         for idx in self.slots.indices() {
             if &self.slots[idx] is entry {
-                snapshot.insert(idx, entry.value);
+                snapshot.insert(next, entry.value);
+                next = next + 1;
             }
         }
         return MapValues<K, V> {
             slots: snapshot,
             count: self.count,
-            capacity: self.capacity
+            capacity: self.count
         };
     }
 
     @syntax.index
-    pub fn index(self: &const Map<K, V>, key: K): V {
-        var result: ?V = none;
-        if self.find_index(key) is idx {
-            if &self.slots[idx] is entry {
-                result = entry.value;
+    pub fn index(self: &const Map<K, V>, key: K): &const V {
+        var query = key;
+        const hash = query.hash() as usize;
+        if self.find_index_ref(&query, hash) is slot {
+            if &self.slots[slot] is entry {
+                return &entry.value;
             }
         }
-        if result is value {
-            return value;
-        }
-        return result as V;
+        panic("Map key not found");
     }
 
     @syntax.index_set
@@ -1255,29 +1558,89 @@ pub struct Map<K: Equal, V> {
         self.put(key, value);
     }
 
+    @syntax.iter
+    pub fn iter(self: &const Map<K, V>): MapIter {
+        return MapIter {
+            index: 0
+        };
+    }
+    @syntax.iter_has_next
+    pub fn iter_has_next(self: &const Map<K, V>, state: &const MapIter): bool {
+        var idx = state.index;
+        while idx < self.capacity {
+            if self.slots.contains_index(idx) {
+                return true;
+            }
+            idx = idx + 1;
+        }
+        return false;
+    }
+    @syntax.iter_next
+    pub fn iter_next(self: &const Map<K, V>, state: &MapIter): usize {
+        var idx = state.index;
+        while idx < self.capacity {
+            if self.slots.contains_index(idx) {
+                state.index = idx + 1;
+                return idx;
+            }
+            idx = idx + 1;
+        }
+        state.index = self.capacity;
+        return self.capacity;
+    }
+    @syntax.iter_item
+    pub fn iter_item(self: &const Map<K, V>, cursor: usize): &const MapEntry<K, V> {
+        if &self.slots[cursor] is entry {
+            return &entry;
+        }
+        panic("Map iterator cursor is empty");
+    }
+
 }
 
-impl<K: Equal & Clone, V: Clone> Map<K, V>: Clone {
+impl<K: Equal & Hash & Clone, V: Clone> Map<K, V>: Clone {
     fn clone(self: &const Map<K, V>): Map<K, V> {
         var out = Map<K, V> {
             slots: [; self.capacity]MapEntry<K, V>,
-            count: self.count,
-            capacity: self.capacity
+            count: 0,
+            capacity: self.capacity,
+            links: zero_index_buffer(self.capacity),
+            buckets: zero_index_buffer(0),
+            free_head: 0,
+            next_slot: 0
         };
-        for idx in self.slots.indices() {
+        var idx: usize = 0;
+        while idx < self.capacity {
             if &self.slots[idx] is entry {
                 out.slots.insert(idx, entry.clone());
+                out.count = out.count + 1;
+                out.next_slot = idx + 1;
+            } else {
+                out.links[idx] = out.free_head;
+                out.free_head = idx + 1;
             }
+            idx = idx + 1;
+        }
+        if self.capacity > 0 {
+            out.rebuild_buckets();
         }
         return out;
     }
 }
 
-pub fn map<K: Equal, V>(): Map<K, V> {
+pub struct MapIter {
+    pub index: usize;
+}
+
+pub fn map<K: Equal & Hash, V>(): Map<K, V> {
     return Map<K, V> {
         slots: [; 0]MapEntry<K, V>,
         count: 0,
-        capacity: 0
+        capacity: 0,
+        links: zero_index_buffer(0),
+        buckets: zero_index_buffer(0),
+        free_head: 0,
+        next_slot: 0
     };
 }
 

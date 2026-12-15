@@ -110,6 +110,7 @@ static size_t cyna_total_free_bytes = 0;
 static CynaFreedAlloc cyna_freed_allocs[256];
 static size_t cyna_freed_alloc_next = 0;
 static int cyna_memory_diagnostics_enabled = -1;
+static int cyna_alloc_counting_enabled = 0;
 static CynaWriterWriteFn cyna_writer_write = NULL;
 static void *cyna_writer_ctx = NULL;
 static CynaWriterWriteFn cyna_stderr_writer_write = NULL;
@@ -690,7 +691,14 @@ static void cyna_track_alloc_remove(void *ptr) {
 
 static void *cyna_try_malloc_site(size_t size, const char *site_file, int64_t site_line, const char *site_kind, void *caller) {
     if (!cyna_root_allocator_is_installed()) return NULL;
-    if (!cyna_rt_memory_diagnostics_enabled()) return cyna_root_alloc(size);
+    if (!cyna_rt_memory_diagnostics_enabled()) {
+        void *ptr = cyna_root_alloc(size);
+        if (ptr != NULL && cyna_alloc_counting_enabled) {
+            cyna_total_alloc_count += 1;
+            cyna_total_alloc_bytes += size;
+        }
+        return ptr;
+    }
     void *raw_ptr = cyna_root_alloc(cyna_tracked_raw_size(size));
     if (raw_ptr == NULL) return NULL;
     CynaTrackedAlloc *entry = (CynaTrackedAlloc *)cyna_root_alloc(sizeof(CynaTrackedAlloc));
@@ -724,6 +732,10 @@ static void *cyna_xmalloc_site(size_t size, const char *site_file, int64_t site_
         (void)caller;
         void *ptr = cyna_root_alloc(size);
         if (ptr == NULL) cyna_abort();
+        if (cyna_alloc_counting_enabled) {
+            cyna_total_alloc_count += 1;
+            cyna_total_alloc_bytes += size;
+        }
         return ptr;
     }
     void *raw_ptr = cyna_root_alloc(cyna_tracked_raw_size(size));
@@ -743,6 +755,10 @@ static void *cyna_xrealloc_site(void *ptr, size_t size, const char *site_file, i
         (void)caller;
         void *out = cyna_root_realloc(ptr, size);
         if (out == NULL) cyna_abort();
+        if (cyna_alloc_counting_enabled) {
+            cyna_total_alloc_count += 1;
+            cyna_total_alloc_bytes += size;
+        }
         return out;
     }
     CynaTrackedAlloc *entry = cyna_track_alloc_find(ptr, NULL);
@@ -809,6 +825,14 @@ void cyna_rt_tracked_free(void *ptr) {
 int64_t cyna_rt_live_allocation_count(void) {
     if (!cyna_rt_memory_diagnostics_enabled()) return 0;
     return cyna_tracked_alloc_count;
+}
+
+void cyna_rt_begin_alloc_counting(void) {
+    cyna_alloc_counting_enabled = 1;
+}
+
+int64_t cyna_rt_total_allocation_count(void) {
+    return cyna_total_alloc_count;
 }
 
 static void cyna_rt_print_alloc_stats(void) {

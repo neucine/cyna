@@ -119,18 +119,34 @@ pub struct Backend {
     pub span_start: fn (usize, TraceContext, i64, string, SpanKind, []const Attribute): SpanHandle;
     pub span_event: fn (usize, usize, i64, string, []const Attribute): void;
     pub span_end: fn (usize, usize, i64, SpanStatus): void;
+    pub enabled: bool = true;
 
     pub fn add(self: Backend, metric: Metric, delta: i64): void {
+        if not self.enabled {
+            return;
+        }
         const callback = self.metric_add;
         callback(self.context, metric, delta);
     }
 
     pub fn set(self: Backend, metric: Metric, value: i64): void {
+        if not self.enabled {
+            return;
+        }
         const callback = self.metric_set;
         callback(self.context, metric, value);
     }
 
     pub fn start_span(self: Backend, parent: TraceContext, name: string, kind: SpanKind, attributes: []const Attribute): Scope {
+        if not self.enabled {
+            return Scope {
+                backend: self,
+                handle: SpanHandle {
+                    id: 0,
+                    context: parent
+                }
+            };
+        }
         const callback = self.span_start;
         const handle = callback(self.context, parent, timestamp_ns(), name, kind, attributes);
         return Scope {
@@ -145,6 +161,9 @@ pub struct Scope {
     pub handle: SpanHandle;
 
     pub fn event(self: Scope, name: string, attributes: []const Attribute): void {
+        if not self.backend.enabled {
+            return;
+        }
         const callback = self.backend.span_event;
         callback(self.backend.context, self.handle.id, timestamp_ns(), name, attributes);
     }
@@ -154,6 +173,9 @@ pub struct Scope {
     }
 
     pub fn end(self: Scope, status: SpanStatus): void {
+        if not self.backend.enabled {
+            return;
+        }
         const callback = self.backend.span_end;
         callback(self.backend.context, self.handle.id, timestamp_ns(), status);
     }
@@ -181,5 +203,6 @@ pub fn disabled(): Backend {
         span_start: discard_start,
         span_event: discard_event,
         span_end: discard_end,
+        enabled: false,
     };
 }

@@ -1,111 +1,222 @@
 # std.config
 
-`std.config` gives a setting a type, a default, an environment name, and a
-mutability rule. Applications group settings in their own struct.
+`std.config` stores typed settings in one process-wide cache. Declare settings
+as schema values, load them once, and use them from any module without passing
+a cache object.
 
 Available on macOS arm64 and Linux x86-64.
 
+## Basic use
+
+Put the schema in one module:
+
 ```cyna
-import { ConfigError, Setting, startup, runtime, readonly } from std.config;
+import { ConfigError, Schema, Setting, load, refresh } from std.config;
+
+pub const workers: Setting<usize> = {
+    env_name: "APP_WORKERS",
+    default_value: 4,
+};
+
+pub const tracing: Setting<bool> = {
+    env_name: "APP_TRACING",
+    default_value: false,
+};
+
+fn schema(builder: &const Schema): void ! ConfigError {
+    builder.add(&workers)!;
+    builder.add(&tracing)!;
+    return;
+}
+
+pub fn load_settings(): void ! ConfigError {
+    return load(schema);
+}
+
+pub fn refresh_settings(): void ! ConfigError {
+    return refresh(schema);
+}
 ```
 
-## Types
+Other modules import the setting directly:
 
-### `Setting<T: FromString>`
+```cyna
+import settings;
 
-An owned setting value. `T` must implement `FromString`, so the setting can
-parse environment text without an extra parser argument. The fields are
-private; use the instance methods.
+fn worker_count(): usize {
+    return settings.workers.get();
+}
+```
 
-### `Mutability`
+Load the schema before reading settings:
 
-| Case | Meaning |
+```cyna
+import settings;
+
+fn main(): i32 {
+    settings.load_settings() catch (problem) {
+        return 1;
+    };
+    if settings.workers.get() < 2 {
+        return 2;
+    }
+    settings.workers.set(8);
+    return 0;
+}
+```
+
+## Loading and access
+
+`load()` and `refresh()` read the process environment once, resolve every
+setting in the schema, and replace the active cache only if the whole schema
+succeeds. The active cache stores environment text and typed values in
+hash-indexed tables keyed by each setting's identity, so reads do not scan the
+schema or environment. A failed load leaves the previous cache unchanged.
+
+- `load()` is the normal initialization call.
+- `refresh()` explicitly reloads from the current process environment. It also
+  discards values changed with `set()`.
+- `Setting.get()` is non-fallible after a successful load. It looks up the
+  cached value without reading the environment or parsing text, then returns a
+  copy made with `Clone`. For scalar types that copy is a machine value; for an
+  owned type such as `string`, it allocates a fresh value.
+- `Setting.get_shared()` is also non-fallible after loading and returns an
+  `Arc<T>` without copying the cached value. The handle retains the exact value
+  it was obtained from, so later `set()` or `refresh()` calls do not change or
+  free that value while the handle is alive.
+- Calling `get()` or `get_shared()` before a successful load, or for a setting
+  not in the loaded schema, is a programmer error and stops the program.
+- `Setting.set(value)` changes only the cached value. It performs no operating
+  system call, replaces only one indexed entry, and does not change the process
+  environment. Use `std.process.setenv()` when the real process environment
+  must change.
+- `get(key)` returns the raw text from the last loaded environment snapshot,
+  or `none`. It shares that snapshot with typed settings and does not read the
+  current process environment.
+
+The cache's lookup and replacement operations are mutex-protected.
+`get_shared()` avoids generic `Clone`, so it is the preferred way to share a
+cached value with code that accepts `Arc<T>`. `get()` still calls `T.clone()`,
+so its safety outside the main thread depends on that `Clone` implementation
+being safe for the intended sharing.
+
+## Reading without copying
+
+`get_shared()` returns a `std.own.Arc<T>` that owns one reference to the cached
+value. Use `borrow()` for a borrowed `&const T` while the handle is alive, or
+use the `Arc` callbacks to inspect it. The handle is independent of the cache
+slot: after `name.set(new_value)` or a `refresh()`, an earlier handle still
+reads the value it was taken from and releases it when dropped. This makes
+`get_shared()` useful for large settings and for code that needs the old value
+to remain valid across a configuration change.
+
+## Resolution and errors
+
+When a setting is loaded:
+
+| Environment value | Result |
 | --- | --- |
-| `startup` | Writable until `freeze()` is called, then fixed. |
-| `runtime` | Remains writable. |
-| `readonly` | Loads once from the environment, then rejects further loads and changes. |
+| Absent | `default_value` |
+| Present and valid | Parsed `T` value |
+| Invalid, no fallback | `load()` fails with `ConfigError.invalid_value` |
+| Invalid, fallback set | `invalid_fallback` value |
 
-`readonly` means immutable *after its first successful load*. `load_env` and
-`load_env_with` populate the value on that first load; later loads and `set`
-return `ConfigError.readonly`.
+`FromString` errors become `ConfigError.invalid_value`. A fallback applies only
+to an invalid value. It never hides a missing schema entry, a duplicate
+setting, or a failure to read the environment.
 
-## Static functions
-
-Constructors infer `T` from the default value. They do not take a parser
-argument because `T: FromString` supplies the conversion.
-
-| Function | Signature | Description |
-| --- | --- | --- |
-| `startup` | `fn startup<T: FromString>(env_name: string, default_value: T): Setting<T>` | Creates a setting that can be frozen after startup. |
-| `runtime` | `fn runtime<T: FromString>(env_name: string, default_value: T): Setting<T>` | Creates a setting that remains writable. |
-| `readonly` | `fn readonly<T: FromString>(env_name: string, default_value: T): Setting<T>` | Creates a setting that loads once, then rejects further loads and `set`. |
-| `parse_positive_usize` | `fn parse_positive_usize(raw: string): usize ! ConfigError` | Validates a non-zero decimal integer that fits `usize`. |
-| `parse_non_empty_string` | `fn parse_non_empty_string(raw: string): string ! ConfigError` | Accepts any string with at least one byte. |
-
-```cyna
-const workers = startup("APP_WORKERS", 4);
-const debug = runtime("APP_DEBUG", false);
-const level = readonly("LOG_LEVEL", "info");
-```
-
-## Instance methods
-
-### `Setting<T>`
-
-| Method | Signature | Description |
-| --- | --- | --- |
-| `get` | `fn get(self: &const Setting<T>): T` | Returns the current value. |
-| `set` | `fn set(self: &Setting<T>, value: T): void ! ConfigError` | Replaces the value if the setting allows it. |
-| `load_env` | `fn load_env(self: &Setting<T>): bool ! ConfigError` | Parses the named environment variable with `T.from_string`; returns whether it existed. |
-| `load_env_with` | `fn load_env_with(self: &Setting<T>, parser: fn (string): T ! ConfigError): bool ! ConfigError` | Loads through a custom parser for extra validation. |
-| `freeze` | `fn freeze(self: &Setting<T>): void` | Locks a startup setting. |
-
-`load_env` converts any `FromString` error to `ConfigError.invalid_value`.
-`load_env_with` returns the parser's error unchanged, so a custom parser can
-choose its own `ConfigError` case.
-
-Both load paths are allowed for the first load of a readonly setting and for a
-frozen startup setting. They keep the default when the variable is absent.
-Changing the value after loading still follows the mutability rule: a second
-load or `set` on a readonly setting fails, as does `set` on a frozen startup
-setting.
-
-## Errors
+`ConfigError` has three cases:
 
 | Error | Meaning |
 | --- | --- |
-| `ConfigError.invalid_value` | `FromString` rejected the raw value, or a custom parser reported it. |
-| `ConfigError.startup_locked` | A startup setting was changed after `freeze()`. |
-| `ConfigError.readonly` | A readonly setting was loaded again or changed with `set`. |
-| `ConfigError.environment` | The current environment could not be read. |
+| `invalid_value` | `T.from_string` rejected an environment value. |
+| `environment` | The environment snapshot could not be created. |
+| `duplicate_setting` | Two settings in the schema have the same identity. |
 
-## Examples
+## Schema values
 
-Basic startup flow:
+`Setting<T: FromString & Clone>` has public schema fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | `string` | Stable cache identity. Defaults to `""`, which uses `env_name`. |
+| `env_name` | `string` | Process environment variable name. |
+| `default_value` | `T` | Value used when the variable is absent. |
+| `invalid_fallback` | `?T` | Optional value used when parsing fails. Defaults to `none`. |
+
+`T` needs `FromString` to parse environment text and `Clone` because `get()`
+returns a copy of the cached value. The prelude provides both for integer and
+floating-point types, `bool`, `string`, and `char`.
+
+Settings are normally top-level `const` declarations. Their default and
+fallback values must therefore be valid static global initializers. Use a
+plain or shared value such as a number, Boolean, or string.
+
+Each setting has its own identity. By default that identity is `env_name`. If
+two settings read the same environment variable, give them distinct `key`
+values:
 
 ```cyna
-import { ConfigError, startup } from std.config;
+const timeout_seconds: Setting<usize> = {
+    key: "timeout_seconds",
+    env_name: "APP_TIMEOUT",
+    default_value: 10,
+};
 
-fn configure(): bool ! ConfigError {
-    var workers = startup("APP_WORKERS", 4);
-    const loaded = workers.load_env()!;
-    workers.freeze();
-    return loaded;
-}
+const timeout_millis: Setting<usize> = {
+    key: "timeout_millis",
+    env_name: "APP_TIMEOUT",
+    default_value: 10000,
+};
 ```
 
-Custom validation:
+Both settings parse the same environment text independently. Changing one with
+`set()` does not change the other. Duplicate identities in one schema fail
+with `ConfigError.duplicate_setting`.
+
+## Functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `load` | `fn load(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError` | Builds and activates the cache from the current environment. |
+| `refresh` | `fn refresh(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError` | Reloads the same schema from the current environment. |
+| `get` | `fn get(key: string): ?string` | Returns raw text from the last loaded environment snapshot. |
+| `parse_positive_usize` | `fn parse_positive_usize(raw: string): usize ! ConfigError` | Validates a non-zero decimal integer that fits `usize`. |
+| `parse_non_empty_string` | `fn parse_non_empty_string(raw: string): string ! ConfigError` | Accepts any string with at least one byte. |
+
+The two validation helpers can be used with `get(key)` when raw text is needed.
+Declare a setting when the value should be cached and parsed as part of a
+schema.
+
+## Setting methods
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `get` | `fn get(self: &const Setting<T>): T` | Returns a copy of the cached value. |
+| `get_shared` | `fn get_shared(self: &const Setting<T>): Arc<T>` | Retains and returns the cached value without copying it. |
+| `set` | `fn set(self: &const Setting<T>, value: T): void` | Replaces the cached value without changing the environment. |
+
+## Environment updates
+
+`set()`, `get()`, and `refresh()` are independent of live `std.process` calls:
 
 ```cyna
-import { ConfigError, parse_positive_usize, startup } from std.config;
+import { setenv } from std.process;
+import settings;
 
-fn configure_workers(): bool ! ConfigError {
-    var workers = startup("APP_WORKERS", 1);
-    return workers.load_env_with(parse_positive_usize);
-}
+setenv("APP_WORKERS", "9") catch (problem) {
+    // handle the host error
+};
+// settings.workers.get() still returns the value from the last load.
+settings.refresh_settings() catch (problem) {
+    // handle the schema error
+};
+// settings.workers.get() now returns 9.
 ```
 
-An environment value that fails `FromString` or the custom parser leaves the
-current value unchanged. A missing variable returns `false` from the load call.
-If the environment cannot be read at all, the error is
-`ConfigError.environment`.
+`refresh()` overwrites earlier in-memory changes made with `set()`.
+An `Arc<T>` previously obtained with `get_shared()` continues to refer to its
+original value after either operation.
+
+See [`examples/config_settings.cy`](../../examples/config_settings.cy) for a
+runnable example.

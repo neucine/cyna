@@ -268,7 +268,7 @@ var user2: User = { name: "Ada", age: 42 };
 
 var fixed = [3]i32 [1, 2, 3];
 var fixed2: [3]i32 = [1, 2, 3];
-var zeros: [3]i32 = [];
+var zeros: [3]i32 = [];          // requires i32: Default
 
 var dense = [:]i32 [1, 2, 3];
 var reserved: [:]i32 = [: 8] [1, 2, 3];
@@ -800,6 +800,23 @@ impl FileWriter: Writable {
     }
 }
 
+protocol Default {
+    fn default(): Self;
+}
+
+struct User {
+    age: i32;
+    name: string;
+}
+
+impl User: Default {
+    fn default(): User {
+        return User { age: 0, name: "" };
+    }
+}
+
+var users: [2]User = [];          // two calls to User.default()
+
 union Event = KeyEvent | MouseEvent;
 impl Event: Code;   // bodyless; every variant must implement Code
 ```
@@ -810,6 +827,7 @@ Cyna style:
 generics are monomorphized
 ownership rules remain compiler-defined
 protocols are explicit capability contracts
+`[N]T = []` needs `T: Default`; primitives, string, and optionals already conform
 T: Protocol = open generic
 union Name = A | B; T: Name = closed generic
 if T == A requires a closed generic

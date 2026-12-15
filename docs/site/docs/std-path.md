@@ -24,7 +24,17 @@ Call these through the module or an imported name.
 | `normalize` | `fn normalize(path: string): string` | Removes redundant separators and `.` or `..` components using lexical rules. |
 | `relative` | `fn relative(base: string, target: string): string ! PathError` | Computes a lexical path from the `base` directory to `target`. |
 
-`join`, `basename`, `dirname`, `stem`, and `normalize` return owned strings.
+`join`, `basename`, `dirname`, `stem`, `normalize`, and `relative` return owned
+strings. `extension` returns `?string`; when it returns a value, that string is
+also owned.
+
+## Allocation and reuse
+
+Each string-returning helper builds a new string. A loop that needs only one
+fact about a path should inspect it once and reuse the result rather than
+calling several helpers on every iteration. For example, call `extension(path)`
+once when deciding whether to process a file. `is_absolute` returns only a
+Boolean and can be reused without allocating.
 
 ## Lexical normalization
 

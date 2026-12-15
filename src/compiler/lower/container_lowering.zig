@@ -57,7 +57,77 @@ pub fn lowerMutableSequencePlace(self: anytype, expr: *sir.Expr, borrowed_use: B
 
 pub fn lowerArrayDefaultExpr(self: anytype, literal: sir.ArrayDefault) LowerError!lir.ValueId {
     const array_ty = try self.mb.lowerArrayTypeFromCanonicalItem(literal.len, literal.item_type_id);
-    return @TypeOf(self.*).emitDefaultValue(self, array_ty);
+    if (!try typeNeedsDefaultCall(self, array_ty, literal.default_functions)) {
+        return self.emit(.{ .zero_value = array_ty }, array_ty);
+    }
+    const array_ptr = try self.emit(.{ .stack_alloc = array_ty }, array_ty);
+    try emitDefaultFillInto(self, array_ptr, array_ty, literal.default_functions);
+    return self.emit(.{ .load = array_ptr }, array_ty);
+}
+
+fn defaultFunctionForType(self: anytype, functions: []const sir.DefaultFunction, ty: lir.TypeId) LowerError!?sir.FunctionRef {
+    for (functions) |entry| {
+        if (try self.mb.lowerCanonicalType(entry.type_id) == ty) return entry.function;
+    }
+    return null;
+}
+
+fn typeNeedsDefaultCall(self: anytype, ty: lir.TypeId, functions: []const sir.DefaultFunction) LowerError!bool {
+    return switch (self.mb.types.items[ty]) {
+        .array => |array| typeNeedsDefaultCall(self, array.elem, functions),
+        .@"struct" => (try defaultFunctionForType(self, functions, ty)) != null,
+        else => false,
+    };
+}
+
+/// Fill one fixed array value in place. Zero-only element trees become a
+/// single bulk store, while element types with a source `Default` witness use
+/// one call per slot and store each result directly into its destination.
+pub fn emitDefaultFillInto(self: anytype, dest_ptr: lir.ValueId, ty: lir.TypeId, functions: []const sir.DefaultFunction) LowerError!void {
+    switch (self.mb.types.items[ty]) {
+        .array => |array| {
+            if (array.len == 0) return;
+            if (!try typeNeedsDefaultCall(self, array.elem, functions)) {
+                const zero = try self.emit(.{ .zero_value = ty }, ty);
+                try self.emitVoid(.{ .store = .{ .ptr = dest_ptr, .value = zero } });
+                return;
+            }
+            const elem_ptr_ty = try self.mb.appendType(.{ .pointer = array.elem });
+            const counter_ptr = try self.emit(.{ .stack_alloc = self.mb.i64_type }, self.mb.i64_type);
+            const zero = try self.emit(.{ .const_int = 0 }, self.mb.i64_type);
+            try self.emitVoid(.{ .store = .{ .ptr = counter_ptr, .value = zero } });
+
+            const cond_blk = try self.beginBlock("default_fill_cond");
+            const body_blk = try self.beginBlock("default_fill_body");
+            const exit_blk = try self.beginBlock("default_fill_exit");
+            try self.endBlock(.{ .br = cond_blk });
+
+            self.current_block = cond_blk;
+            const index = try self.emit(.{ .load = counter_ptr }, self.mb.i64_type);
+            const len = try self.emit(.{ .const_int = @intCast(array.len) }, self.mb.i64_type);
+            const more = try self.emit(.{ .int_cmp = .{ .op = .lt, .lhs = index, .rhs = len } }, self.mb.bool_type);
+            try self.endBlock(.{ .cond_br = .{ .condition = more, .then_block = body_blk, .else_block = exit_blk } });
+
+            self.current_block = body_blk;
+            const elem_ptr = try self.emit(.{ .index_ptr = .{ .ptr = dest_ptr, .index = index } }, elem_ptr_ty);
+            try emitDefaultFillInto(self, elem_ptr, array.elem, functions);
+            const next = try self.emit(.{ .int_binop = .{ .op = .add, .lhs = index, .rhs = try self.emit(.{ .const_int = 1 }, self.mb.i64_type) } }, self.mb.i64_type);
+            try self.emitVoid(.{ .store = .{ .ptr = counter_ptr, .value = next } });
+            try self.endBlock(.{ .br = cond_blk });
+            self.current_block = exit_blk;
+        },
+        .@"struct" => {
+            const function = (try defaultFunctionForType(self, functions, ty)) orelse return LowerError.LowerInvariantViolation;
+            const name = try self.mb.functionSymbol(function);
+            const args: []lir.ValueId = @constCast(&.{});
+            const value = try self.emit(.{ .call = .{ .name = name, .args = args } }, ty);
+            try self.emitVoid(.{ .store = .{ .ptr = dest_ptr, .value = value } });
+        },
+        else => {
+            const zero = try self.emit(.{ .zero_value = ty }, ty);
+            try self.emitVoid(.{ .store = .{ .ptr = dest_ptr, .value = zero } });
+        },
+    }
 }
 
 pub fn lowerNewArrayExpr(self: anytype, new_array: sir.NewArray) LowerError!lir.ValueId {
