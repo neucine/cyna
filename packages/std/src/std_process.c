@@ -535,7 +535,24 @@ static CynaDense *cyna_export_dense(const CynaTypeDesc *elem_desc, CynaOwnedDens
     return out;
 }
 
-static CynaDense *cyna_build_args_dense(void) {
+static CynaString *cyna_cached_args = NULL;
+static int64_t cyna_cached_arg_count = 0;
+static int64_t cyna_cached_args_build_count = 0;
+
+static void cyna_cache_argv(char **argv, int argc) {
+    if (argc <= 0 || argv == NULL) return;
+    CynaString *items = (CynaString *)malloc(sizeof(CynaString) * (size_t)argc);
+    if (items == NULL) return;
+    for (int index = 0; index < argc; index += 1) {
+        const char *text = argv[index];
+        items[index] = cyna_copy_bytes_as_string(text, (int64_t)strlen(text));
+    }
+    cyna_cached_args = items;
+    cyna_cached_arg_count = (int64_t)argc;
+}
+
+static void cyna_build_args_cache(void) {
+    cyna_cached_args_build_count += 1;
 #ifdef _WIN32
     int argc = __argc;
     char **argv = __argv;
@@ -543,14 +560,14 @@ static CynaDense *cyna_build_args_dense(void) {
     int *argc_ptr = _NSGetArgc();
     char ***argv_ptr = _NSGetArgv();
     if (argc_ptr == NULL || argv_ptr == NULL || *argv_ptr == NULL || *argc_ptr <= 0) {
-        return cyna_export_dense(&cyna_desc_string, cyna_alloc_dense(sizeof(CynaString), 0));
+        return;
     }
     int argc = *argc_ptr;
     char **argv = *argv_ptr;
 #else
     FILE *file = fopen("/proc/self/cmdline", "rb");
     if (file == NULL) {
-        return cyna_export_dense(&cyna_desc_string, cyna_alloc_dense(sizeof(CynaString), 0));
+        return;
     }
     unsigned char *buffer = NULL;
     size_t size = 0;
@@ -562,7 +579,7 @@ static CynaDense *cyna_build_args_dense(void) {
             if (grown == NULL) {
                 free(buffer);
                 fclose(file);
-                return NULL;
+                return;
             }
             buffer = grown;
             capacity = next;
@@ -579,12 +596,11 @@ static CynaDense *cyna_build_args_dense(void) {
         if (i > start) count += 1;
         start = i + 1;
     }
-    CynaOwnedDense dense = cyna_alloc_dense(sizeof(CynaString), count);
-    if (count != 0 && dense.data == NULL) {
+    CynaString *items = (CynaString *)malloc(sizeof(CynaString) * (size_t)count);
+    if (count != 0 && items == NULL) {
         free(buffer);
-        return NULL;
+        return;
     }
-    CynaString *items = (CynaString *)dense.data;
     int64_t index = 0;
     start = 0;
     for (size_t i = 0; i < size; i += 1) {
@@ -595,23 +611,46 @@ static CynaDense *cyna_build_args_dense(void) {
         start = i + 1;
     }
     free(buffer);
-    return cyna_export_dense(&cyna_desc_string, dense);
+    cyna_cached_args = items;
+    cyna_cached_arg_count = count;
+    return;
 #endif
 #if defined(_WIN32) || defined(__APPLE__)
     if (argc <= 0 || argv == NULL) {
-        return cyna_export_dense(&cyna_desc_string, cyna_alloc_dense(sizeof(CynaString), 0));
+        return;
     }
-    int64_t count = (int64_t)argc;
-    CynaOwnedDense dense = cyna_alloc_dense(sizeof(CynaString), count);
-    if (count != 0 && dense.data == NULL) return NULL;
-    CynaString *items = (CynaString *)dense.data;
-    for (int64_t i = 0; i < count; i += 1) {
-        char *text = argv[i];
-        items[i] = cyna_copy_bytes_as_string(text, (int64_t)strlen(text));
-    }
-    return cyna_export_dense(&cyna_desc_string, dense);
+    cyna_cache_argv(argv, argc);
 #endif
 }
+
+#ifdef _WIN32
+static INIT_ONCE cyna_args_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK cyna_build_args_once(PINIT_ONCE once, PVOID parameter, PVOID *context) {
+    const PVOID ignored_once = once;
+    const PVOID ignored_parameter = parameter;
+    const PVOID ignored_context = context;
+    (void)ignored_once;
+    (void)ignored_parameter;
+    (void)ignored_context;
+    cyna_build_args_cache();
+    return TRUE;
+}
+
+static void cyna_ensure_args_cache(void) {
+    (void)InitOnceExecuteOnce(&cyna_args_once, cyna_build_args_once, NULL, NULL);
+}
+#else
+static pthread_once_t cyna_args_once = PTHREAD_ONCE_INIT;
+
+static void cyna_build_args_once(void) {
+    cyna_build_args_cache();
+}
+
+static void cyna_ensure_args_cache(void) {
+    (void)pthread_once(&cyna_args_once, cyna_build_args_once);
+}
+#endif
 
 static CynaResultListStringProcessError cyna_build_env_entries(void) {
 #ifdef _WIN32
@@ -1481,8 +1520,16 @@ void cyna_std_process_process_drop_raw(size_t handle) {
     free(process);
 }
 
-CynaDense *cyna_std_process_args_dense(void) {
-    return cyna_build_args_dense();
+CynaSlice cyna_std_process_args_view(void) {
+    cyna_ensure_args_cache();
+    return (CynaSlice){
+        .data = (unsigned char *)cyna_cached_args,
+        .len = cyna_cached_arg_count,
+    };
+}
+
+int64_t cyna_std_process_args_cache_build_count(void) {
+    return cyna_cached_args_build_count;
 }
 
 CynaResultStringProcessError cyna_std_process_cwd(void) {
@@ -1637,6 +1684,19 @@ CynaResultVoidProcessError cyna_std_process_env_unset(CynaString key) {
     }
     free(key_buf);
     return cyna_result_void_ok();
+}
+
+CynaOptionalString cyna_std_process_env_get(CynaString key) {
+    char *key_buf = cyna_path_buf(key);
+    if (key_buf == NULL) return cyna_optional_string_none();
+    const char *value = getenv(key_buf);
+    if (value == NULL) {
+        free(key_buf);
+        return cyna_optional_string_none();
+    }
+    CynaString out = cyna_copy_bytes_as_string(value, (int64_t)strlen(value));
+    free(key_buf);
+    return cyna_optional_string_some(out);
 }
 
 CynaResultListStringProcessError cyna_std_process_env_entries_dense(void) {

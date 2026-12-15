@@ -30,6 +30,7 @@ pub const Witness = union(enum) {
     source_function: identity.DeclId,
     derived_type_union,
     builtin_dense_clone,
+    builtin_default,
 };
 
 pub const MethodWitness = struct {
@@ -713,6 +714,7 @@ pub fn expectProtocolConformance(
     const conformances = context.conformances orelse return Error.SemanticFailed;
     if (conformances.find(.{ .subject = ty, .protocol = protocol.id }) != null) return;
     if (try isTrustedDenseCloneConformance(SemaContext, typeIsOwned, session_context, path, program, ty, protocol)) return;
+    if (try isTrustedDefaultConformance(SemaContext, typeIsOwned, session_context, path, program, token, ty, protocol)) return;
     return emitMissingProtocolConformance(context, path, program, generic_module, token, ty, protocol, generic_param);
 }
 
@@ -745,6 +747,94 @@ pub fn isTrustedDenseCloneConformance(
             .implementation = .builtin_dense_clone,
         }});
     }
+    return true;
+}
+
+fn isPreludeDefault(protocol: ResolvedProtocolDecl) bool {
+    return std.mem.eql(u8, protocol.decl.module_name, "std.prelude") and
+        std.mem.eql(u8, protocol.decl.name, "Default") and
+        protocol.decl.methods.len == 1 and
+        std.mem.eql(u8, protocol.decl.methods[0].name, "default");
+}
+
+fn registerBuiltinDefault(conformances: *Registry, subject: semantic_types.TypeId, protocol: ResolvedProtocolDecl) Error!void {
+    const key: Key = .{ .subject = subject, .protocol = protocol.id };
+    if (conformances.find(key) != null) return;
+    _ = try conformances.register(key);
+    try conformances.setWitnesses(key, &.{.{
+        .requirement_index = 0,
+        .implementation = .builtin_default,
+    }});
+}
+
+fn enumDeclaresZero(comptime SemaContext: type, session_context: *SemaContext, program: ast.Program, decl_id: identity.DeclId) Error!bool {
+    const lookup = declarations.Lookup(SemaContext);
+    const decl = lookup.lookupEnumDeclById(session_context, program, decl_id) orelse return false;
+    var next: i64 = 0;
+    for (decl.cases) |case| {
+        const value = case.value orelse next;
+        if (value == 0) return true;
+        next = value + 1;
+    }
+    return false;
+}
+
+/// Arrays, optionals, and enums with a zero-valued case have a lawful
+/// compiler-known `Default` value. Arrays are synthesized only when their
+/// element type already conforms, so the conformance table stays honest.
+pub fn isTrustedDefaultConformance(
+    comptime SemaContext: type,
+    comptime typeIsOwned: anytype,
+    session_context: *SemaContext,
+    path: []const u8,
+    program: ast.Program,
+    token: lexer.Token,
+    subject: semantic_types.TypeId,
+    protocol: ResolvedProtocolDecl,
+) Error!bool {
+    if (!isPreludeDefault(protocol)) return false;
+    const context = contextFromSession(SemaContext, session_context);
+    const interner = context.interner orelse return Error.SemanticFailed;
+    const node = interner.get(subject) catch unreachable;
+    switch (node.*) {
+        .array => |array| {
+            try expectProtocolConformance(
+                SemaContext,
+                typeIsOwned,
+                session_context,
+                path,
+                program,
+                protocol.decl.module_name,
+                token,
+                array.item,
+                protocol,
+                null,
+            );
+        },
+        .optional => {},
+        .nominal => |nominal| switch (nominal.kind) {
+            .@"enum" => if (!try enumDeclaresZero(SemaContext, session_context, program, nominal.decl_id)) return false,
+            .type_alias => {
+                const underlying = nominal.underlying orelse return false;
+                try expectProtocolConformance(
+                    SemaContext,
+                    typeIsOwned,
+                    session_context,
+                    path,
+                    program,
+                    protocol.decl.module_name,
+                    token,
+                    underlying,
+                    protocol,
+                    null,
+                );
+            },
+            else => return false,
+        },
+        else => return false,
+    }
+    const conformances = context.conformances orelse return Error.SemanticFailed;
+    try registerBuiltinDefault(conformances, subject, protocol);
     return true;
 }
 

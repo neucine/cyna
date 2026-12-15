@@ -1442,6 +1442,7 @@ pub const LocalBinding = struct {
     generic_shape: *const generic_shapes.Shape = &generic_shapes.unknown,
     generic_origin: ?GenericReceiverOrigin = null,
     declaration_token: ?lexer.Token = null,
+    is_borrowed_capture: bool = false,
     borrowed_place: BorrowedPlaceDependency,
     provenance: Provenance,
     type_id: semantic_types.TypeId,

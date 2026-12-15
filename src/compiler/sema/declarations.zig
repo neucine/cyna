@@ -2420,7 +2420,10 @@ pub const global_lowering = struct {
                     .unary => |unary| (unary.op == .not or unary.op == .bit_not or unary.op == .negate) and try isStaticGlobalInit(path, program, globals, current_module, unary.expr),
                     .binary => |binary| (try isStaticGlobalInit(path, program, globals, current_module, binary.left)) and
                         (try isStaticGlobalInit(path, program, globals, current_module, binary.right)),
-                    .array_default => true,
+                    // Only compiler-known defaults can become a static global
+                    // value. Source `Default` witnesses run at runtime and are
+                    // rejected as non-declarative.
+                    .array_default => |literal| literal.default_functions.len == 0,
                     .array_literal => |literal| blk: {
                         for (literal.items) |item| {
                             if (!(try isStaticGlobalInit(path, program, globals, current_module, item))) break :blk false;

@@ -109,7 +109,13 @@ static int64_t cyna_total_free_count = 0;
 static size_t cyna_total_free_bytes = 0;
 static CynaFreedAlloc cyna_freed_allocs[256];
 static size_t cyna_freed_alloc_next = 0;
-static int cyna_memory_diagnostics_enabled = -1;
+enum {
+    CYNA_MEMORY_MODE_UNSET = -1,
+    CYNA_MEMORY_MODE_NORMAL = 0,
+    CYNA_MEMORY_MODE_DIAGNOSTICS = 1,
+    CYNA_MEMORY_MODE_COUNTING = 2,
+};
+static int cyna_memory_mode = CYNA_MEMORY_MODE_UNSET;
 static CynaWriterWriteFn cyna_writer_write = NULL;
 static void *cyna_writer_ctx = NULL;
 static CynaWriterWriteFn cyna_stderr_writer_write = NULL;
@@ -144,19 +150,25 @@ static CynaTrackedAlloc *cyna_track_alloc_find(void *ptr, CynaTrackedAlloc **pre
 static void cyna_track_alloc_check_all(void);
 static int cyna_rt_leak_check_suppressed = 0;
 
-static int cyna_rt_memory_diagnostics_enabled(void) {
+static int cyna_rt_memory_mode(void) {
 #ifdef CYNA_FREESTANDING
-    return 1;
+    return CYNA_MEMORY_MODE_DIAGNOSTICS;
 #else
-    if (cyna_memory_diagnostics_enabled < 0) {
+    if (cyna_memory_mode < CYNA_MEMORY_MODE_NORMAL) {
         const char *leak_value = getenv("CYNA_LEAK_DIAGNOSTICS");
         const char *stats_value = getenv("CYNA_ALLOC_STATS");
         const int leak_enabled = leak_value != NULL && leak_value[0] != '\0' && leak_value[0] != '0';
         const int stats_enabled = stats_value != NULL && stats_value[0] != '\0' && stats_value[0] != '0';
-        cyna_memory_diagnostics_enabled = (leak_enabled || stats_enabled) ? 1 : 0;
+        cyna_memory_mode = (leak_enabled || stats_enabled)
+            ? CYNA_MEMORY_MODE_DIAGNOSTICS
+            : CYNA_MEMORY_MODE_NORMAL;
     }
-    return cyna_memory_diagnostics_enabled;
+    return cyna_memory_mode;
 #endif
+}
+
+static int cyna_rt_memory_diagnostics_enabled(void) {
+    return cyna_rt_memory_mode() == CYNA_MEMORY_MODE_DIAGNOSTICS;
 }
 
 typedef struct {
@@ -690,7 +702,16 @@ static void cyna_track_alloc_remove(void *ptr) {
 
 static void *cyna_try_malloc_site(size_t size, const char *site_file, int64_t site_line, const char *site_kind, void *caller) {
     if (!cyna_root_allocator_is_installed()) return NULL;
-    if (!cyna_rt_memory_diagnostics_enabled()) return cyna_root_alloc(size);
+    const int memory_mode = cyna_rt_memory_mode();
+    if (memory_mode == CYNA_MEMORY_MODE_NORMAL) return cyna_root_alloc(size);
+    if (memory_mode == CYNA_MEMORY_MODE_COUNTING) {
+        void *ptr = cyna_root_alloc(size);
+        if (ptr != NULL) {
+            cyna_total_alloc_count += 1;
+            cyna_total_alloc_bytes += size;
+        }
+        return ptr;
+    }
     void *raw_ptr = cyna_root_alloc(cyna_tracked_raw_size(size));
     if (raw_ptr == NULL) return NULL;
     CynaTrackedAlloc *entry = (CynaTrackedAlloc *)cyna_root_alloc(sizeof(CynaTrackedAlloc));
@@ -717,13 +738,25 @@ static void *cyna_try_malloc_site(size_t size, const char *site_file, int64_t si
 }
 
 static void *cyna_xmalloc_site(size_t size, const char *site_file, int64_t site_line, const char *site_kind, void *caller) {
-    if (!cyna_rt_memory_diagnostics_enabled()) {
+    const int memory_mode = cyna_rt_memory_mode();
+    if (memory_mode == CYNA_MEMORY_MODE_NORMAL) {
         (void)site_file;
         (void)site_line;
         (void)site_kind;
         (void)caller;
         void *ptr = cyna_root_alloc(size);
         if (ptr == NULL) cyna_abort();
+        return ptr;
+    }
+    if (memory_mode == CYNA_MEMORY_MODE_COUNTING) {
+        (void)site_file;
+        (void)site_line;
+        (void)site_kind;
+        (void)caller;
+        void *ptr = cyna_root_alloc(size);
+        if (ptr == NULL) cyna_abort();
+        cyna_total_alloc_count += 1;
+        cyna_total_alloc_bytes += size;
         return ptr;
     }
     void *raw_ptr = cyna_root_alloc(cyna_tracked_raw_size(size));
@@ -736,13 +769,25 @@ static void *cyna_xmalloc_site(size_t size, const char *site_file, int64_t site_
 
 static void *cyna_xrealloc_site(void *ptr, size_t size, const char *site_file, int64_t site_line, const char *site_kind, void *caller) {
     if (ptr == NULL) return cyna_xmalloc_site(size, site_file, site_line, site_kind, caller);
-    if (!cyna_rt_memory_diagnostics_enabled()) {
+    const int memory_mode = cyna_rt_memory_mode();
+    if (memory_mode == CYNA_MEMORY_MODE_NORMAL) {
         (void)site_file;
         (void)site_line;
         (void)site_kind;
         (void)caller;
         void *out = cyna_root_realloc(ptr, size);
         if (out == NULL) cyna_abort();
+        return out;
+    }
+    if (memory_mode == CYNA_MEMORY_MODE_COUNTING) {
+        (void)site_file;
+        (void)site_line;
+        (void)site_kind;
+        (void)caller;
+        void *out = cyna_root_realloc(ptr, size);
+        if (out == NULL) cyna_abort();
+        cyna_total_alloc_count += 1;
+        cyna_total_alloc_bytes += size;
         return out;
     }
     CynaTrackedAlloc *entry = cyna_track_alloc_find(ptr, NULL);
@@ -771,7 +816,7 @@ static void *cyna_xrealloc_site(void *ptr, size_t size, const char *site_file, i
 
 static void cyna_xfree(void *ptr) {
     if (ptr == NULL) return;
-    if (!cyna_rt_memory_diagnostics_enabled()) {
+    if (cyna_rt_memory_mode() != CYNA_MEMORY_MODE_DIAGNOSTICS) {
         cyna_root_free(ptr);
         return;
     }
@@ -809,6 +854,16 @@ void cyna_rt_tracked_free(void *ptr) {
 int64_t cyna_rt_live_allocation_count(void) {
     if (!cyna_rt_memory_diagnostics_enabled()) return 0;
     return cyna_tracked_alloc_count;
+}
+
+void cyna_rt_begin_alloc_counting(void) {
+    if (cyna_rt_memory_mode() == CYNA_MEMORY_MODE_NORMAL) {
+        cyna_memory_mode = CYNA_MEMORY_MODE_COUNTING;
+    }
+}
+
+int64_t cyna_rt_total_allocation_count(void) {
+    return cyna_total_alloc_count;
 }
 
 static void cyna_rt_print_alloc_stats(void) {

@@ -91,6 +91,12 @@ An owned file handle. It implements `std.io.Reader` and `std.io.Writer`.
 The open mode controls what the operating system allows; reading from a
 write-only file or writing to a read-only file fails through `std.io`.
 
+Open the path you intend to use instead of calling `exists()` first. A check
+followed by `open()` probes the filesystem twice and still races with other
+processes. Catch `FsError.not_found` from `open()` when a missing file is a
+normal outcome. If one operation needs both the file and its metadata, open it
+once and call `file.metadata()` instead of checking the path separately.
+
 ### `Walker`
 
 An owned incremental directory walker. It closes its open directory handles
@@ -268,6 +274,23 @@ fn save(path: string, data: []const u8): void ! FsError {
 
 Use the whole-file helpers for small files. For larger streams, open a `File`
 and use the [std.io](IO.md) protocols.
+
+When an operation needs metadata and I/O, open the file once and use the same
+handle:
+
+```cyna
+import { FsError, open } from std.fs;
+
+fn file_size(path: string): u64 ! FsError {
+    var file = open(path)!;
+    const info = file.metadata()!;
+    file.close()!;
+    if info.size is size {
+        return size;
+    }
+    return 0;
+}
+```
 
 For a large directory tree, consume it incrementally:
 

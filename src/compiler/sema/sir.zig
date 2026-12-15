@@ -5109,7 +5109,7 @@ pub const Expr = union(enum) {
                 allocator.free(literal.items);
                 if (literal.checked_transfers) |records| allocator.free(records);
             },
-            .array_default => {},
+            .array_default => |literal| allocator.free(literal.default_functions),
             .new_array => |new_array| new_array.len.destroy(allocator),
             .new_sparse => |storage| storage.capacity.destroy(allocator),
             .dense_array_literal => |literal| {
@@ -5661,6 +5661,15 @@ pub const TupleLiteral = struct {
 pub const ArrayDefault = struct {
     len: usize,
     item_type_id: ?TypeId = null,
+    /// Source `default()` functions needed by the element tree. Primitive,
+    /// string, optional, enum, and zero-only array leaves have no entry and
+    /// lower to a bulk zero fill.
+    default_functions: []const DefaultFunction = &.{},
+};
+
+pub const DefaultFunction = struct {
+    type_id: TypeId,
+    function: FunctionRef,
 };
 
 pub const NewArray = struct {
@@ -6475,6 +6484,9 @@ fn dumpExpr(writer: anytype, module: Module, expr: *const Expr) anyerror!void {
         .array_default => |literal| {
             try writer.print("[default; {d}] : ", .{literal.len});
             try dumpType(writer, module, literal.item_type_id);
+            for (literal.default_functions) |entry| {
+                try writer.print(" default({s})", .{entry.function.name});
+            }
         },
         .new_array => |new_array| {
             try writer.writeAll("[: ");

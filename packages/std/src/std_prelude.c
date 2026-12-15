@@ -87,6 +87,10 @@ static void cyna_std_prelude_writer_printf(int to_stderr, const char *format, ..
 
 #endif
 
+uint64_t cyna_std_prelude_hash_char(uint32_t scalar) {
+    return (uint64_t)scalar;
+}
+
 CynaString cyna_std_prelude_int_to_string(int64_t value, _Bool is_signed) {
     char buf[32];
     int index = (int)sizeof(buf);

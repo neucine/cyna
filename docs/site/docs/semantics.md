@@ -829,7 +829,8 @@ ownership magic.
 
 ## Library Containers
 
-`List<T>`, `Map<K: Equal, V>`, and `Set<T: Equal>` are ordinary library containers.
+`List<T>`, `Map<K: Equal & Hash, V>`, and `Set<T: Equal & Hash>` are ordinary
+library containers.
 
 They are not separate storage primitives in the language model. Construction
 uses ordinary prelude functions (`list`, `list_from`, `set`, `map`, and

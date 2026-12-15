@@ -375,6 +375,11 @@ pub fn buffered_writer_with_capacity<W: Writer & Flushable>(
 
 pub fn read_to_end<R: Reader>(reader: &R, max_bytes: usize): List<u8> !IoError {
     var output: List<u8> = list<u8>();
+    var initial_capacity: usize = max_bytes;
+    if initial_capacity > 4096 {
+        initial_capacity = 4096;
+    }
+    output.reserve(initial_capacity);
     var scratch: [4096]u8 = [];
     while true {
         const remaining = max_bytes - output.len();
@@ -393,6 +398,9 @@ pub fn read_to_end<R: Reader>(reader: &R, max_bytes: usize): List<u8> !IoError {
         }
         if remaining == 0 {
             throw IoError.limit_exceeded;
+        }
+        if output.len() + count > output.capacity {
+            output.reserve(output.len() + count);
         }
         var index: usize = 0;
         while index < count {

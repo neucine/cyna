@@ -404,7 +404,10 @@ pub const type_validation = struct {
                 try validateSirTypeId(state, literal.type_id);
                 for (literal.items) |item| try validateSirExprTypeIds(state, visited, item);
             },
-            .array_default => |array| try validateSirTypeId(state, array.item_type_id),
+            .array_default => |array| {
+                try validateSirTypeId(state, array.item_type_id);
+                for (array.default_functions) |entry| try validateSirTypeId(state, entry.type_id);
+            },
             .new_array => |array| {
                 try validateSirTypeId(state, array.item_type_id);
                 try validateSirExprTypeIds(state, visited, array.len);

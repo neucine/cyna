@@ -460,6 +460,118 @@ test "native top-level fixed-array globals support empty contextual initializati
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_top_level_empty_fixed_array_global.cy", source, 42);
 }
 
+test "fixed-array empty construction uses Default once per element" {
+    const source =
+        \\struct User {
+        \\    age: i32;
+        \\    name: string;
+        \\}
+        \\
+        \\impl User: Default {
+        \\    fn default(): User {
+        \\        return User { age: 7, name: "" };
+        \\    }
+        \\}
+        \\
+        \\struct Box<T> {
+        \\    value: T;
+        \\}
+        \\
+        \\impl<T: Default> Box<T>: Default {
+        \\    fn default(): Box<T> {
+        \\        return Box<T> { value: T.default() };
+        \\    }
+        \\}
+        \\
+        \\type MaybeInt = ?i32;
+        \\
+        \\enum Op: i32 {
+        \\    idle = 0,
+        \\    add = 40,
+        \\    done = 2,
+        \\}
+        \\
+        \\fn make<T: Default>(): T {
+        \\    return T.default();
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var users: [3]User = [];
+        \\    if users[0].age != 7 or users[2].age != 7 {
+        \\        return 1;
+        \\    }
+        \\    if users[1].name.len() != 0 {
+        \\        return 2;
+        \\    }
+        \\    var ops: [2]Op = [];
+        \\    if ops[0] != Op.idle {
+        \\        return 3;
+        \\    }
+        \\    const via_generic: [2]i32 = make<[2]i32>();
+        \\    if via_generic[1] != 0 {
+        \\        return 4;
+        \\    }
+        \\    const via_generic_users: [2]User = make<[2]User>();
+        \\    if via_generic_users[1].age != 7 {
+        \\        return 5;
+        \\    }
+        \\    var boxes: [2]Box<i32> = [];
+        \\    if boxes[0].value != 0 or boxes[1].value != 0 {
+        \\        return 6;
+        \\    }
+        \\    var maybe_absent: [2]MaybeInt = [];
+        \\    if maybe_absent[0] != none or maybe_absent[1] != none {
+        \\        return 7;
+        \\    }
+        \\    const idle_direct: Op = Op.default();
+        \\    if idle_direct != Op.idle {
+        \\        return 8;
+        \\    }
+        \\    const idle_generic: Op = make<Op>();
+        \\    if idle_generic != Op.idle {
+        \\        return 9;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_fixed_array_default_protocol.cy", source, 42);
+}
+
+test "fixed-array empty construction rejects structs without Default" {
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "native_fixed_array_default_missing.cy",
+        \\struct Point {
+        \\    x: i32;
+        \\    y: i32;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var points: [2]Point = [];
+        \\    return points[0].x;
+        \\}
+    , "does not implement protocol `std.prelude.Default`");
+}
+
+test "top-level fixed-array empty construction rejects runtime defaults" {
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "native_fixed_array_default_global.cy",
+        \\struct User {
+        \\    age: i32;
+        \\}
+        \\
+        \\impl User: Default {
+        \\    fn default(): User {
+        \\        return User { age: 7 };
+        \\    }
+        \\}
+        \\
+        \\const users: [2]User = [];
+        \\
+        \\fn main(): i32 {
+        \\    return users[0].age;
+        \\}
+    , "top-level initializer must be declarative");
+}
+
 test "native top-level array globals infer struct items and enum fields" {
     const source =
         \\enum Op: i32 {
@@ -718,6 +830,33 @@ test "native top-level struct globals support optional field initialization" {
     ;
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_top_level_struct_global_optional_field.cy", source, 42);
+}
+
+test "native top-level optional globals coerce present values" {
+    const source =
+        \\struct Schema {
+        \\    fallback: ?i32 = none;
+        \\}
+        \\
+        \\const schema: Schema = {
+        \\    fallback: 7,
+        \\};
+        \\
+        \\const direct: ?i32 = 7;
+        \\
+        \\fn main(): i32 {
+        \\    if schema.fallback is fallback_value {
+        \\        if direct is direct_value {
+        \\            if fallback_value == 7 and direct_value == 7 {
+        \\                return 42;
+        \\            }
+        \\        }
+        \\    }
+        \\    return 1;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_top_level_optional_global_present.cy", source, 42);
 }
 
 test "native mutable top-level fixed-array globals support indexed mutation" {

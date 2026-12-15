@@ -1031,6 +1031,11 @@ test "check presents collection ownership instantiation at user and definition s
         \\        return self.id == other.id;
         \\    }
         \\}
+        \\impl Key: Hash {
+        \\    fn hash(self: &const Key): u64 {
+        \\        return self.id as u64;
+        \\    }
+        \\}
         \\fn main(): i32 {
         \\    var values: Map<Key, i32> = map<Key, i32>();
         \\    const keys = values.keys();
@@ -1041,7 +1046,7 @@ test "check presents collection ownership instantiation at user and definition s
 
     const source_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
     defer std.testing.allocator.free(source_path);
-    const user_diagnostic = try std.fmt.allocPrint(std.testing.allocator, "{s}:12:", .{source_path});
+    const user_diagnostic = try std.fmt.allocPrint(std.testing.allocator, "{s}:17:", .{source_path});
     defer std.testing.allocator.free(user_diagnostic);
     const bogus_user_definition = try std.fmt.allocPrint(std.testing.allocator, "{s}:646:", .{source_path});
     defer std.testing.allocator.free(bogus_user_definition);

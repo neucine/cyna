@@ -6,8 +6,53 @@ processes.
 Available on macOS arm64, Linux x86-64, and Windows x86-64.
 
 ```cyna
-import { CommandBuilder, Env, ProcessError, Stdio, command } from std.process;
+import { CommandBuilder, ProcessError, Stdio, command, getenv } from std.process;
 ```
+
+## Environment variables
+
+Use `getenv(key)` to read one variable. It returns the current value, or `none`
+when the variable is not set. `setenv()`, `unsetenv()`, and
+`clear_environment()` change the process environment immediately.
+
+These functions do not cache the environment. Applications that read several
+settings should use `std.config`, which loads an environment snapshot into
+typed process-wide settings. Use `std.process.setenv()` to change the real
+environment, then `std.config.refresh()` when the settings should read the new
+values.
+
+```cyna
+import { getenv } from std.process;
+
+fn has_debug_setting(): bool {
+    if getenv("DEBUG") is value {
+        return value != "";
+    }
+    return false;
+}
+```
+
+Use `environment()` when you need to list variables. It returns an owned
+snapshot of all current entries, so later environment changes do not alter the
+list you already have.
+
+```cyna
+import { environment, ProcessError } from std.process;
+
+fn has_debug_setting(): bool ! ProcessError {
+    const pairs = environment()!;
+    for pair in pairs {
+        if pair.key == "DEBUG" {
+            return true;
+        }
+    }
+    return false;
+}
+```
+
+Environment changes affect the whole process and the defaults inherited by
+programs it starts later. They are not a synchronization mechanism between
+threads.
 
 ## Types
 
@@ -17,42 +62,6 @@ import { CommandBuilder, Env, ProcessError, Stdio, command } from std.process;
 | --- | --- | --- |
 | `key` | `string` | Variable name. |
 | `value` | `string` | Variable value. |
-
-### `Env`
-
-`Env` is a snapshot of the current process environment. Create it with
-`Env.load()`. Read a variable with `env[key]`; the result is the value from the
-snapshot, or `none` when the key is absent.
-
-`set()`, `unset()`, and `clear()` change both the snapshot and the process
-environment. Indexed reads, iteration, and the `env[..]` slice view use the
-snapshot, so they stay consistent with each other. Call
-`refresh()` when something else may have changed the process environment and
-you want to read the current state again.
-
-`env[..]` returns a borrowed, read-only view of the snapshot. It does not copy
-the pairs. Clone the slice when the caller needs to keep the pairs after the
-`Env` changes or goes out of scope.
-
-Iteration keeps the environment's order:
-
-```cyna
-import { Env, ProcessError } from std.process;
-
-fn has_debug_setting(): bool ! ProcessError {
-    const env = Env.load()!;
-    for pair in env {
-        if pair.key == "DEBUG" {
-            return true;
-        }
-    }
-    return false;
-}
-```
-
-Indexed assignment is not supported because the operating system can reject a
-change. Use `env.set(key, value)`, which reports the failure as a
-`ProcessError`.
 
 ### `ExitStatus`
 
@@ -72,12 +81,16 @@ change. Use `env.set(key, value)`, which reports the failure as a
 Captured output is kept as bytes because a program does not have to produce
 UTF-8. Empty output is stored as an empty buffer. The `stdout_text()` and
 `stderr_text()` methods validate one stream on demand and return a `string`.
-An invalid stream reports `ProcessError.invalid_utf8`.
+An invalid stream reports `ProcessError.invalid_utf8`. Decode a stream once and
+reuse the resulting string rather than calling the method repeatedly in a loop.
 
 ### `CommandBuilder`
 
-An immutable child-process configuration. Each configuration method returns a
-new builder.
+An owned child-process configuration for one command. Configuration methods
+consume the builder and return the updated value, so fluent chains move the
+existing argument and environment storage instead of cloning it. `run()`,
+`run_with_output()`, and `spawn()` also consume the builder; build a fresh
+command for another run.
 
 ### `Process`
 
@@ -106,7 +119,12 @@ Call these through the module or an imported name.
 | Function | Signature | Description |
 | --- | --- | --- |
 | `command` | `fn command(program: string): CommandBuilder` | Starts a child-process configuration. |
-| `args` | `fn args(): List<string>` | Returns an owned list of command-line arguments. |
+| `args` | `fn args(): []const string` | Returns a cached borrowed view of the command-line arguments. |
+| `getenv` | `fn getenv(key: string): ?string` | Reads one current environment variable. |
+| `setenv` | `fn setenv(key: string, value: string): void ! ProcessError` | Sets one process environment variable. |
+| `unsetenv` | `fn unsetenv(key: string): void ! ProcessError` | Removes one process environment variable. |
+| `clear_environment` | `fn clear_environment(): void ! ProcessError` | Removes every process environment variable. |
+| `environment` | `fn environment(): List<EnvPair> ! ProcessError` | Returns an owned snapshot of the process environment. |
 | `cwd` | `fn cwd(): string ! ProcessError` | Returns the current working directory. |
 | `exe_path` | `fn exe_path(): string ! ProcessError` | Returns the current executable path. |
 | `pid` | `fn pid(): u32 ! ProcessError` | Returns the current process ID. |
@@ -116,41 +134,34 @@ Call these through the module or an imported name.
 | `stderr_is_tty` | `fn stderr_is_tty(): bool ! ProcessError` | Reports whether standard error is a terminal. |
 | `exit` | `fn exit(code: i32): void` | Ends the process immediately. |
 
-Environment operations live on `Env`.
-
 Host arguments, environment names and values, the current directory, and the
 executable path are converted to UTF-8 strings. Invalid native sequences are
 replaced with `�`. A path returned this way may not name the same file when
 passed back to the OS. Lossless native-string support is planned separately.
 
+`args()` reads the native argument table once and keeps the result for the
+process lifetime. Repeated calls return the same borrowed slice without
+re-reading the operating system or allocating. The strings remain valid until
+the process exits; clone an element when an owned string is needed.
+
 ## Instance methods
-
-### `Env`
-
-| Method | Signature | Description |
-| --- | --- | --- |
-| `load` | `fn load(): Env ! ProcessError` | Reads the current process environment into a new snapshot. |
-| `refresh` | `fn refresh(self: &Env): void ! ProcessError` | Replaces the snapshot with the current process environment. |
-| `set` | `fn set(self: &Env, key: string, value: string): void ! ProcessError` | Sets a variable in the process environment and the snapshot. |
-| `unset` | `fn unset(self: &Env, key: string): void ! ProcessError` | Removes a variable from the process environment and the snapshot. |
-| `clear` | `fn clear(self: &Env): void ! ProcessError` | Removes every variable in the refreshed snapshot. |
-
-`env[key]` reads from the snapshot. `env[..]` returns a borrowed `[]const
-EnvPair` view. Use `set()` to change a variable; indexed assignment is not
-available. A `for pair in env` loop visits each `EnvPair` in the snapshot.
 
 ### `CommandBuilder`
 
+Each configuration method consumes the current builder and returns the updated
+builder. The result can be chained or reassigned, but one builder cannot branch
+into two live commands.
+
 | Method | Signature | Description |
 | --- | --- | --- |
-| `arg` | `fn arg(self: CommandBuilder, value: string): CommandBuilder` | Adds one argument. |
-| `args` | `fn args(self: CommandBuilder, values: []const string): CommandBuilder` | Adds several arguments. |
-| `cwd` | `fn cwd(self: CommandBuilder, path: string): CommandBuilder` | Sets the child's working directory. |
-| `env` | `fn env(self: CommandBuilder, key: string, value: string): CommandBuilder` | Adds one environment variable. |
-| `clear_env` | `fn clear_env(self: CommandBuilder): CommandBuilder` | Starts with an empty environment. |
-| `stdin` | `fn stdin(self: CommandBuilder, mode: Stdio): CommandBuilder` | Configures standard input. |
-| `stdout` | `fn stdout(self: CommandBuilder, mode: Stdio): CommandBuilder` | Configures standard output. |
-| `stderr` | `fn stderr(self: CommandBuilder, mode: Stdio): CommandBuilder` | Configures standard error. |
+| `arg` | `fn arg(self: CommandBuilder, value: string): CommandBuilder` | Consumes the builder and adds one argument. |
+| `args` | `fn args(self: CommandBuilder, values: []const string): CommandBuilder` | Consumes the builder and adds several arguments. |
+| `cwd` | `fn cwd(self: CommandBuilder, path: string): CommandBuilder` | Consumes the builder and sets the child's working directory. |
+| `env` | `fn env(self: CommandBuilder, key: string, value: string): CommandBuilder` | Consumes the builder and adds one environment variable. |
+| `clear_env` | `fn clear_env(self: CommandBuilder): CommandBuilder` | Consumes the builder and starts with an empty environment. |
+| `stdin` | `fn stdin(self: CommandBuilder, mode: Stdio): CommandBuilder` | Consumes the builder and configures standard input. |
+| `stdout` | `fn stdout(self: CommandBuilder, mode: Stdio): CommandBuilder` | Consumes the builder and configures standard output. |
+| `stderr` | `fn stderr(self: CommandBuilder, mode: Stdio): CommandBuilder` | Consumes the builder and configures standard error. |
 | `run` | `fn run(self: CommandBuilder, input: ?[]const u8 = none): ExitStatus ! ProcessError` | Waits for completion, optionally sending bytes to standard input. |
 | `run_with_output` | `fn run_with_output(self: CommandBuilder, input: ?[]const u8 = none, max_output_bytes: ?usize = none): Output ! ProcessError` | Sends optional input, captures output and error together, and waits for completion. |
 | `spawn` | `fn spawn(self: CommandBuilder): Process ! ProcessError` | Starts the program and returns an owned process handle. |

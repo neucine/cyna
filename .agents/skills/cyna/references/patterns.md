@@ -136,7 +136,9 @@ old value when needed. Ordinary value behavior follows the type. Do not assume
 assignment duplicates a resource or translates to a reference-counted alias.
 
 - Use `text.clone()` or `dense.clone()` for independent duplication when the
-  type's `Clone` implementation supports it. The old `copy` operator is retired.
+  type's `Clone` implementation supports it. For `string`, this allocates and
+  copies the bytes; ordinary value flow already shares the immutable backing.
+  The old `copy` operator is retired.
 - For library resources, use an ordinary API such as `items.clone()` when it
   exists and its constraints are met.
 - `take optional_place` extracts the optional and writes `none`. It applies to
@@ -152,6 +154,24 @@ assignment duplicates a resource or translates to a reference-counted alias.
   inspect current library support.
 - `drop resource` ends a language resource lifetime early. External handles use
   explicit close/release APIs; dropping an ordinary integer handle is not close.
+
+`string` is an immutable shared value. Passing, returning, assigning, storing,
+or inserting a string shares its backing without copying the bytes, and the
+string remains valid after the source is replaced or dropped. Do not add a
+defensive `.clone()` in a getter, accessor, wrapper, or generic forwarding path.
+Call `.clone()` only when the code needs independent backing.
+
+```cyna
+fn keep(text: string): string {
+    return text;
+}
+
+fn duplicate(): string {
+    const shared = keep("hello");
+    const independent = shared.clone();
+    return independent;
+}
+```
 
 ## Absence, failure, and cleanup
 

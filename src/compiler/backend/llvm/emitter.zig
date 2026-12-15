@@ -363,6 +363,7 @@ fn instructionMayEmitCall(data: lir.InstData) bool {
         .extract_slice_ptr,
         .extract_slice_len,
         .make_array,
+        .zero_value,
         .make_slice,
         .make_some,
         .make_none,

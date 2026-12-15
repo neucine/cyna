@@ -78,3 +78,44 @@ test "native std.encoding hex round trip and strict errors" {
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_std_encoding_hex.cy", source, 42);
 }
+
+test "native std.encoding encode_hex allocates only the final string" {
+    const source =
+        \\import std.encoding;
+        \\
+        \\extern c("cyna_rt_begin_alloc_counting") fn begin_alloc_counting(): void;
+        \\extern c("cyna_rt_total_allocation_count") fn total_allocation_count(): c_llong;
+        \\
+        \\fn main(): i32 {
+        \\    begin_alloc_counting();
+        \\    var input: List<u8> = list<u8>();
+        \\    input.reserve(4096);
+        \\    var index: usize = 0;
+        \\    while index < 4096 {
+        \\        input.push((index & 255) as u8);
+        \\        index = index + 1;
+        \\    }
+        \\    const before = total_allocation_count();
+        \\    const encoded = encoding.encode_hex(input.view());
+        \\    const allocations = total_allocation_count() - before;
+        \\    const bytes = encoded.bytes();
+        \\    if bytes.len() != 8192 {
+        \\        return 1;
+        \\    }
+        \\    if bytes[0] != 48 or bytes[1] != 48 or bytes[8190] != 102 or bytes[8191] != 102 {
+        \\        return 2;
+        \\    }
+        \\    if allocations != 1 {
+        \\        return 3;
+        \\    }
+        \\    return 42;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(
+        std.testing.allocator,
+        "native_std_encoding_hex_alloc.cy",
+        source,
+        42,
+    );
+}

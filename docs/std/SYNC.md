@@ -18,11 +18,13 @@ Shareable synchronization primitives. Their fields are private.
 ### `Shared<T>` and `Locked<T>`
 
 Mutex-protected value wrappers. Access happens through `with` or `with_result`.
+Each separate method call takes its own lock.
 
 ### `ConcurrentList<T>` and `ConcurrentSlotMap<T>`
 
 Mutex-protected versions of `List<T>` and `SlotMap<T>`. They are deliberately
-limited APIs, not general concurrent collections.
+limited APIs, not general concurrent collections. Each separate method call
+takes its own lock.
 
 ### `AtomicI32`, `AtomicUsize`, `AtomicBool`
 
@@ -162,6 +164,30 @@ Operations that can fail return `SyncStatus`:
 | `wait_failed` | Waiting on a condition variable failed. |
 | `signal_failed` | Waking one waiter failed. |
 | `broadcast_failed` | Waking all waiters failed. |
+
+## Locking and batching
+
+Every method call on `Shared`, `Locked`, `ConcurrentList`, or
+`ConcurrentSlotMap` locks and unlocks separately. Calling `len` in a loop
+therefore locks once per iteration. Use `with` or `with_result` when several
+reads or writes should happen as one operation:
+
+```cyna
+import { ConcurrentList, SyncStatus } from std.sync;
+
+fn append_all(values: ConcurrentList<i32>, inputs: []const i32): SyncStatus {
+    return values.with<[]const i32>(inputs, fn(items: &List<i32>, numbers: []const i32): void {
+        for number in numbers {
+            items.push(number);
+        }
+    });
+}
+```
+
+The callback runs while the lock is held. The lock is not reentrant, so do not
+call `values.len()`, `values.push(...)`, or another `with` method from inside
+that callback. Use `with_result` when the callback also needs to return a
+value.
 
 ## Example
 

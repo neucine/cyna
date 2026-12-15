@@ -1099,7 +1099,16 @@ pub const PureExprAdapter = struct {
                     // A generic method use is admitted only against a receiver the
                     // body actually reaches: a place whose value layer names no
                     // reachable value can never supply the witness's `Self`.
-                    if (!receiverIsSettled(actuals[0])) return error.UnverifiedMethodReceiver;
+                    // A type-subject call to a receiverless method such as
+                    // `T.default()` has no receiver value at all. Settlement only
+                    // tracks the use and its result, so use a settled result fact
+                    // as the placeholder.
+                    const receiver = if (actuals.len == 0)
+                        try store.internFact(expected, try store.intern(&.{.concrete}), &.{})
+                    else receiver_blk: {
+                        if (!receiverIsSettled(actuals[0])) return error.UnverifiedMethodReceiver;
+                        break :receiver_blk actuals[0];
+                    };
                     // The use must also carry its own checked identity and signature:
                     // the concrete callee it lowered to and the type it settles are
                     // the ones this flow resolved, so no record can borrow another
@@ -1114,7 +1123,7 @@ pub const PureExprAdapter = struct {
                     try self.method_uses.?.append(store.allocator, .{
                         .expr = expr,
                         .use_id = use.use_id,
-                        .receiver = actuals[0],
+                        .receiver = receiver,
                         .callee_declaration_id = use_callee,
                         .result_type_id = use_result,
                         .substitution = use.substitution,

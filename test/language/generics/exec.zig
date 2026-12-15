@@ -641,6 +641,11 @@ test "Set and Map use Equal through resource-safe growth and replacement" {
         \\        return self.id == other.id;
         \\    }
         \\}
+        \\impl Key: Hash {
+        \\    fn hash(self: &const Key): u64 {
+        \\        return self.id as u64;
+        \\    }
+        \\}
         \\
         \\fn key(id: i32): Key {
         \\    var values: List<i32> = list<i32>();
@@ -695,6 +700,11 @@ test "resource Equal collections support literals value snapshots clear and reus
         \\impl Key: Equal {
         \\    fn equal(self: &const Key, other: &const Key): bool {
         \\        return self.id == other.id;
+        \\    }
+        \\}
+        \\impl Key: Hash {
+        \\    fn hash(self: &const Key): u64 {
+        \\        return self.id as u64;
         \\    }
         \\}
         \\impl Key: Clone {
@@ -760,70 +770,71 @@ test "resource Equal collections support literals value snapshots clear and reus
     );
 }
 
-test "by-value collection indexing rejects resource reads before lowering" {
+test "borrowed collection reads handle resource values without by-value copies" {
+    const source =
+        \\struct Key {
+        \\    id: i32;
+        \\    values: List<i32>;
+        \\}
+        \\impl Key: Equal {
+        \\    fn equal(self: &const Key, other: &const Key): bool {
+        \\        return self.id == other.id;
+        \\    }
+        \\}
+        \\impl Key: Hash {
+        \\    fn hash(self: &const Key): u64 {
+        \\        return self.id as u64;
+        \\    }
+        \\}
+        \\struct Payload {
+        \\    values: List<i32>;
+        \\}
+        \\fn main(): i32 {
+        \\    var key_values: List<i32> = list<i32>();
+        \\    key_values.push(7);
+        \\    var keys: Set<Key> = set<Key>();
+        \\    keys.add(Key { id: 1, values: key_values });
+        \\    for key in keys {
+        \\        if key.id != 1 or key.values[0] != 7 {
+        \\            return 1;
+        \\        }
+        \\    }
+        \\    const key_ref = &keys[0];
+        \\    if key_ref.id != 1 {
+        \\        return 2;
+        \\    }
+        \\    var payload_values: List<i32> = list<i32>();
+        \\    payload_values.push(42);
+        \\    var values: Map<i32, Payload> = map<i32, Payload>();
+        \\    values[1] = Payload { values: payload_values };
+        \\    const found = &values[1];
+        \\    if found.values[0] != 42 {
+        \\        return 3;
+        \\    }
+        \\    for entry in values {
+        \\        if entry.key == 1 and entry.value.values[0] == 42 {
+        \\            return 42;
+        \\        }
+        \\    }
+        \\    return 4;
+        \\}
+    ;
+
+    try helpers.expectNativeNamedSourceExitCode(
+        std.testing.allocator,
+        "borrowed_resource_collection_reads",
+        "native_borrowed_resource_collection_reads.cy",
+        source,
+        42,
+    );
+}
+
+test "by-value collection snapshots reject resource copies" {
     const cases = [_]struct {
         name: []const u8,
         source: []const u8,
         message: []const u8,
     }{
-        .{
-            .name = "resource_set_iteration_requires_borrowed_index",
-            .source =
-            \\struct Key {
-            \\    id: i32;
-            \\    values: List<i32>;
-            \\}
-            \\impl Key: Equal {
-            \\    fn equal(self: &const Key, other: &const Key): bool {
-            \\        return self.id == other.id;
-            \\    }
-            \\}
-            \\fn main(): i32 {
-            \\    var keys: Set<Key> = set<Key>();
-            \\    for key in keys {
-            \\        const ignored = key.id;
-            \\    }
-            \\    return 42;
-            \\}
-            ,
-            .message = "cannot iterate resource item type `Key` through a by-value index hook",
-        },
-        .{
-            .name = "resource_set_index_requires_borrowed_index",
-            .source =
-            \\struct Key {
-            \\    id: i32;
-            \\    values: List<i32>;
-            \\}
-            \\impl Key: Equal {
-            \\    fn equal(self: &const Key, other: &const Key): bool {
-            \\        return self.id == other.id;
-            \\    }
-            \\}
-            \\fn main(): i32 {
-            \\    var keys: Set<Key> = set<Key>();
-            \\    const key = keys[0];
-            \\    return key.id;
-            \\}
-            ,
-            .message = "cannot read resource item type `Key` through a by-value index hook",
-        },
-        .{
-            .name = "resource_map_value_index_requires_borrowed_index",
-            .source =
-            \\struct Payload {
-            \\    values: List<i32>;
-            \\}
-            \\fn main(): i32 {
-            \\    var payload: List<i32> = list_from<i32>([:]i32 [42]);
-            \\    var values: Map<i32, Payload> = map<i32, Payload>();
-            \\    values[1] = Payload { values: payload };
-            \\    const found = values[1];
-            \\    return found.values[0];
-            \\}
-            ,
-            .message = "cannot read resource item type `Payload` through a by-value index hook",
-        },
         .{
             .name = "resource_map_key_snapshot_requires_copyable_key",
             .source =
@@ -834,6 +845,11 @@ test "by-value collection indexing rejects resource reads before lowering" {
             \\impl Key: Equal {
             \\    fn equal(self: &const Key, other: &const Key): bool {
             \\        return self.id == other.id;
+            \\    }
+            \\}
+            \\impl Key: Hash {
+            \\    fn hash(self: &const Key): u64 {
+            \\        return self.id as u64;
             \\    }
             \\}
             \\fn main(): i32 {
@@ -991,6 +1007,11 @@ test "Equal conformance enables generic Set equality" {
         \\        return self.value == other.value;
         \\    }
         \\}
+        \\impl UserId: Hash {
+        \\    fn hash(self: &const UserId): u64 {
+        \\        return self.value as u64;
+        \\    }
+        \\}
         \\
         \\fn main(): i32 {
         \\    var ids: Set<UserId> = set<UserId>();
@@ -1020,6 +1041,11 @@ test "Equal conformance enables generic Map key equality" {
         \\impl UserId: Equal {
         \\    fn equal(self: &const UserId, other: &const UserId): bool {
         \\        return self.value == other.value;
+        \\    }
+        \\}
+        \\impl UserId: Hash {
+        \\    fn hash(self: &const UserId): u64 {
+        \\        return self.value as u64;
         \\    }
         \\}
         \\
