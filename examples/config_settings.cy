@@ -1,18 +1,18 @@
 import { ConfigError, Schema, Setting, load, refresh } from std.config;
 import { getenv, setenv } from std.process;
 
-const workers: Setting<usize> = {
+var workers: Setting<usize> = {
     env_name: "CYNA_CONFIG_EXAMPLE_WORKERS",
     default_value: 4,
 };
 
-const fallback: Setting<usize> = {
+var fallback: Setting<usize> = {
     env_name: "CYNA_CONFIG_EXAMPLE_FALLBACK",
     default_value: 2,
     invalid_fallback: 1,
 };
 
-const tracing: Setting<bool> = {
+var tracing: Setting<bool> = {
     env_name: "CYNA_CONFIG_EXAMPLE_TRACING",
     default_value: false,
 };

@@ -1,45 +1,45 @@
 import { ConfigError, Schema, Setting, get as raw_get, load, refresh } from std.config;
 import { getenv, setenv } from std.process;
 
-const workers: Setting<usize> = {
+var workers: Setting<usize> = {
     env_name: "CYNA_CONFIG_FIXTURE_WORKERS",
     default_value: 1,
 };
 
-const missing: Setting<usize> = {
+var missing: Setting<usize> = {
     env_name: "CYNA_CONFIG_FIXTURE_MISSING",
     default_value: 3,
 };
 
-const fallback: Setting<usize> = {
+var fallback: Setting<usize> = {
     env_name: "CYNA_CONFIG_FIXTURE_FALLBACK",
     default_value: 4,
     invalid_fallback: 7,
 };
 
-const text: Setting<string> = {
+var text: Setting<string> = {
     env_name: "CYNA_CONFIG_FIXTURE_TEXT",
     default_value: "default",
 };
 
-const flag: Setting<bool> = {
+var flag: Setting<bool> = {
     env_name: "CYNA_CONFIG_FIXTURE_FLAG",
     default_value: false,
 };
 
-const timeout_seconds: Setting<usize> = {
+var timeout_seconds: Setting<usize> = {
     key: "timeout_seconds",
     env_name: "CYNA_CONFIG_FIXTURE_TIMEOUT",
     default_value: 10,
 };
 
-const timeout_millis: Setting<usize> = {
+var timeout_millis: Setting<usize> = {
     key: "timeout_millis",
     env_name: "CYNA_CONFIG_FIXTURE_TIMEOUT",
     default_value: 10000,
 };
 
-const duplicate_workers: Setting<usize> = {
+var duplicate_workers: Setting<usize> = {
     key: "CYNA_CONFIG_FIXTURE_WORKERS",
     env_name: "CYNA_CONFIG_FIXTURE_WORKERS",
     default_value: 2,

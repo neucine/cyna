@@ -3350,7 +3350,7 @@ fn command(program: string): CommandBuilder
 
 ## `std.config`
 
-Typed process-wide configuration with an environment snapshot.
+Typed process-wide configuration stored directly in schema settings.
 
 ### Types
 
@@ -3366,6 +3366,14 @@ pub struct Setting<T: ConfigValue>
 - `pub env_name: string`
 - `pub default_value: T`
 - `pub invalid_fallback: ?T`
+- `pub value: ?T`
+  Runtime-owned committed value. Do not assign this field directly.
+- `pub value_generation: u64`
+  Runtime-owned generation for `value`. Do not assign this field directly.
+- `pub pending: ?T`
+  Runtime-owned staged value. Do not assign this field directly.
+- `pub pending_generation: u64`
+  Runtime-owned generation for `pending`. Do not assign this field directly.
 
 **Methods**
 
@@ -3378,7 +3386,7 @@ fn get(self: &const Setting<T>): T
 ##### `Setting.set`
 
 ```cyna
-fn set(self: &const Setting<T>, value: T): void
+fn set(self: &Setting<T>, value: T): void
 ```
 
 #### `Schema`
@@ -3392,7 +3400,7 @@ pub struct Schema
 ##### `Schema.add`
 
 ```cyna
-fn add<T: ConfigValue>(self: &const Schema, setting: &const Setting<T>): void ! ConfigError
+fn add<T: ConfigValue>(self: &const Schema, setting: &Setting<T>): void ! ConfigError
 ```
 
 #### `ConfigError`

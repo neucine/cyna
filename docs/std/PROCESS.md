@@ -16,10 +16,10 @@ when the variable is not set. `setenv()`, `unsetenv()`, and
 `clear_environment()` change the process environment immediately.
 
 These functions do not cache the environment. Applications that read several
-settings should use `std.config`, which loads an environment snapshot into its
-typed process-wide cache. Use `std.process.setenv()` to change the real
-environment, then `std.config.refresh()` when the cached settings should read
-the new values.
+settings should use `std.config`, which loads an environment snapshot into
+typed process-wide settings. Use `std.process.setenv()` to change the real
+environment, then `std.config.refresh()` when the settings should read the new
+values.
 
 ```cyna
 import { getenv } from std.process;

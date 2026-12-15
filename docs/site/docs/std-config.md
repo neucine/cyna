@@ -1,31 +1,39 @@
 # std.config
 
-`std.config` stores typed settings in one process-wide cache. Declare settings
-as schema values, load them once, and use them from any module without passing
-a cache object.
+`std.config` stores typed application settings in mutable `Setting<T>` values.
+Declare the settings once, load them together, and read or change them from any
+module without passing a cache object.
 
 Available on macOS arm64 and Linux x86-64.
 
 ## Basic use
 
-Put the schema in one module:
+Put the application settings and their schema in one module:
 
 ```cyna
 import { ConfigError, Schema, Setting, load, refresh } from std.config;
 
-pub const workers: Setting<usize> = {
-    env_name: "APP_WORKERS",
-    default_value: 4,
-};
+pub struct AppSettings {
+    pub workers: Setting<usize> = {
+        env_name: "APP_WORKERS",
+        default_value: 4,
+    };
+    pub tracing: Setting<bool> = {
+        env_name: "APP_TRACING",
+        default_value: false,
+    };
+    pub name: Setting<string> = {
+        env_name: "APP_NAME",
+        default_value: "service",
+    };
+}
 
-pub const tracing: Setting<bool> = {
-    env_name: "APP_TRACING",
-    default_value: false,
-};
+pub var app: AppSettings = AppSettings {};
 
 fn schema(builder: &const Schema): void ! ConfigError {
-    builder.add(&workers)!;
-    builder.add(&tracing)!;
+    builder.add(&app.workers)!;
+    builder.add(&app.tracing)!;
+    builder.add(&app.name)!;
     return;
 }
 
@@ -38,69 +46,68 @@ pub fn refresh_settings(): void ! ConfigError {
 }
 ```
 
-Other modules import the setting directly:
+Import the settings by name in other modules:
 
 ```cyna
-import settings;
+import { app } from settings;
 
 fn worker_count(): usize {
-    return settings.workers.get();
+    return app.workers.get();
 }
 ```
 
-Load the schema before reading settings:
+Load the schema once before reading settings, then use them directly:
 
 ```cyna
-import settings;
+import { app, load_settings } from settings;
 
 fn main(): i32 {
-    settings.load_settings() catch (problem) {
+    load_settings() catch (problem) {
         return 1;
     };
-    if settings.workers.get() < 2 {
+    if app.workers.get() < 2 {
         return 2;
     }
-    settings.workers.set(8);
+    app.workers.set(8);
     return 0;
 }
 ```
 
+Loading writes the resolved value into each `Setting`, so every setting that
+is part of a schema is declared with `var`, not `const`. Cyna lets named
+imports refer to public `var` values across modules. Module-qualified access
+such as `settings.app` is limited to public constants, so use
+`import { app } from settings` for shared settings.
+
 ## Loading and access
 
 `load()` and `refresh()` read the process environment once, resolve every
-setting in the schema, and replace the active cache only if the whole schema
-succeeds. The active cache stores environment text and typed values in
-hash-indexed tables keyed by each setting's identity, so reads do not scan the
-schema or environment. A failed load leaves the previous cache unchanged.
+setting in the schema, and make the new values active only if the whole schema
+succeeds. A failed description, duplicate identity, or invalid value leaves
+the previous active values and raw environment snapshot unchanged.
 
 - `load()` is the normal initialization call.
-- `refresh()` explicitly reloads from the current process environment. It also
-  discards values changed with `set()`.
-- `Setting.get()` is non-fallible after a successful load. It looks up the
-  cached value without reading the environment or parsing text. Scalar values
-  are copied directly. A `string` read shares the immutable backing storage;
-  it does not copy the string bytes.
+- `refresh()` reloads from the current process environment and discards local
+  changes made with `set()`.
+- `Setting.get()` is non-fallible after a successful load. It reads the value
+  owned by that setting directly, with no environment access, C lookup, or
+  lock.
+- Primitive values are copied directly. A `string` is already an immutable
+  shared value, so reading one shares its backing storage rather than copying
+  the string bytes or allocating.
 - A string returned by `get()` remains valid after later `set()` or `refresh()`
-  calls. The caller owns one reference to its backing storage, separately from
-  the cache entry.
-- Calling `get()` before a successful load, or for a setting not in the loaded
-  schema, is a programmer error and stops the program.
-- `Setting.set(value)` changes only the cached value. It performs no operating
-  system call, replaces only one indexed entry, and does not change the process
-  environment. Scalar replacement updates the stored value in place. String
-  replacement shares the new immutable value and releases the cache's previous
-  reference. Use `std.process.setenv()` when the real process environment must
-  change.
+  calls.
+- Calling `get()` before a successful load, or for a setting omitted from the
+  last successful schema, is a programmer error and stops the program.
+- `Setting.set(value)` changes that setting's active value directly. It does
+  not allocate, access the environment, or change the process environment.
+  Use `std.process.setenv()` when the real process environment must change.
 - `get(key)` returns the raw text from the last loaded environment snapshot,
-  or `none`. It shares that snapshot with typed settings and does not read the
-  current process environment.
+  or `none`. It does not read the current process environment.
 
-The cache's lookup and replacement operations are mutex-protected. Scalar
-reads and writes do not allocate. String reads and writes only adjust the
-string's shared reference count; they do not copy the bytes or allocate a
-per-setting box. A setting value is read and copied or shared because Cyna
-strings are immutable shared values, not because of an extra shared-value
-wrapper.
+Settings are for main-thread use. `load()`, `refresh()`, `get()`, and `set()`
+do not provide a worker-sharing contract. Raw `std.config.get(key)` reads the
+snapshot under its own lock.
 
 ## Resolution and errors
 
@@ -115,8 +122,7 @@ When a setting is loaded:
 
 Parsing errors from the built-in `FromString` implementations become
 `ConfigError.invalid_value`. A fallback applies only to an invalid value. It
-never hides a missing schema entry, a duplicate setting, or a failure to read
-the environment.
+never hides a duplicate setting or a failure to read the environment.
 
 `ConfigError` has three cases:
 
@@ -128,14 +134,20 @@ the environment.
 
 ## Schema values
 
-`Setting<T: ConfigValue>` has public schema fields:
+`Setting<T: ConfigValue>` has four schema fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `key` | `string` | Stable cache identity. Defaults to `""`, which uses `env_name`. |
+| `key` | `string` | Stable setting identity. Defaults to `""`, which uses `env_name`. |
 | `env_name` | `string` | Process environment variable name. |
 | `default_value` | `T` | Value used when the variable is absent. |
 | `invalid_fallback` | `?T` | Optional value used when parsing fails. Defaults to `none`. |
+
+The struct also contains runtime-owned cells used to activate a transaction
+and preserve the previous value after a failed load: `value`,
+`value_generation`, `pending`, and `pending_generation`. They have defaults
+and must be left out of schema literals. Do not assign them directly; use
+`get()`, `set()`, `load()`, and `refresh()`.
 
 `ConfigValue` is a closed union containing the types intended for process
 settings:
@@ -149,24 +161,25 @@ pub union ConfigValue =
 Each alternative has a built-in `FromString` implementation. Structs, arrays,
 collections, and user-defined types do not conform to `ConfigValue`, so using
 one in `Setting<T>` is a compile-time error. Primitive values are stored
-directly. A string uses Cyna's normal immutable shared backing.
+inline. A string uses Cyna's normal immutable shared backing.
 
-Settings are normally top-level `const` declarations. Their default and
-fallback values must therefore be valid static global initializers. Use a
-plain or shared value such as a number, Boolean, or string.
+Settings are process-wide `var` values. Their defaults and fallbacks must be
+valid static global initializers, such as a number, Boolean, or string. Group
+related settings in an ordinary struct when you want one application object,
+or declare them separately when direct named imports are more convenient.
 
 Each setting has its own identity. By default that identity is `env_name`. If
 two settings read the same environment variable, give them distinct `key`
 values:
 
 ```cyna
-const timeout_seconds: Setting<usize> = {
+var timeout_seconds: Setting<usize> = {
     key: "timeout_seconds",
     env_name: "APP_TIMEOUT",
     default_value: 10,
 };
 
-const timeout_millis: Setting<usize> = {
+var timeout_millis: Setting<usize> = {
     key: "timeout_millis",
     env_name: "APP_TIMEOUT",
     default_value: 10000,
@@ -181,7 +194,7 @@ with `ConfigError.duplicate_setting`.
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `load` | `fn load(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError` | Builds and activates the cache from the current environment. |
+| `load` | `fn load(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError` | Loads and activates the settings from the current environment. |
 | `refresh` | `fn refresh(describe: fn (&const Schema): void ! ConfigError): void ! ConfigError` | Reloads the same schema from the current environment. |
 | `get` | `fn get(key: string): ?string` | Returns raw text from the last loaded environment snapshot. |
 | `parse_positive_usize` | `fn parse_positive_usize(raw: string): usize ! ConfigError` | Validates a non-zero decimal integer that fits `usize`. |
@@ -195,8 +208,8 @@ schema.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `get` | `fn get(self: &const Setting<T>): T` | Copies a scalar or shares the cached string value. |
-| `set` | `fn set(self: &const Setting<T>, value: T): void` | Replaces the cached value without changing the environment. |
+| `get` | `fn get(self: &const Setting<T>): T` | Reads the active value directly, copying scalars or sharing a string. |
+| `set` | `fn set(self: &Setting<T>, value: T): void` | Replaces the active value without changing the environment. |
 
 ## Environment updates
 
@@ -204,16 +217,16 @@ schema.
 
 ```cyna
 import { setenv } from std.process;
-import settings;
+import { app, refresh_settings } from settings;
 
 setenv("APP_WORKERS", "9") catch (problem) {
     // handle the host error
 };
-// settings.workers.get() still returns the value from the last load.
-settings.refresh_settings() catch (problem) {
+// app.workers.get() still returns the value from the last load.
+refresh_settings() catch (problem) {
     // handle the schema error
 };
-// settings.workers.get() now returns 9.
+// app.workers.get() now returns 9.
 ```
 
 `refresh()` overwrites earlier in-memory changes made with `set()`. A string

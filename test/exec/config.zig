@@ -13,7 +13,7 @@ fn appendConfigBulkFixture(allocator: std.mem.Allocator, out: *std.ArrayListUnma
     while (index < 256) : (index += 1) {
         const declaration = try std.fmt.allocPrint(
             allocator,
-            "const s{d}: Setting<usize> = {{ env_name: \"CYNA_CONFIG_BULK_{d}\", default_value: {d} }};\n",
+            "var s{d}: Setting<usize> = {{ env_name: \"CYNA_CONFIG_BULK_{d}\", default_value: {d} }};\n",
             .{ index, index, index },
         );
         defer allocator.free(declaration);
@@ -21,7 +21,7 @@ fn appendConfigBulkFixture(allocator: std.mem.Allocator, out: *std.ArrayListUnma
     }
     try out.appendSlice(allocator,
         \\
-        \\const label: Setting<string> = {
+        \\var label: Setting<string> = {
         \\    env_name: "CYNA_CONFIG_BULK_LABEL",
         \\    default_value: "original",
         \\};
@@ -56,14 +56,23 @@ fn appendConfigBulkFixture(allocator: std.mem.Allocator, out: *std.ArrayListUnma
     );
     index = 0;
     while (index < 256) : (index += 1) {
-        const read = try std.fmt.allocPrint(allocator, "        if s{d}.get() != {d} {{ return 10; }}\n", .{ index, index });
-        defer allocator.free(read);
-        try out.appendSlice(allocator, read);
+        const access = try std.fmt.allocPrint(allocator,
+            "        if s{d}.get() != {d} {{ return 10; }}\n" ++
+                "        s{d}.set({d});\n" ++
+                "        if s{d}.get() != {d} {{ return 13; }}\n",
+            .{ index, index, index, index, index, index },
+        );
+        defer allocator.free(access);
+        try out.appendSlice(allocator, access);
     }
     try out.appendSlice(allocator,
         \\        const label_value = label.get();
         \\        if label_value != original {
         \\            return 11;
+        \\        }
+        \\        label.set("original");
+        \\        if label.get() != original {
+        \\            return 13;
         \\        }
         \\        round = round + 1;
         \\    }
@@ -75,7 +84,7 @@ fn appendConfigBulkFixture(allocator: std.mem.Allocator, out: *std.ArrayListUnma
     );
 }
 
-test "native std.config shares a typed cache and keeps mutations in memory" {
+test "native std.config shares settings and keeps mutations in memory" {
     try helpers.expectNativeSourceExitCode(
         std.testing.allocator,
         "native_std_config.cy",
@@ -91,7 +100,7 @@ test "native std.config settings are usable across modules after loading" {
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "settings.cy", .data =
         \\import std.config;
         \\
-        \\pub const workers: config.Setting<usize> = {
+        \\pub var workers: config.Setting<usize> = {
         \\    env_name: "CYNA_CONFIG_CROSS_WORKERS",
         \\    default_value: 1,
         \\};
@@ -101,19 +110,19 @@ test "native std.config settings are usable across modules after loading" {
         \\    return;
         \\}
         \\
-        \\pub fn load(): void ! config.ConfigError {
+        \\pub fn load_settings(): void ! config.ConfigError {
         \\    return config.load(schema);
         \\}
     });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "service.cy", .data =
-        \\import settings;
+        \\import { workers } from settings;
         \\
         \\pub fn worker_count(): usize {
-        \\    return settings.workers.get();
+        \\    return workers.get();
         \\}
     });
     try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
-        \\import settings;
+        \\import { load_settings, workers } from settings;
         \\import service;
         \\import { setenv } from std.process;
         \\
@@ -122,16 +131,105 @@ test "native std.config settings are usable across modules after loading" {
         \\        const ignored = problem;
         \\        return 1;
         \\    };
-        \\    settings.load() catch (problem) {
+        \\    load_settings() catch (problem) {
         \\        const ignored = problem;
         \\        return 2;
         \\    };
         \\    if service.worker_count() != 8 {
         \\        return 3;
         \\    }
-        \\    settings.workers.set(5);
+        \\    workers.set(5);
         \\    if service.worker_count() != 5 {
         \\        return 4;
+        \\    }
+        \\    return 42;
+        \\}
+    });
+
+    const root_path = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, "main.cy");
+    defer std.testing.allocator.free(root_path);
+    try helpers.expectNativeFileExitCode(std.testing.allocator, root_path, 42);
+}
+
+test "native std.config grouped settings stay shared across modules" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "settings.cy", .data =
+        \\import std.config;
+        \\
+        \\pub struct AppSettings {
+        \\    pub workers: config.Setting<usize> = {
+        \\        env_name: "CYNA_CONFIG_GROUPED_WORKERS",
+        \\        default_value: 2,
+        \\    };
+        \\    pub name: config.Setting<string> = {
+        \\        env_name: "CYNA_CONFIG_GROUPED_NAME",
+        \\        default_value: "default",
+        \\    };
+        \\}
+        \\
+        \\pub var app: AppSettings = AppSettings {};
+        \\
+        \\fn schema(builder: &const config.Schema): void ! config.ConfigError {
+        \\    builder.add(&app.workers)!;
+        \\    builder.add(&app.name)!;
+        \\    return;
+        \\}
+        \\
+        \\pub fn load_settings(): void ! config.ConfigError {
+        \\    return config.load(schema);
+        \\}
+        \\
+        \\pub fn refresh_settings(): void ! config.ConfigError {
+        \\    return config.refresh(schema);
+        \\}
+    });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "service.cy", .data =
+        \\import { app } from settings;
+        \\
+        \\pub fn worker_count(): usize {
+        \\    return app.workers.get();
+        \\}
+        \\
+        \\pub fn service_name(): string {
+        \\    return app.name.get();
+        \\}
+    });
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data =
+        \\import { app, load_settings, refresh_settings } from settings;
+        \\import service;
+        \\import { setenv } from std.process;
+        \\
+        \\fn main(): i32 {
+        \\    setenv("CYNA_CONFIG_GROUPED_WORKERS", "8") catch (problem) {
+        \\        return 1;
+        \\    };
+        \\    setenv("CYNA_CONFIG_GROUPED_NAME", "first") catch (problem) {
+        \\        return 2;
+        \\    };
+        \\    load_settings() catch (problem) {
+        \\        return 3;
+        \\    };
+        \\    if service.worker_count() != 8 or service.service_name() != "first" {
+        \\        return 4;
+        \\    }
+        \\    app.workers.set(5);
+        \\    app.name.set("local");
+        \\    if service.worker_count() != 5 or service.service_name() != "local" {
+        \\        return 5;
+        \\    }
+        \\    setenv("CYNA_CONFIG_GROUPED_WORKERS", "12") catch (problem) {
+        \\        return 6;
+        \\    };
+        \\    setenv("CYNA_CONFIG_GROUPED_NAME", "second") catch (problem) {
+        \\        return 7;
+        \\    };
+        \\    refresh_settings() catch (problem) {
+        \\        return 8;
+        \\    };
+        \\    if service.worker_count() != 12 or app.name.get() != "second" {
+        \\        return 9;
         \\    }
         \\    return 42;
         \\}
@@ -148,59 +246,59 @@ test "native std.config supports every allowed value type" {
         \\import { ConfigError, Schema, Setting, load } from std.config;
         \\import { setenv } from std.process;
         \\
-        \\const flag: Setting<bool> = {
+        \\var flag: Setting<bool> = {
         \\    env_name: "CYNA_CONFIG_ALL_BOOL",
         \\    default_value: false,
         \\};
-        \\const value_i8: Setting<i8> = {
+        \\var value_i8: Setting<i8> = {
         \\    env_name: "CYNA_CONFIG_ALL_I8",
         \\    default_value: -8,
         \\};
-        \\const value_i16: Setting<i16> = {
+        \\var value_i16: Setting<i16> = {
         \\    env_name: "CYNA_CONFIG_ALL_I16",
         \\    default_value: -16,
         \\};
-        \\const value_i32: Setting<i32> = {
+        \\var value_i32: Setting<i32> = {
         \\    env_name: "CYNA_CONFIG_ALL_I32",
         \\    default_value: -32,
         \\};
-        \\const value_i64: Setting<i64> = {
+        \\var value_i64: Setting<i64> = {
         \\    env_name: "CYNA_CONFIG_ALL_I64",
         \\    default_value: -64,
         \\};
-        \\const value_isize: Setting<isize> = {
+        \\var value_isize: Setting<isize> = {
         \\    env_name: "CYNA_CONFIG_ALL_ISIZE",
         \\    default_value: -7,
         \\};
-        \\const value_u8: Setting<u8> = {
+        \\var value_u8: Setting<u8> = {
         \\    env_name: "CYNA_CONFIG_ALL_U8",
         \\    default_value: 8,
         \\};
-        \\const value_u16: Setting<u16> = {
+        \\var value_u16: Setting<u16> = {
         \\    env_name: "CYNA_CONFIG_ALL_U16",
         \\    default_value: 16,
         \\};
-        \\const value_u32: Setting<u32> = {
+        \\var value_u32: Setting<u32> = {
         \\    env_name: "CYNA_CONFIG_ALL_U32",
         \\    default_value: 32,
         \\};
-        \\const value_u64: Setting<u64> = {
+        \\var value_u64: Setting<u64> = {
         \\    env_name: "CYNA_CONFIG_ALL_U64",
         \\    default_value: 64,
         \\};
-        \\const value_usize: Setting<usize> = {
+        \\var value_usize: Setting<usize> = {
         \\    env_name: "CYNA_CONFIG_ALL_USIZE",
         \\    default_value: 7,
         \\};
-        \\const value_f32: Setting<f32> = {
+        \\var value_f32: Setting<f32> = {
         \\    env_name: "CYNA_CONFIG_ALL_F32",
         \\    default_value: 0.0,
         \\};
-        \\const value_f64: Setting<f64> = {
+        \\var value_f64: Setting<f64> = {
         \\    env_name: "CYNA_CONFIG_ALL_F64",
         \\    default_value: 0.0,
         \\};
-        \\const text: Setting<string> = {
+        \\var text: Setting<string> = {
         \\    env_name: "CYNA_CONFIG_ALL_STRING",
         \\    default_value: "default",
         \\};
@@ -329,7 +427,7 @@ test "native std.config string get remains valid across set and refresh" {
         \\import { ConfigError, Schema, Setting, load, refresh } from std.config;
         \\import { setenv } from std.process;
         \\
-        \\const name: Setting<string> = {
+        \\var name: Setting<string> = {
         \\    env_name: "CYNA_CONFIG_SHARED_NAME",
         \\    default_value: "default",
         \\};
@@ -382,7 +480,7 @@ test "native std.config string get remains valid across set and refresh" {
     );
 }
 
-test "native std.config indexed reads stay allocation-free with a large schema" {
+test "native std.config reads and writes stay allocation-free with a large schema" {
     var source: std.ArrayListUnmanaged(u8) = .empty;
     defer source.deinit(std.testing.allocator);
     try appendConfigBulkFixture(std.testing.allocator, &source);
