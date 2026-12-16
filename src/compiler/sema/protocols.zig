@@ -1975,6 +1975,8 @@ pub const witness_synthesis = struct {
             const recordExprSink = host.recordExprSink;
             const checkedCapturePath = host.checkedCapturePath;
             const checkedCaptureOrigin = host.checkedCaptureOrigin;
+            const semanticExprMetadata = host.semanticExprMetadata;
+            const valueBehavior = host.valueBehavior;
             const canonicalNominalDeclName = lookup.canonicalNominalDeclName;
             const registeredOrGeneratedDeclId = host.registeredOrGeneratedDeclId;
 
@@ -2013,11 +2015,19 @@ pub const witness_synthesis = struct {
                 var switch_typed = makeTypedExprFromId(switch_value, self_type);
                 try finalizeAndRecordExprSemantics(context, path, program, union_decl.module_name, &switch_typed);
                 try recordGeneratedBindingRoot(context, switch_value, params[0].binding_id.?, false);
+                const switch_metadata = semanticExprMetadata(context, switch_value) orelse return error.SemanticFailed;
+                const switch_capture_source = sir.captureSourceForSubject(switch_metadata, canonicalTypeKind(context, switch_metadata.type_id) == .ref);
 
                 var cases = try allocator.alloc(sir.SwitchCase, union_decl.variants.len);
                 errdefer allocator.free(cases);
                 for (union_decl.variants, 0..) |variant, i| {
                     const variant_type = try parseType(context, path, program, union_decl.module_name, variant);
+                    const payload_behavior: sir.ValueBehavior = switch (try valueBehavior(context, path, program, union_decl.module_name, variant_type)) {
+                        .plain => .plain,
+                        .shared => .shared,
+                        .owned => .owned,
+                    };
+                    const payload_mode = sir.captureModeFor(switch_capture_source, payload_behavior);
                     const case_name = try formatType(context, variant_type);
                     errdefer allocator.free(case_name);
                     try context.output.generated_strings.append(allocator, case_name);
@@ -2088,6 +2098,7 @@ pub const witness_synthesis = struct {
                         .payload_binding_id = payload_binding_id,
                         .payload_type_id = variant_type,
                         .payload_path = checkedCapturePath(checkedCaptureOrigin(context, switch_value), .{ .union_field = .{ .owner_decl_id = canonicalNominalDeclId(context, self_type) orelse return error.SemanticFailed, .ordinal = @intCast(i) } }),
+                        .payload_mode = payload_mode,
                         .body = body,
                     };
                 }

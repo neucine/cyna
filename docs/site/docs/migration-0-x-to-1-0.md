@@ -31,30 +31,36 @@ fn load(path: string): string!LoadError {
 The prefix form `try read_text(path)` no longer compiles. The postfix `!`
 keeps the error in the function's `T!E` result.
 
-## Make owned pattern captures explicit
+## Keep ownership explicit in payload captures
 
-Matching an owned payload in live storage now names that storage instead of
-copying the payload into the capture. Reading the capture and passing it to a
-borrowed parameter or method work as before. Returning it, storing it as an
-owned value, dropping it, or changing the source while the capture is live is
-now rejected.
+An `is` or `switch` payload capture now follows the ownership of the tested
+source instead of always making an owning copy. A borrowed source, including a
+projected place read, gives a read-only alias. Plain and shared payloads keep
+their normal copy behavior. Capturing an owned payload from owned storage now
+moves it out of the source.
 
-Choose an explicit ownership operation:
+For example, this capture consumes `value`:
 
 ```cyna
-if holder.slot is payload {
-    values.push(payload.clone()); // independent owner
+var value: ?List<i32> = list<i32>();
+if value is items {
+    inspect(items);
 }
+value = replacement; // required before using value again
+```
 
-if take holder.slot is payload {
-    values.push(payload);         // detach and move
+Use an explicit borrow when the source should remain available:
+
+```cyna
+if &value is items {
+    inspect(items);
 }
 ```
 
-Move or replace the source after the capture branch when the program only
-needs to read the payload first. Plain values, shared handles, captures from a
-temporary, and captures formed with `take` keep their previous ownership
-behavior.
+A projected place such as `holder.slot` already borrows; an extra `&` is not
+required. Use `.clone()` when the branch needs an independent owned copy.
+`take` still detaches the selected optional place and does not change these
+capture rules.
 
 ## What the compiler reports
 

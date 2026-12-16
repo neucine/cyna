@@ -12,6 +12,7 @@ pub const CleanupEntry = struct {
     ty: lir.TypeId,
     active: bool,
     heap_ptr: ?lir.ValueId = null,
+    consume_tag_before_drop: ?i64 = null,
 };
 
 pub const State = struct {
@@ -99,7 +100,13 @@ pub fn emitAutoDropsFrom(self: anytype, start: usize, reason: []const u8) LowerE
         const cleanup = self.ownership.cleanup_entries.items[i];
         if (!cleanup.active) continue;
         try @TypeOf(self.*).recordOwnershipSiteTrace(self, "auto_drop {s} at {s}", .{ cleanup.name, reason });
-        const value = try self.emit(.{ .load = cleanup.ptr_value }, cleanup.ty);
+        var value = try self.emit(.{ .load = cleanup.ptr_value }, cleanup.ty);
+        if (cleanup.consume_tag_before_drop) |tag| {
+            value = try self.emit(.{ .set_tag = .{
+                .value = value,
+                .tag = tag,
+            } }, cleanup.ty);
+        }
         try @TypeOf(self.*).emitDropValue(self, value, cleanup.ty);
         if (cleanup.heap_ptr) |heap_ptr| try self.emitVoid(.{ .heap_free = heap_ptr });
     }
@@ -271,7 +278,13 @@ pub fn emitDropValue(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerErr
             }
         },
         .optional => |payload_ty| {
-            const tag_value = try self.emit(.{ .extract_tag = value }, self.mb.bool_type);
+            const raw_tag = try self.emit(.{ .extract_raw_tag = value }, self.mb.i64_type);
+            const some_tag = try self.emit(.{ .const_int = 1 }, self.mb.i64_type);
+            const tag_value = try self.emit(.{ .int_cmp = .{
+                .op = .eq,
+                .lhs = raw_tag,
+                .rhs = some_tag,
+            } }, self.mb.bool_type);
             const some_blk = try self.beginBlock("drop_some");
             const cont_blk = try self.beginBlock("drop_opt_cont");
             try self.endBlock(.{ .cond_br = .{
@@ -286,25 +299,45 @@ pub fn emitDropValue(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerErr
             self.current_block = cont_blk;
         },
         .result => |result_ty| {
-            const tag_value = try self.emit(.{ .extract_tag = value }, self.mb.bool_type);
+            const raw_tag = try self.emit(.{ .extract_raw_tag = value }, self.mb.i64_type);
+            const ok_tag = try self.emit(.{ .const_int = 0 }, self.mb.i64_type);
+            const is_ok = try self.emit(.{ .int_cmp = .{
+                .op = .eq,
+                .lhs = raw_tag,
+                .rhs = ok_tag,
+            } }, self.mb.bool_type);
+            const check_err_blk = try self.beginBlock("drop_result_check_err");
             const err_blk = try self.beginBlock("drop_result_err");
             const ok_blk = try self.beginBlock("drop_result_ok");
             const cont_blk = try self.beginBlock("drop_result_cont");
             try self.endBlock(.{ .cond_br = .{
-                .condition = tag_value,
-                .then_block = err_blk,
-                .else_block = ok_blk,
+                .condition = is_ok,
+                .then_block = ok_blk,
+                .else_block = check_err_blk,
             } });
             self.current_block = ok_blk;
             const ok_value = try self.emit(.{ .extract_payload = .{ .value = value } }, result_ty.ok);
             try @TypeOf(self.*).emitDropValue(self, ok_value, result_ty.ok);
             try self.endBlock(.{ .br = cont_blk });
+            self.current_block = check_err_blk;
+            const err_tag = try self.emit(.{ .const_int = 1 }, self.mb.i64_type);
+            const is_err = try self.emit(.{ .int_cmp = .{
+                .op = .eq,
+                .lhs = raw_tag,
+                .rhs = err_tag,
+            } }, self.mb.bool_type);
+            try self.endBlock(.{ .cond_br = .{
+                .condition = is_err,
+                .then_block = err_blk,
+                .else_block = cont_blk,
+            } });
             self.current_block = err_blk;
             const err_value = try self.emit(.{ .extract_result = .{
                 .value = value,
                 .is_err = true,
             } }, result_ty.err);
             try @TypeOf(self.*).emitDropValue(self, err_value, result_ty.err);
+            try self.emitVoid(.{ .release_result_trace = value });
             try self.endBlock(.{ .br = cont_blk });
             self.current_block = cont_blk;
         },
@@ -500,15 +533,11 @@ pub fn lowerStmtListWithMovedCapturedLocal(self: anytype, name: []const u8, ty: 
 }
 
 pub fn valueSemanticsNeedsMatchSourceDrop(semantics: sir.ValueSemantics) bool {
-    return semantics.cleanup == .full_expression;
+    return semantics.cleanup == .full_expression or semantics.cleanup == .transferred;
 }
 
 pub fn captureMatchSourceMovesPayload(self: anytype, expr: *sir.Expr) LowerError!bool {
     return (try self.mb.exprMetadata(expr)).consumption.transfer == .take;
-}
-
-pub fn captureMatchSourceOwnsPayload(self: anytype, expr: *sir.Expr) LowerError!bool {
-    return (try self.mb.exprMetadata(expr)).semantics.behavior == .owned;
 }
 
 pub fn captureMatchSourceNeedsDrop(self: anytype, expr: *sir.Expr) LowerError!bool {
@@ -524,6 +553,28 @@ pub fn lowerStmtListWithCapturedLocalAndDrop(
     drop_ty: lir.TypeId,
     body: []const sir.Stmt,
 ) LowerError!void {
+    return lowerStmtListWithCapturedLocalAndDropTracked(
+        self,
+        name,
+        ty,
+        value,
+        drop_value,
+        drop_ty,
+        null,
+        body,
+    );
+}
+
+pub fn lowerStmtListWithCapturedLocalAndDropTracked(
+    self: anytype,
+    name: []const u8,
+    ty: lir.TypeId,
+    value: lir.ValueId,
+    drop_value: ?lir.ValueId,
+    drop_ty: lir.TypeId,
+    source_cleanup_index: ?*?usize,
+    body: []const sir.Stmt,
+) LowerError!void {
     const defer_start = self.defers.items.len;
     const cleanup_start = self.ownership.cleanup_entries.items.len;
     const restore_start = self.scope_restores.items.len;
@@ -535,12 +586,20 @@ pub fn lowerStmtListWithCapturedLocalAndDrop(
         self.defers.items.len = defer_start;
     }
 
+    if (drop_value) |owned_value| {
+        const drop_ptr = try self.emit(.{ .stack_alloc = drop_ty }, drop_ty);
+        try self.emitVoid(.{ .store = .{
+            .ptr = drop_ptr,
+            .value = owned_value,
+        } });
+        if (try @TypeOf(self.*).typeNeedsDrop(self, drop_ty)) {
+            if (source_cleanup_index) |index| index.* = self.ownership.cleanup_entries.items.len;
+            try self.registerCompilerTemporaryCleanup("captured_subject", drop_ptr, drop_ty);
+        }
+    }
     const local = try self.defineLocal(name, ty);
     try @TypeOf(self.*).copyValueInto(self, local.ptr_value, value, ty);
     self.markCleanupActive(local);
-    if (drop_value) |owned_value| {
-        try @TypeOf(self.*).emitDropValue(self, owned_value, drop_ty);
-    }
 
     for (body) |stmt| {
         if (self.currentBlock().terminator != .none) break;

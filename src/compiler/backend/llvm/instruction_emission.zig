@@ -2822,6 +2822,79 @@ pub fn emitInstruction(
                 },
             }
         },
+        .extract_raw_tag => |value| {
+            const value_ty = info[value].ty orelse return error.BackendInvariantViolation;
+            const result_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(result_ty);
+            switch (module.types[value_ty]) {
+                .optional, .result => {
+                    const aggregate_ty = try types.llvmValueType(allocator, module, info, value);
+                    defer allocator.free(aggregate_ty);
+                    const raw_id = nextTempId(next_temp_id);
+                    try writer.print("  %v{} = extractvalue {s} ", .{ raw_id, aggregate_ty });
+                    try common.writeValueRef(writer, module, info, value);
+                    try writer.writeAll(", 0\n");
+                    if (std.mem.eql(u8, result_ty, "i8")) {
+                        try writer.print("  %v{} = or i8 %v{}, 0\n", .{ inst.id.?, raw_id });
+                    } else if (std.mem.eql(u8, result_ty, "i64")) {
+                        try writer.print("  %v{} = zext i8 %v{} to i64\n", .{ inst.id.?, raw_id });
+                    } else {
+                        return error.BackendInvariantViolation;
+                    }
+                },
+                .@"union" => {
+                    const aggregate_ty = try types.llvmValueType(allocator, module, info, value);
+                    defer allocator.free(aggregate_ty);
+                    if (std.mem.eql(u8, result_ty, "i64")) {
+                        try writer.print("  %v{} = extractvalue {s} ", .{ inst.id.?, aggregate_ty });
+                        try common.writeValueRef(writer, module, info, value);
+                        try writer.writeAll(", 0\n");
+                    } else if (std.mem.eql(u8, result_ty, "i8")) {
+                        const raw_id = nextTempId(next_temp_id);
+                        try writer.print("  %v{} = extractvalue {s} ", .{ raw_id, aggregate_ty });
+                        try common.writeValueRef(writer, module, info, value);
+                        try writer.writeAll(", 0\n");
+                        try writer.print("  %v{} = trunc i64 %v{} to i8\n", .{ inst.id.?, raw_id });
+                    } else {
+                        return error.BackendInvariantViolation;
+                    }
+                },
+                else => return error.BackendInvariantViolation,
+            }
+        },
+        .set_tag => |value| {
+            const value_ty = info[value.value].ty orelse return error.BackendInvariantViolation;
+            const aggregate_ty = try types.llvmValueType(allocator, module, info, value.value);
+            defer allocator.free(aggregate_ty);
+            switch (module.types[value_ty]) {
+                .optional, .result => {
+                    const narrowed: i8 = @intCast(std.math.clamp(value.tag, std.math.minInt(i8), std.math.maxInt(i8)));
+                    try writer.print("  %v{} = insertvalue {s} ", .{ inst.id.?, aggregate_ty });
+                    try common.writeValueRef(writer, module, info, value.value);
+                    try writer.print(", i8 {}, 0\n", .{narrowed});
+                },
+                .@"union" => {
+                    try writer.print("  %v{} = insertvalue {s} ", .{ inst.id.?, aggregate_ty });
+                    try common.writeValueRef(writer, module, info, value.value);
+                    try writer.print(", i64 {}, 0\n", .{value.tag});
+                },
+                else => return error.BackendInvariantViolation,
+            }
+        },
+        .release_result_trace => |value| {
+            const result_ty = try types.llvmValueType(allocator, module, info, value);
+            defer allocator.free(result_ty);
+            const value_ty = info[value].ty orelse return error.BackendInvariantViolation;
+            if (module.types[value_ty] != .result) return error.BackendInvariantViolation;
+            const trace_id = nextTempId(next_temp_id);
+            const trace_ptr_id = nextTempId(next_temp_id);
+            try writer.print("  %v{} = extractvalue {s} ", .{ trace_id, result_ty });
+            try common.writeValueRef(writer, module, info, value);
+            try writer.writeAll(", 3\n");
+            try writer.print("  %v{} = alloca {{ ptr, i32, i32 }}\n", .{trace_ptr_id});
+            try writer.print("  store {{ ptr, i32, i32 }} %v{}, ptr %v{}\n", .{ trace_id, trace_ptr_id });
+            try writer.print("  call void @cyna_trace_release_abi(ptr null, ptr %v{})\n", .{trace_ptr_id});
+        },
         .extract_payload => |payload| {
             const aggregate_ty = try types.llvmValueType(allocator, module, info, payload.value);
             defer allocator.free(aggregate_ty);

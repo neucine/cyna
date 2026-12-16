@@ -305,14 +305,102 @@ pub fn Owner(comptime host: anytype) type {
         const resolveStructInTypeScope = type_resolution.resolveStructInTypeScope;
         const callEscapeTarget = host.callEscapeTarget;
         const provenanceOutlivesTarget = host.provenanceOutlivesTarget;
+        const valueBehavior = host.valueBehavior;
 
         pub fn snapshotLocalState(allocator: std.mem.Allocator, locals: []const LocalBinding) ![]LocalBinding {
             return try allocator.dupe(LocalBinding, locals);
         }
 
+        pub fn captureModeForTypedPayload(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            value: TypedExpr,
+            payload_type: semantic_types.TypeId,
+        ) SemaError!sir.CaptureMode {
+            const metadata = semanticExprMetadata(context, value.expr) orelse return error.SemanticFailed;
+            const source = sir.captureSourceForSubject(metadata, canonicalTypeKind(context, metadata.type_id) == .ref);
+            const behavior: sir.ValueBehavior = switch (try valueBehavior(context, path, program, current_module, payload_type)) {
+                .plain => .plain,
+                .shared => .shared,
+                .owned => .owned,
+            };
+            return sir.captureModeFor(source, behavior);
+        }
+
         pub fn restoreLocalState(locals: []LocalBinding, snapshot: []const LocalBinding) void {
             std.debug.assert(locals.len == snapshot.len);
             @memcpy(locals, snapshot);
+        }
+
+        fn placeRootName(expr: *ast.Expr) ?ast.Name {
+            return switch (expr.*) {
+                .name => |name| name,
+                .field => |field| placeRootName(field.object),
+                .index => |index| placeRootName(index.object),
+                .deref => |deref| placeRootName(deref.expr),
+                .address_of => |address_of| placeRootName(address_of.expr),
+                else => null,
+            };
+        }
+
+        fn rejectMovedPlaceUse(
+            context: *SemaContext,
+            path: []const u8,
+            locals: []const LocalBinding,
+            expr: *ast.Expr,
+        ) SemaError!void {
+            if (context.function_state.suppress_partial_move_check_depth != 0) return;
+            const use_path = ownership_owner.placeProjectionPathFromExpr(expr);
+            if (!use_path.has_root) return;
+            const root = placeRootName(expr) orelse return;
+            const index = findLocalIndex(locals, root.text) orelse return;
+            if (!ownership_owner.localMovedPlaceOverlapsUse(locals[index], use_path)) return;
+            try context.diagnostic_context.emitToken(path, ast.firstExprToken(expr), "local `{s}` has a moved part; assign a replacement before using it", .{root.text});
+            return SemaError.SemanticFailed;
+        }
+
+        fn lowerProjectionBaseExpr(
+            context: *SemaContext,
+            allocator: std.mem.Allocator,
+            path: []const u8,
+            program: ast.Program,
+            current_module: []const u8,
+            globals: []const GlobalBinding,
+            locals: []const LocalBinding,
+            expr: *ast.Expr,
+            expected_type_id: ?semantic_types.TypeId,
+        ) SemaError!TypedExpr {
+            const suppress = ownership_owner.placeProjectionPathFromExpr(expr).has_root;
+            if (suppress) context.function_state.suppress_partial_move_check_depth += 1;
+            defer if (suppress) {
+                context.function_state.suppress_partial_move_check_depth -= 1;
+            };
+            return lowerExpr(context, allocator, path, program, current_module, globals, locals, expr, expected_type_id);
+        }
+
+        fn markCaptureMove(
+            locals: []LocalBinding,
+            source: ?*ast.Expr,
+            mode: sir.CaptureMode,
+        ) void {
+            if (mode != .move) return;
+            const source_expr = source orelse return;
+            const moved = ownership_owner.placeProjectionPathFromExpr(source_expr);
+            if (!moved.has_root) return;
+            const root = placeRootName(source_expr) orelse return;
+            const index = findLocalIndex(locals, root.text) orelse return;
+            ownership_owner.markMovedPlace(&locals[index], moved);
+        }
+
+        fn clearAssignedMovedPlace(
+            locals: []LocalBinding,
+            root_name: []const u8,
+            target: ownership_owner.PlaceProjectionPath,
+        ) void {
+            const index = findLocalIndex(locals, root_name) orelse return;
+            ownership_owner.clearAssignedMovedPlaces(&locals[index], target);
         }
 
         pub fn mergeBorrowedPlaceDependency(a: ownership_owner.BorrowedPlaceDependency, b: ownership_owner.BorrowedPlaceDependency) ownership_owner.BorrowedPlaceDependency {
@@ -345,6 +433,7 @@ pub fn Owner(comptime host: anytype) type {
                 out[i].is_unavailable = a[i].is_unavailable or b[i].is_unavailable;
                 out[i].deferred_handoff_depth = a[i].deferred_handoff_depth orelse b[i].deferred_handoff_depth;
                 out[i].deferred_handoff_at = a[i].deferred_handoff_at orelse b[i].deferred_handoff_at;
+                ownership_owner.mergeMovedPlaces(&out[i], a[i], b[i]);
                 out[i].is_scoped_alloc_value = a[i].is_scoped_alloc_value or b[i].is_scoped_alloc_value;
                 out[i].scoped_alloc_origin = if (out[i].is_scoped_alloc_value)
                     mergeOptionalExprOrigin(a[i].scoped_alloc_origin, b[i].scoped_alloc_origin)
@@ -371,6 +460,7 @@ pub fn Owner(comptime host: anytype) type {
                 acc[i].is_unavailable = acc[i].is_unavailable or branch[i].is_unavailable;
                 acc[i].deferred_handoff_depth = acc[i].deferred_handoff_depth orelse branch[i].deferred_handoff_depth;
                 acc[i].deferred_handoff_at = acc[i].deferred_handoff_at orelse branch[i].deferred_handoff_at;
+                ownership_owner.mergeMovedPlaces(&acc[i], acc[i], branch[i]);
                 acc[i].is_scoped_alloc_value = acc[i].is_scoped_alloc_value or branch[i].is_scoped_alloc_value;
                 acc[i].scoped_alloc_origin = if (acc[i].is_scoped_alloc_value)
                     mergeOptionalExprOrigin(acc[i].scoped_alloc_origin, branch[i].scoped_alloc_origin)
@@ -2424,9 +2514,12 @@ pub fn Owner(comptime host: anytype) type {
             body: []const ast.Stmt,
             snapshot_len: usize,
             binding: ?LocalBinding,
+            capture_source: ?*ast.Expr,
+            capture_mode: sir.CaptureMode,
         ) SemaError!LoopBlockChannelsResult {
             const entry_len = locals.items.len;
             if (binding) |value| {
+                markCaptureMove(locals.items, capture_source, capture_mode);
                 try locals.append(allocator, value);
             }
             defer locals.items.len = entry_len;
@@ -2490,11 +2583,8 @@ pub fn Owner(comptime host: anytype) type {
             var capture_name: ?[]const u8 = null;
             var capture_type: ?semantic_types.TypeId = null;
             var then_binding: ?LocalBinding = null;
-            var capture_path: ?sir.CheckedCapturePath = null;
-            var capture_projected_place: ?sir.CheckedPlacePath = null;
-            errdefer if (capture_projected_place) |place| {
-                if (place.projections) |projections| allocator.free(projections);
-            };
+            var capture_source_expr: ?*ast.Expr = null;
+            var capture_mode: sir.CaptureMode = .copy;
             var condition_expr: ?*sir.Expr = null;
             var condition_type_id: ?semantic_types.TypeId = null;
             var owns_condition_expr = false;
@@ -2547,6 +2637,11 @@ pub fn Owner(comptime host: anytype) type {
                         }
                     },
                 }
+                capture_mode = if (capture_type) |payload_type|
+                    try captureModeForTypedPayload(context, path, program, current_module, subject, payload_type)
+                else
+                    .copy;
+                capture_source_expr = is_test.subject;
 
                 if (is_test.capture_name) |name| {
                     const same_name_narrow = is_test.kind == .type_union and is_test.subject.* == .name and
@@ -2558,7 +2653,8 @@ pub fn Owner(comptime host: anytype) type {
                     var binding = try localBinding(context, name, capture_type.?, false, false);
                     if (is_test.kind == .optional_some) binding.generic_shape = try loweredProjectionShape(context, subject.generic_shape, capture_type, .payload);
                     binding.generic_origin = try payloadOrigin(context, capture_type, subject);
-                    binding.is_borrowed_capture = subject.kind(context) == .ref or is_test.subject.* == .address_of;
+                    binding.capture_mode = capture_mode;
+                    binding.is_borrowed_capture = capture_mode == .borrow;
                     binding.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, subject.provenance.derived());
                     binding.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, binding.provenance);
                     if (binding.is_borrowed_capture) {
@@ -2566,25 +2662,11 @@ pub fn Owner(comptime host: anytype) type {
                         if (resolvePlace(context, program, current_module, globals, locals.items, source)) |place| {
                             if (place.roots.hasAny()) {
                                 binding.borrowed_place.roots = place.roots;
-                                binding.borrowed_place.projection = place.projection;
+                                binding.borrowed_place.projection = ownership_owner.PlaceProjectionPath.conservativeRoot();
                                 binding.borrowed_place.mode = .alias;
                             }
                         }
                     }
-                    const active_case = checkedIfPayloadCase(context, program, if_kind, subject.type_id, union_decl_id, case_name);
-                    capture_path = checkedCapturePath(checkedCaptureOrigin(context, subject.expr), active_case);
-                    capture_projected_place = try projectedCapturePlace(
-                        context,
-                        allocator,
-                        path,
-                        program,
-                        globals,
-                        locals.items,
-                        subject.expr,
-                        capture_type.?,
-                        active_case,
-                    );
-                    applyProjectedCapture(context, globals, locals.items, &binding, capture_projected_place);
                     binding.projection_origin = is_test.subject;
                     if (is_test.capture_token) |capture_token| {
                         try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, capture_token, name, binding.type_id, binding.provenance);
@@ -2616,6 +2698,8 @@ pub fn Owner(comptime host: anytype) type {
                 if_stmt.then_body,
                 snapshot_len,
                 then_binding,
+                capture_source_expr,
+                capture_mode,
             );
             errdefer {
                 for (then_result.body) |stmt| stmt.deinit(allocator);
@@ -2638,6 +2722,8 @@ pub fn Owner(comptime host: anytype) type {
                 if_stmt.else_body,
                 snapshot_len,
                 null,
+                null,
+                .copy,
             );
             errdefer {
                 for (else_result.body) |stmt| stmt.deinit(allocator);
@@ -2684,9 +2770,8 @@ pub fn Owner(comptime host: anytype) type {
                     .capture_name = capture_name,
                     .capture_binding_id = if (then_binding) |binding| binding.binding_id else null,
                     .capture_type_id = if (capture_name != null) capture_type else null,
-                    .capture_path = if (capture_name != null) capture_path else null,
-                    .capture_mode = if (capture_projected_place != null) .projected else .owning,
-                    .capture_projected_place = capture_projected_place,
+                    .capture_path = if (capture_name != null) checkedCapturePath(checkedCaptureOrigin(context, condition_expr.?), checkedIfPayloadCase(context, program, if_kind, condition_type_id, union_decl_id, case_name)) else null,
+                    .capture_mode = if (then_binding) |binding| binding.capture_mode else .copy,
                     .then_body = then_result.body,
                     .else_body = else_result.body,
                 } },
@@ -2709,12 +2794,12 @@ pub fn Owner(comptime host: anytype) type {
             snapshot_len: usize,
             payload_name: ?[]const u8,
             payload_type: ?semantic_types.TypeId,
+            payload_mode: sir.CaptureMode,
             payload_provenance: Provenance,
             subject_expr: ?*ast.Expr,
             payload_shape: *const generic_shapes.Shape,
             subject_origin: ?GenericReceiverOrigin,
-            payload_projected_place: ?sir.CheckedPlacePath,
-        ) SemaError!struct { body: []const sir.Stmt, fallthrough_state: ?[]LocalBinding, continue_state: ?[]LocalBinding, break_state: ?[]LocalBinding, payload_binding_id: ?identity.BindingId, payload_binding_mode: sir.BindingMode } {
+        ) SemaError!struct { body: []const sir.Stmt, fallthrough_state: ?[]LocalBinding, continue_state: ?[]LocalBinding, break_state: ?[]LocalBinding, payload_binding_id: ?identity.BindingId } {
             var binding: ?LocalBinding = null;
             if (payload_name) |name| {
                 if (findLocal(locals.items, name) != null) {
@@ -2727,7 +2812,6 @@ pub fn Owner(comptime host: anytype) type {
                 local.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, payload_provenance);
                 local.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, local.provenance);
                 local.projection_origin = subject_expr;
-                applyProjectedCapture(context, globals, locals.items, &local, payload_projected_place);
                 binding = local;
             }
             const lowered = try lowerLoopBodyWithOptionalBinding(
@@ -2742,15 +2826,10 @@ pub fn Owner(comptime host: anytype) type {
                 body,
                 snapshot_len,
                 binding,
+                subject_expr,
+                payload_mode,
             );
-            return .{
-                .body = lowered.body,
-                .fallthrough_state = lowered.fallthrough_state,
-                .continue_state = lowered.continue_state,
-                .break_state = lowered.break_state,
-                .payload_binding_id = if (binding) |value| value.binding_id else null,
-                .payload_binding_mode = if (binding) |value| value.binding_mode else .owning,
-            };
+            return .{ .body = lowered.body, .fallthrough_state = lowered.fallthrough_state, .continue_state = lowered.continue_state, .break_state = lowered.break_state, .payload_binding_id = if (binding) |value| value.binding_id else null };
         }
 
         pub fn deferDefinitionSiteSwitchCases(
@@ -2793,11 +2872,11 @@ pub fn Owner(comptime host: anytype) type {
                     snapshot_len,
                     payload_name,
                     value.type_id,
+                    .copy,
                     value.provenance.derived(),
                     null,
                     payload_shape,
                     projectedOrigin(value.generic_origin),
-                    null,
                 );
                 errdefer {
                     for (lowered.body) |stmt| stmt.deinit(allocator);
@@ -2847,9 +2926,6 @@ pub fn Owner(comptime host: anytype) type {
             var cases: std.ArrayListUnmanaged(sir.SwitchCase) = .empty;
             errdefer {
                 for (cases.items) |case| {
-                    if (case.payload_projected_place) |place| {
-                        if (place.projections) |projections| allocator.free(projections);
-                    }
                     for (case.body) |stmt| stmt.deinit(allocator);
                     allocator.free(case.body);
                     if (case.scalar_pattern) |pattern| switch (pattern) {
@@ -2933,7 +3009,7 @@ pub fn Owner(comptime host: anytype) type {
                         const copied = try allocator.dupe(u8, pattern_text);
                         scalar.scalar_pattern = .{ .string = copied };
                     }
-                    const lowered = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, case.body, snapshot_len, null, null, .none(), null, &generic_shapes.unknown, null, null);
+                    const lowered = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, case.body, snapshot_len, null, null, .copy, .none(), null, &generic_shapes.unknown, null);
                     errdefer {
                         for (lowered.body) |stmt| stmt.deinit(allocator);
                         allocator.free(lowered.body);
@@ -2952,7 +3028,7 @@ pub fn Owner(comptime host: anytype) type {
                     if (lowered.break_state) |state| allocator.free(state);
                     restoreLocalState(locals.items, entry_snapshot);
                 }
-                const lowered_else = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, snapshot_len, null, null, .none(), null, &generic_shapes.unknown, null, null);
+                const lowered_else = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, snapshot_len, null, null, .copy, .none(), null, &generic_shapes.unknown, null);
                 defer if (lowered_else.fallthrough_state) |state| allocator.free(state);
                 defer if (lowered_else.continue_state) |state| allocator.free(state);
                 defer if (lowered_else.break_state) |state| allocator.free(state);
@@ -3002,7 +3078,7 @@ pub fn Owner(comptime host: anytype) type {
                         try context.diagnostic_context.emitToken(path, case.token, "enum `{s}` has no case `{s}`", .{ enum_name, case.case_name });
                         return SemaError.SemanticFailed;
                     }
-                    const lowered = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, case.body, snapshot_len, null, null, .none(), null, &generic_shapes.unknown, null, null);
+                    const lowered = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, case.body, snapshot_len, null, null, .copy, .none(), null, &generic_shapes.unknown, null);
                     errdefer {
                         for (lowered.body) |stmt| stmt.deinit(allocator);
                         allocator.free(lowered.body);
@@ -3024,7 +3100,7 @@ pub fn Owner(comptime host: anytype) type {
                     restoreLocalState(locals.items, entry_snapshot);
                 }
 
-                const lowered_else = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, snapshot_len, null, null, .none(), null, &generic_shapes.unknown, null, null);
+                const lowered_else = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, snapshot_len, null, null, .copy, .none(), null, &generic_shapes.unknown, null);
                 defer if (lowered_else.fallthrough_state) |state| allocator.free(state);
                 defer if (lowered_else.continue_state) |state| allocator.free(state);
                 defer if (lowered_else.break_state) |state| allocator.free(state);
@@ -3138,22 +3214,13 @@ pub fn Owner(comptime host: anytype) type {
                         payload_type = resolved.payload_type_id;
                         union_ordinal = resolved.ordinal;
                     }
+                    const payload_mode = if (payload_name != null)
+                        try captureModeForTypedPayload(context, path, program, current_module, value, payload_type.?)
+                    else
+                        .copy;
 
                     const payload_shape = try loweredCasePayloadShape(context, value.generic_shape, payload_type);
-                    const payload_case: ?sir.CheckedPayloadCase = if (payload_name == null) null else if (result_case) |kind|
-                        .{ .result = kind }
-                    else if (inline_members != null)
-                        .{ .inline_error_union = .{ .type_id = value.type_id, .ordinal = union_ordinal.? } }
-                    else
-                        .{ .union_field = .{ .owner_decl_id = union_decl_id.?, .ordinal = union_ordinal.? } };
-                    const payload_projected_place = if (payload_name != null)
-                        try projectedCapturePlace(context, allocator, path, program, globals, locals.items, value.expr, payload_type.?, payload_case)
-                    else
-                        null;
-                    errdefer if (payload_projected_place) |place| {
-                        if (place.projections) |projections| allocator.free(projections);
-                    };
-                    const lowered = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, case.body, snapshot_len, payload_name, payload_type, value.provenance.derived(), switch_stmt.value, payload_shape, try payloadOrigin(context, payload_type, value), payload_projected_place);
+                    const lowered = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, case.body, snapshot_len, payload_name, payload_type, payload_mode, value.provenance.derived(), switch_stmt.value, payload_shape, try payloadOrigin(context, payload_type, value));
                     errdefer {
                         for (lowered.body) |stmt| stmt.deinit(allocator);
                         allocator.free(lowered.body);
@@ -3171,9 +3238,13 @@ pub fn Owner(comptime host: anytype) type {
                         .payload_name = payload_name,
                         .payload_binding_id = lowered.payload_binding_id,
                         .payload_type_id = if (payload_name != null) payload_type else null,
-                        .payload_path = if (payload_name == null) null else checkedCapturePath(checkedCaptureOrigin(context, value.expr), payload_case),
-                        .payload_mode = lowered.payload_binding_mode,
-                        .payload_projected_place = payload_projected_place,
+                        .payload_path = if (payload_name == null) null else checkedCapturePath(checkedCaptureOrigin(context, value.expr), if (result_case) |kind|
+                            .{ .result = kind }
+                        else if (inline_members != null)
+                            .{ .inline_error_union = .{ .type_id = value.type_id, .ordinal = union_ordinal.? } }
+                        else
+                            .{ .union_field = .{ .owner_decl_id = union_decl_id.?, .ordinal = union_ordinal.? } }),
+                        .payload_mode = payload_mode,
                         .body = lowered.body,
                     });
                     if (lowered.fallthrough_state) |state| allocator.free(state);
@@ -3182,7 +3253,7 @@ pub fn Owner(comptime host: anytype) type {
                     restoreLocalState(locals.items, entry_snapshot);
                 }
 
-                const lowered_else = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, snapshot_len, null, null, .none(), null, &generic_shapes.unknown, null, null);
+                const lowered_else = try lowerLoopSwitchBranchChannels(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, snapshot_len, null, null, .copy, .none(), null, &generic_shapes.unknown, null);
                 defer if (lowered_else.fallthrough_state) |state| allocator.free(state);
                 defer if (lowered_else.continue_state) |state| allocator.free(state);
                 defer if (lowered_else.break_state) |state| allocator.free(state);
@@ -3511,11 +3582,14 @@ pub fn Owner(comptime host: anytype) type {
             then_body: []const ast.Stmt,
             else_body: []const ast.Stmt,
             capture: ?LocalBinding,
+            capture_source: ?*ast.Expr,
+            capture_mode: sir.CaptureMode,
         ) SemaError!struct { then_body: []const sir.Stmt, else_body: []const sir.Stmt } {
             const entry_snapshot = try snapshotLocalState(allocator, locals.items);
             defer allocator.free(entry_snapshot);
             defer locals.items.len = entry_snapshot.len;
 
+            if (capture != null) markCaptureMove(locals.items, capture_source, capture_mode);
             if (capture) |binding| try locals.append(allocator, binding);
 
             const lowered_then = try lowerBlock(context, allocator, path, program, current_module, globals, return_type, locals, then_body);
@@ -3694,15 +3768,13 @@ pub fn Owner(comptime host: anytype) type {
             payload_shape: *const generic_shapes.Shape,
             subject_origin: ?GenericReceiverOrigin,
             entry_len: usize,
-            payload_projected_place: ?sir.CheckedPlacePath,
-        ) SemaError!struct { body: []const sir.Stmt, state: []LocalBinding, payload_binding_id: ?identity.BindingId, payload_binding_mode: sir.BindingMode } {
+        ) SemaError!struct { body: []const sir.Stmt, state: []LocalBinding, payload_binding_id: ?identity.BindingId } {
             std.debug.assert(locals.items.len == entry_len);
             var added_payload_binding = false;
             defer {
                 if (added_payload_binding) locals.items.len = entry_len;
             }
             var payload_binding_id: ?identity.BindingId = null;
-            var payload_binding_mode: sir.BindingMode = .owning;
             if (payload_name) |name| {
                 var binding = try localBinding(context, name, payload_type orelse unreachable, false, false);
                 payload_binding_id = binding.binding_id;
@@ -3711,8 +3783,6 @@ pub fn Owner(comptime host: anytype) type {
                 binding.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, payload_provenance);
                 binding.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, binding.provenance);
                 binding.projection_origin = subject_expr;
-                applyProjectedCapture(context, globals, locals.items, &binding, payload_projected_place);
-                payload_binding_mode = binding.binding_mode;
                 try locals.append(allocator, binding);
                 added_payload_binding = true;
             }
@@ -3728,7 +3798,6 @@ pub fn Owner(comptime host: anytype) type {
                 .body = body,
                 .state = state,
                 .payload_binding_id = payload_binding_id,
-                .payload_binding_mode = payload_binding_mode,
             };
         }
 
@@ -3750,9 +3819,11 @@ pub fn Owner(comptime host: anytype) type {
             subject_origin: ?GenericReceiverOrigin,
             entry_snapshot: []const LocalBinding,
             merged_state: ?[]LocalBinding,
-            payload_projected_place: ?sir.CheckedPlacePath,
-        ) SemaError!struct { body: []const sir.Stmt, state: []LocalBinding, merged: []LocalBinding, payload_binding_id: ?identity.BindingId, payload_binding_mode: sir.BindingMode } {
+            capture_source: ?*ast.Expr,
+            capture_mode: sir.CaptureMode,
+        ) SemaError!struct { body: []const sir.Stmt, state: []LocalBinding, merged: []LocalBinding, payload_binding_id: ?identity.BindingId } {
             restoreLocalState(locals.items, entry_snapshot);
+            if (payload_name != null) markCaptureMove(locals.items, capture_source, capture_mode);
             const lowered = try lowerSwitchBranchBody(
                 context,
                 allocator,
@@ -3770,7 +3841,6 @@ pub fn Owner(comptime host: anytype) type {
                 payload_shape,
                 subject_origin,
                 entry_snapshot.len,
-                payload_projected_place,
             );
             errdefer {
                 for (lowered.body) |stmt| stmt.deinit(allocator);
@@ -3798,7 +3868,6 @@ pub fn Owner(comptime host: anytype) type {
                 .state = lowered.state,
                 .merged = merged,
                 .payload_binding_id = lowered.payload_binding_id,
-                .payload_binding_mode = lowered.payload_binding_mode,
             };
         }
 
@@ -3833,13 +3902,13 @@ pub fn Owner(comptime host: anytype) type {
             if (source_local.is_unavailable) return null;
             const place = metadata.checkedPlacePath() orelse return null;
             if (place.root != .binding or place.projections == null or place.projections.?.len == 0) return null;
-            var crosses_payload = false;
+            var crosses_union_payload = false;
             for (place.projections.?) |projection| switch (projection.step) {
-                .union_payload, .payload => crosses_payload = true,
+                .union_payload => crosses_union_payload = true,
                 .field, .index => {},
                 else => return null,
             };
-            if (!source_is_direct and !crosses_payload) return null;
+            if (!source_is_direct and !crosses_union_payload) return null;
             const owner = blk: {
                 for (locals) |candidate| {
                     if (candidate.binding_id == place.root.binding) break :blk candidate;
@@ -3848,10 +3917,10 @@ pub fn Owner(comptime host: anytype) type {
             };
             if (owner.binding_mode != .owning or owner.is_unavailable or
                 owner.scope_depth > context.function_state.block_depth) return null;
-            switch (owner.kind(context)) {
-                .@"struct", .@"union", .array, .dense_array, .sparse_array, .slice, .ref, .optional, .result, .owned => {},
-                else => return null,
-            }
+            if (owner.kind(context) != .@"struct" and
+                owner.kind(context) != .@"union" and
+                owner.kind(context) != .array and owner.kind(context) != .dense_array and
+                owner.kind(context) != .slice and owner.kind(context) != .ref) return null;
             if ((owner.kind(context) == .slice or owner.kind(context) == .ref) and
                 !owner.borrowed_place.hasBorrow()) return null;
             if (source_local.binding_mode == .owning and source_local.binding_id != owner.binding_id) return null;
@@ -3891,7 +3960,7 @@ pub fn Owner(comptime host: anytype) type {
                         if (decl.layout != .normal) return false;
                         const decl_field = lookupStructField(decl, field.name) orelse return false;
                         const field_type = try structFieldTypeId(context, path, program, decl, decl_field);
-                        if (!projectedTypeMatches(context, field_type, projection.result_type_id)) return false;
+                        if (field_type != projection.result_type_id) return false;
                         current_type = field_type;
                     },
                     .union_payload => |field| {
@@ -3903,52 +3972,13 @@ pub fn Owner(comptime host: anytype) type {
                         const union_field = findUnionField(decl.fields, field.name) orelse return false;
                         const type_name = union_field.type_name orelse return false;
                         const payload_type = try parseCanonicalType(context, path, program, decl.module_name, type_name);
-                        if (!projectedTypeMatches(context, payload_type, projection.result_type_id)) return false;
-                        current_type = payload_type;
-                    },
-                    .payload => |active_case| {
-                        const payload_type = switch (active_case) {
-                            .optional_some => switch (node.*) {
-                                .optional => |payload| payload,
-                                else => return false,
-                            },
-                            .result => |result_case| switch (node.*) {
-                                .result => |result| switch (result_case) {
-                                    .ok => result.ok,
-                                    .err => result.err,
-                                },
-                                else => return false,
-                            },
-                            .union_field => |field| blk: {
-                                if (canonicalTypeKind(context, current_type) != .@"union") return false;
-                                const decl_id = canonicalNominalDeclId(context, current_type) orelse return false;
-                                if (decl_id != field.owner_decl_id) return false;
-                                const decl = lookupUnionDeclById(context, program, decl_id) orelse return false;
-                                break :blk switch (decl.kind) {
-                                    .named_cases => blk_payload: {
-                                        if (field.ordinal >= decl.fields.len) return false;
-                                        const type_name = decl.fields[field.ordinal].type_name orelse return false;
-                                        break :blk_payload try parseCanonicalType(context, path, program, decl.module_name, type_name);
-                                    },
-                                    .type_union => blk_variant: {
-                                        if (field.ordinal >= decl.variants.len) return false;
-                                        break :blk_variant try parseCanonicalType(context, path, program, decl.module_name, decl.variants[field.ordinal]);
-                                    },
-                                };
-                            },
-                            .inline_error_union => |field| switch (node.*) {
-                                .error_union => |members| if (field.ordinal < members.len) members[field.ordinal] else return false,
-                                else => return false,
-                            },
-                        };
-                        if (!projectedTypeMatches(context, payload_type, projection.result_type_id)) return false;
+                        if (payload_type != projection.result_type_id) return false;
                         current_type = payload_type;
                     },
                     .index => |index| {
                         current_type = switch (node.*) {
                             .array => |array| array.item,
                             .dense_array => |item| item,
-                            .sparse_array => |item| try canonicalOptionalTypeId(context, item),
                             .slice => |slice| slice.item,
                             .tuple => |members| blk: {
                                 const position = switch (index) {
@@ -3960,7 +3990,7 @@ pub fn Owner(comptime host: anytype) type {
                             },
                             else => return false,
                         };
-                        if (!projectedTypeMatches(context, current_type, projection.result_type_id)) return false;
+                        if (current_type != projection.result_type_id) return false;
                     },
                     .range => return false,
                 }
@@ -3968,55 +3998,27 @@ pub fn Owner(comptime host: anytype) type {
             return true;
         }
 
-        fn projectedTypeMatches(
-            context: *SemaContext,
-            actual: semantic_types.TypeId,
-            projected: semantic_types.TypeId,
-        ) bool {
-            if (actual == projected) return true;
-            var unwrapped = projected;
-            while (canonicalTypeNode(context, unwrapped).* == .ref_) {
-                unwrapped = canonicalTypeNode(context, unwrapped).ref_.target;
-            }
-            return actual == unwrapped;
-        }
-
-        fn projectedBorrowDependency(
-            context: *SemaContext,
-            globals: []const GlobalBinding,
-            locals: []const LocalBinding,
-            place: sir.CheckedPlacePath,
-        ) ownership_owner.BorrowedPlaceDependency {
-            const owner: ?LocalBinding = switch (place.root) {
-                .binding => |binding_id| blk: {
-                    for (locals) |candidate| {
-                        if (candidate.binding_id == binding_id) break :blk candidate;
-                    }
-                    return ownership_owner.BorrowedPlaceDependency.none();
-                },
-                .global => null,
+        fn projectedBorrowDependency(context: *SemaContext, locals: []const LocalBinding, place: sir.CheckedPlacePath) ownership_owner.BorrowedPlaceDependency {
+            const owner = blk: {
+                for (locals) |candidate| {
+                    if (candidate.binding_id == place.root.binding) break :blk candidate;
+                }
+                unreachable;
             };
-            const via_alias = if (owner) |local| local.kind(context) == .slice or local.kind(context) == .ref else false;
-            var projection = if (via_alias) owner.?.borrowed_place.projection else ownership_owner.PlaceProjectionPath.root();
+            const via_alias = owner.kind(context) == .slice or owner.kind(context) == .ref;
+            var projection = if (via_alias) owner.borrowed_place.projection else ownership_owner.PlaceProjectionPath.root();
             for (place.projections.?) |step| switch (step.step) {
                 .field => |field| projection.appendField(field.name),
                 .union_payload => |field| projection.appendField(field.name),
                 .index => |index| projection.appendIndex(if (index == .fixed) index.fixed else null),
-                .payload => {},
                 else => unreachable,
             };
-            var roots = if (place.root == .global) blk: {
-                const decl_id = place.root.global;
-                for (globals) |global| {
-                    if (global.id == decl_id) break :blk ownership_owner.NormalizedBorrowRoots.globalValue(global.name);
-                }
-                return ownership_owner.BorrowedPlaceDependency.none();
-            } else if (via_alias)
-                owner.?.borrowed_place.roots
-            else if (owner.?.is_param)
-                ownership_owner.NormalizedBorrowRoots.paramOwnerValue(owner.?.name)
+            var roots = if (via_alias)
+                owner.borrowed_place.roots
+            else if (owner.is_param)
+                ownership_owner.NormalizedBorrowRoots.paramOwnerValue(owner.name)
             else
-                ownership_owner.NormalizedBorrowRoots.localValue(owner.?.name);
+                ownership_owner.NormalizedBorrowRoots.localValue(owner.name);
             // A slice borrowed through a parameter carries the pointee's
             // param root. Place mutations through that parameter use its
             // owner root; retain both identities for invalidation checks.
@@ -4036,74 +4038,6 @@ pub fn Owner(comptime host: anytype) type {
                 .projection = projection,
                 .mode = .alias,
             };
-        }
-
-        fn projectedCapturePlace(
-            context: *SemaContext,
-            allocator: std.mem.Allocator,
-            path: []const u8,
-            program: ast.Program,
-            globals: []const GlobalBinding,
-            locals: []const LocalBinding,
-            subject: *const sir.Expr,
-            payload_type: semantic_types.TypeId,
-            active_case: ?sir.CheckedPayloadCase,
-        ) SemaError!?sir.CheckedPlacePath {
-            if (!try canonicalTypeIsOwnedValue(context, path, program, payload_type)) return null;
-            const metadata = semanticExprMetadata(context, subject) orelse return null;
-            if (metadata.consumption.transfer == .take) return null;
-            const source = metadata.checkedPlacePath() orelse return null;
-            const case = active_case orelse return null;
-
-            const root_type = switch (source.root) {
-                .binding => |binding_id| blk: {
-                    for (locals) |local| {
-                        if (local.binding_id != binding_id) continue;
-                        if (local.is_unavailable) return null;
-                        break :blk local.type_id;
-                    }
-                    return null;
-                },
-                .global => |decl_id| blk: {
-                    for (globals) |global| {
-                        if (global.id == decl_id) break :blk global.type_id;
-                    }
-                    return null;
-                },
-            };
-
-            const prefix = source.projections orelse &.{};
-            const projections = try allocator.alloc(sir.CheckedPlaceProjection, prefix.len + 1);
-            @memcpy(projections[0..prefix.len], prefix);
-            projections[prefix.len] = .{
-                .step = .{ .payload = case },
-                .result_type_id = payload_type,
-            };
-            const projected: sir.CheckedPlacePath = .{
-                .root = source.root,
-                .projections = projections,
-                .non_owning = true,
-            };
-            if (!try projectedPathIsStable(context, path, program, root_type, projections)) {
-                allocator.free(projections);
-                return null;
-            }
-            return projected;
-        }
-
-        fn applyProjectedCapture(
-            context: *SemaContext,
-            globals: []const GlobalBinding,
-            locals: []const LocalBinding,
-            binding: *LocalBinding,
-            projected_place: ?sir.CheckedPlacePath,
-        ) void {
-            const place = projected_place orelse return;
-            binding.binding_mode = .projected;
-            binding.projected_place = place;
-            const dependency = projectedBorrowDependency(context, globals, locals, place);
-            binding.borrowed_place = dependency;
-            binding.provenance = ownership_owner.Provenance.fromNormalizedBorrowRoots(dependency.roots);
         }
 
         fn projectedRootLocal(locals: []const LocalBinding, source: *ast.Expr) ?LocalBinding {
@@ -4219,7 +4153,7 @@ pub fn Owner(comptime host: anytype) type {
                     else
                         null;
                     if (projected_place) |place| {
-                        try rejectProjectedBindingWritableAliasConflict(context, path, locals.items, projectedBorrowDependency(context, globals, locals.items, place), local.name_token);
+                        try rejectProjectedBindingWritableAliasConflict(context, path, locals.items, projectedBorrowDependency(context, locals.items, place), local.name_token);
                     }
                     if (projected_place == null) {
                         try rejectProjectedOwnedValueHandoff(context, path, program, local.name_token, init, final_local_type_id, "binding");
@@ -4247,8 +4181,8 @@ pub fn Owner(comptime host: anytype) type {
                         .declaration_token = local.name_token,
                         .generic_shape = local_shape,
                         .generic_origin = declared_origin orelse init.generic_origin,
-                        .borrowed_place = if (projected_place) |place| projectedBorrowDependency(context, globals, locals.items, place) else try checkedStoredBorrowDependency(context, path, program, current_module, globals, locals.items, local.init, init.expr, final_local_type_id, init.provenance),
-                        .provenance = if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, globals, locals.items, place).roots) else init.provenance,
+                        .borrowed_place = if (projected_place) |place| projectedBorrowDependency(context, locals.items, place) else try checkedStoredBorrowDependency(context, path, program, current_module, globals, locals.items, local.init, init.expr, final_local_type_id, init.provenance),
+                        .provenance = if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, locals.items, place).roots) else init.provenance,
                         .type_id = final_local_type_id,
                         .is_param = false,
                         .is_mutable = local.is_mutable,
@@ -4259,7 +4193,7 @@ pub fn Owner(comptime host: anytype) type {
                         .scoped_alloc_origin = if (context.function_state.scoped_alloc_depth > 0 and !local.is_mutable and exprCarriesScopedAlloc(locals.items, local.init)) local.init else null,
                         .scope_depth = context.function_state.block_depth,
                     });
-                    try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, local.name_token, local.name, final_local_type_id, if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, globals, locals.items, place).roots) else init.provenance);
+                    try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, local.name_token, local.name, final_local_type_id, if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, locals.items, place).roots) else init.provenance);
                     try maybeRecordSemanticSymbol(context, current_module, local.name_token, .{ .binding = binding_id }, true);
 
                     const init_metadata = semanticExprMetadata(context, init.expr) orelse return error.SemanticFailed;
@@ -4438,6 +4372,7 @@ pub fn Owner(comptime host: anytype) type {
                     try lowerImplicitHandoff(context, path, program, locals.items, assign.value, target_type, value.expr);
                     try recordExprSink(context, value.expr, .replace);
                     try markCheckedNamedHandoff(context, path, program, locals.items, assign.value, value.expr, target_type);
+                    if (target_local != null) clearAssignedMovedPlace(locals.items, assign.name, ownership_owner.PlaceProjectionPath.root());
                     if (target_local) |binding| {
                         const target_index = findLocalIndex(locals.items, assign.name).?;
                         if (binding.kind(context) == .ref) {
@@ -4589,6 +4524,11 @@ pub fn Owner(comptime host: anytype) type {
                     try lowerImplicitHandoff(context, path, program, locals.items, assign.value, field_type, value.expr);
                     try recordExprSink(context, value.expr, .replace);
                     try markCheckedNamedHandoff(context, path, program, locals.items, assign.value, value.expr, field_type);
+                    if (target_local != null) {
+                        var target_path = ownership_owner.PlaceProjectionPath.root();
+                        for (assign.fields) |step| target_path.appendField(step.field);
+                        clearAssignedMovedPlace(locals.items, root.text, target_path);
+                    }
                     try recordMutationProvenance(context, program, current_module, globals, locals.items, assign.object, value.provenance);
                     const global_id: ?identity.DeclId = if (target_local == null) blk: {
                         const global = findGlobal(context, program, globals, current_module, root.text) orelse break :blk null;
@@ -4744,6 +4684,13 @@ pub fn Owner(comptime host: anytype) type {
                     try lowerImplicitHandoff(context, path, program, locals.items, assign.value, index_role.value_type_id, value.expr);
                     try recordExprSink(context, value.expr, .replace);
                     try markCheckedNamedHandoff(context, path, program, locals.items, assign.value, value.expr, index_role.value_type_id);
+                    if (placeRootName(assign.object)) |root_name| {
+                        var target_path = ownership_owner.placeProjectionPathFromExpr(assign.object);
+                        if (target_path.has_root) {
+                            target_path.appendIndex(ownership_owner.constIndexValue(assign.index));
+                            clearAssignedMovedPlace(locals.items, root_name.text, target_path);
+                        }
+                    }
                     try recordMutationProvenance(context, program, current_module, globals, locals.items, assign.object, value.provenance);
                     const object_metadata = semanticExprMetadata(context, object.expr) orelse return error.SemanticFailed;
                     const value_metadata = semanticExprMetadata(context, value.expr) orelse return error.SemanticFailed;
@@ -5000,6 +4947,8 @@ pub fn Owner(comptime host: anytype) type {
                         if_stmt.then_body,
                         if_stmt.else_body,
                         null,
+                        null,
+                        .copy,
                     );
                     return .{ .@"if" = .{
                         .kind = .plain,
@@ -5311,7 +5260,19 @@ pub fn Owner(comptime host: anytype) type {
                         metadata.try_widen_ordinal = ordinal;
                         try recordExprMetadata(context, value.expr, metadata);
                     }
-                    return .{ .@"try" = .{ .expr = value.expr, .site_line = @intCast(operator_token.line) } };
+                    const try_metadata = semanticExprMetadata(context, value.expr) orelse return error.SemanticFailed;
+                    const capture_source = sir.captureSourceForSubject(try_metadata, canonicalTypeKind(context, try_metadata.type_id) == .ref);
+                    const payload_behavior: sir.ValueBehavior = switch (try valueBehavior(context, path, program, current_module, value_result.ok)) {
+                        .plain => .plain,
+                        .shared => .shared,
+                        .owned => .owned,
+                    };
+                    return .{ .@"try" = .{
+                        .expr = value.expr,
+                        .site_line = @intCast(operator_token.line),
+                        .capture_source = capture_source,
+                        .payload_mode = sir.captureModeFor(capture_source, payload_behavior),
+                    } };
                 },
                 .@"defer" => |expr| {
                     const before_registration = try snapshotLocalState(allocator, locals.items);
@@ -5347,6 +5308,10 @@ pub fn Owner(comptime host: anytype) type {
                     }
                     if (locals.items[index].is_unavailable) {
                         try emitUnavailableLocal(context, path, drop.name_token, locals.items[index], true);
+                        return SemaError.SemanticFailed;
+                    }
+                    if (locals.items[index].moved_places_overflow or locals.items[index].moved_place_count != 0) {
+                        try context.diagnostic_context.emitToken(path, drop.name_token, "cannot drop local `{s}` after part of it was moved", .{drop.name});
                         return SemaError.SemanticFailed;
                     }
                     if (locals.items[index].binding_mode == .projected) {
@@ -5522,6 +5487,11 @@ pub fn Owner(comptime host: anytype) type {
                 return SemaError.SemanticFailed;
             };
             const local = findLocal(locals, object_name.text) orelse return SemaError.SemanticFailed;
+            const take_path = ownership_owner.placeProjectionPathFromExpr(take_expr);
+            if (take_path.has_root and ownership_owner.localMovedPlaceOverlapsUse(local, take_path)) {
+                try context.diagnostic_context.emitToken(path, firstExprToken(take_expr), "local `{s}` has a moved part; assign a replacement before using it", .{object_name.text});
+                return SemaError.SemanticFailed;
+            }
             try rejectLiveBorrowPlaceMutationConflict(context, path, program, current_module, globals, locals, take_expr, .none, object_name.text, object_name.token, "take from");
             if (!place.access.allowsMutation()) {
                 if (place.root_kind == .raw_pointee) {
@@ -6070,7 +6040,7 @@ pub fn Owner(comptime host: anytype) type {
                 }
                 for (branches, 0..) |branch, index| {
                     const payload_name = if (index < switch_stmt.cases.len) switch_stmt.cases[index].payload_name else null;
-                    const lowered = try lowerSwitchBranchBody(context, allocator, path, program, current_module, globals, return_type, locals, branch, payload_name, value.type_id, value.provenance.derived(), null, payload_shape, projectedOrigin(value.generic_origin), locals.items.len, null);
+                    const lowered = try lowerSwitchBranchBody(context, allocator, path, program, current_module, globals, return_type, locals, branch, payload_name, value.type_id, value.provenance.derived(), null, payload_shape, projectedOrigin(value.generic_origin), locals.items.len);
                     errdefer {
                         for (lowered.body) |stmt| stmt.deinit(allocator);
                         allocator.free(lowered.body);
@@ -6086,9 +6056,6 @@ pub fn Owner(comptime host: anytype) type {
             var cases: std.ArrayListUnmanaged(sir.SwitchCase) = .empty;
             errdefer {
                 for (cases.items) |case| {
-                    if (case.payload_projected_place) |place| {
-                        if (place.projections) |projections| allocator.free(projections);
-                    }
                     for (case.body) |stmt| stmt.deinit(allocator);
                     allocator.free(case.body);
                     if (case.scalar_pattern) |pattern| switch (pattern) {
@@ -6162,7 +6129,7 @@ pub fn Owner(comptime host: anytype) type {
                         const copied = try allocator.dupe(u8, text);
                         scalar.scalar_pattern = .{ .string = copied };
                     }
-                    const lowered = try lowerJoinedSwitchBody(context, allocator, path, program, current_module, globals, return_type, locals, case.body, null, null, .none(), null, &generic_shapes.unknown, null, entry_snapshot, merged_state, null);
+                    const lowered = try lowerJoinedSwitchBody(context, allocator, path, program, current_module, globals, return_type, locals, case.body, null, null, .none(), null, &generic_shapes.unknown, null, entry_snapshot, merged_state, null, .copy);
                     merged_state = lowered.merged;
                     scalar.body = lowered.body;
                     try cases.append(allocator, scalar);
@@ -6170,7 +6137,7 @@ pub fn Owner(comptime host: anytype) type {
                     allocator.free(lowered.state);
                 }
 
-                const lowered_else = try lowerJoinedSwitchBody(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, null, null, .none(), null, &generic_shapes.unknown, null, entry_snapshot, merged_state, null);
+                const lowered_else = try lowerJoinedSwitchBody(context, allocator, path, program, current_module, globals, return_type, locals, switch_stmt.else_body, null, null, .none(), null, &generic_shapes.unknown, null, entry_snapshot, merged_state, null, .copy);
                 merged_state = lowered_else.merged;
                 const else_body = lowered_else.body;
                 allocator.free(lowered_else.state);
@@ -6228,6 +6195,7 @@ pub fn Owner(comptime host: anytype) type {
                         entry_snapshot,
                         merged_state,
                         null,
+                        .copy,
                     );
                     merged_state = lowered.merged;
                     errdefer allocator.free(lowered.state);
@@ -6258,6 +6226,7 @@ pub fn Owner(comptime host: anytype) type {
                     entry_snapshot,
                     merged_state,
                     null,
+                    .copy,
                 );
                 merged_state = lowered_else.merged;
                 const else_body = lowered_else.body;
@@ -6308,17 +6277,10 @@ pub fn Owner(comptime host: anytype) type {
                         try resolveInlineErrorUnionSwitchCase(context, allocator, path, program, current_module, members, case)
                     else
                         try resolveUnionSwitchCase(context, allocator, path, program, current_module, union_name, decl.?, case);
-                    const payload_case: ?sir.CheckedPayloadCase = if (resolved.payload_name == null) null else if (inline_members != null)
-                        .{ .inline_error_union = .{ .type_id = value.type_id, .ordinal = resolved.ordinal } }
+                    const payload_mode = if (resolved.payload_name != null)
+                        try captureModeForTypedPayload(context, path, program, current_module, value, resolved.payload_type_id orelse return error.SemanticFailed)
                     else
-                        .{ .union_field = .{ .owner_decl_id = union_decl_id.?, .ordinal = resolved.ordinal } };
-                    const payload_projected_place = if (resolved.payload_name != null)
-                        try projectedCapturePlace(context, allocator, path, program, globals, locals.items, value.expr, resolved.payload_type_id.?, payload_case)
-                    else
-                        null;
-                    errdefer if (payload_projected_place) |place| {
-                        if (place.projections) |projections| allocator.free(projections);
-                    };
+                        .copy;
                     const lowered = try lowerJoinedSwitchBody(
                         context,
                         allocator,
@@ -6337,7 +6299,8 @@ pub fn Owner(comptime host: anytype) type {
                         try payloadOrigin(context, resolved.payload_type_id, value),
                         entry_snapshot,
                         merged_state,
-                        payload_projected_place,
+                        switch_stmt.value,
+                        payload_mode,
                     );
                     merged_state = lowered.merged;
                     errdefer allocator.free(lowered.state);
@@ -6347,9 +6310,11 @@ pub fn Owner(comptime host: anytype) type {
                         .payload_name = resolved.payload_name,
                         .payload_binding_id = lowered.payload_binding_id,
                         .payload_type_id = if (resolved.payload_name != null) resolved.payload_type_id else null,
-                        .payload_path = if (resolved.payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), payload_case) else null,
-                        .payload_mode = lowered.payload_binding_mode,
-                        .payload_projected_place = payload_projected_place,
+                        .payload_path = if (resolved.payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), if (inline_members != null)
+                            .{ .inline_error_union = .{ .type_id = value.type_id, .ordinal = resolved.ordinal } }
+                        else
+                            .{ .union_field = .{ .owner_decl_id = union_decl_id.?, .ordinal = resolved.ordinal } }) else null,
+                        .payload_mode = payload_mode,
                         .body = lowered.body,
                     });
                     allocator.free(lowered.state);
@@ -6374,6 +6339,7 @@ pub fn Owner(comptime host: anytype) type {
                     entry_snapshot,
                     merged_state,
                     null,
+                    .copy,
                 );
                 merged_state = lowered_else.merged;
                 const else_body = lowered_else.body;
@@ -6472,13 +6438,11 @@ pub fn Owner(comptime host: anytype) type {
                         var void_success_body = [_]ast.Stmt{.{ .yield = .{ .token = case.token, .value = null } }};
                         const case_body: []const ast.Stmt = if (catch_void_success) &void_success_body else case.body;
                         const payload_name = if (catch_void_success) null else case.payload_name;
-                        const payload_projected_place = if (payload_name != null and canonicalTypeKind(context, ok_type) != .void)
-                            try projectedCapturePlace(context, allocator, path, program, globals, locals.items, value.expr, ok_type, .{ .result = .ok })
+                        const payload_type: ?semantic_types.TypeId = if (payload_name != null and canonicalTypeKind(context, ok_type) != .void) ok_type else null;
+                        const payload_mode = if (payload_type) |ty|
+                            try captureModeForTypedPayload(context, path, program, current_module, value, ty)
                         else
-                            null;
-                        errdefer if (payload_projected_place) |place| {
-                            if (place.projections) |projections| allocator.free(projections);
-                        };
+                            .copy;
                         const lowered = try lowerJoinedSwitchBody(
                             context,
                             allocator,
@@ -6490,14 +6454,15 @@ pub fn Owner(comptime host: anytype) type {
                             locals,
                             case_body,
                             payload_name,
-                            if (payload_name != null and canonicalTypeKind(context, ok_type) != .void) ok_type else null,
+                            payload_type,
                             value.provenance.derived(),
                             switch_stmt.value,
                             try loweredCasePayloadShape(context, value.generic_shape, ok_type),
                             try payloadOrigin(context, ok_type, value),
                             entry_snapshot,
                             merged_state,
-                            payload_projected_place,
+                            switch_stmt.value,
+                            payload_mode,
                         );
                         merged_state = lowered.merged;
                         errdefer allocator.free(lowered.state);
@@ -6508,20 +6473,17 @@ pub fn Owner(comptime host: anytype) type {
                             .payload_binding_id = lowered.payload_binding_id,
                             .payload_type_id = if (payload_name != null and canonicalTypeKind(context, ok_type) != .void) ok_type else null,
                             .payload_path = if (payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), .{ .result = .ok }) else null,
-                            .payload_mode = lowered.payload_binding_mode,
-                            .payload_projected_place = payload_projected_place,
+                            .payload_mode = payload_mode,
                             .body = lowered.body,
                         });
                         allocator.free(lowered.state);
                     } else {
                         saw_err = true;
-                        const payload_projected_place = if (case.payload_name != null)
-                            try projectedCapturePlace(context, allocator, path, program, globals, locals.items, value.expr, err_type, .{ .result = .err })
+                        const payload_type: ?semantic_types.TypeId = if (case.payload_name != null) err_type else null;
+                        const payload_mode = if (payload_type) |ty|
+                            try captureModeForTypedPayload(context, path, program, current_module, value, ty)
                         else
-                            null;
-                        errdefer if (payload_projected_place) |place| {
-                            if (place.projections) |projections| allocator.free(projections);
-                        };
+                            .copy;
                         const lowered = try lowerJoinedSwitchBody(
                             context,
                             allocator,
@@ -6533,14 +6495,15 @@ pub fn Owner(comptime host: anytype) type {
                             locals,
                             case.body,
                             case.payload_name,
-                            if (case.payload_name != null) err_type else null,
+                            payload_type,
                             value.provenance.derived(),
                             switch_stmt.value,
                             try loweredCasePayloadShape(context, value.generic_shape, err_type),
                             try payloadOrigin(context, err_type, value),
                             entry_snapshot,
                             merged_state,
-                            payload_projected_place,
+                            switch_stmt.value,
+                            payload_mode,
                         );
                         merged_state = lowered.merged;
                         errdefer allocator.free(lowered.state);
@@ -6551,8 +6514,7 @@ pub fn Owner(comptime host: anytype) type {
                             .payload_binding_id = lowered.payload_binding_id,
                             .payload_type_id = if (case.payload_name != null) err_type else null,
                             .payload_path = if (case.payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), .{ .result = .err }) else null,
-                            .payload_mode = lowered.payload_binding_mode,
-                            .payload_projected_place = payload_projected_place,
+                            .payload_mode = payload_mode,
                             .body = lowered.body,
                         });
                         allocator.free(lowered.state);
@@ -6578,6 +6540,7 @@ pub fn Owner(comptime host: anytype) type {
                     entry_snapshot,
                     merged_state,
                     null,
+                    .copy,
                 );
                 merged_state = lowered_else.merged;
                 const else_body = lowered_else.body;
@@ -6659,8 +6622,6 @@ pub fn Owner(comptime host: anytype) type {
                         lowered.value_semantics = .borrowedProjection();
                 }
             }
-            if (lowered.expr.* == .closure_capture)
-                lowered.value_semantics = .borrowedProjection();
             try finalizeAndRecordExprSemantics(context, path, program, current_module, &lowered);
             const source_place = if (lowered.expr.* == .failure_detail)
                 null
@@ -6778,20 +6739,14 @@ pub fn Owner(comptime host: anytype) type {
             if (projectedRootLocal(locals, expr)) |projected| {
                 const parent = projected.projected_place orelse return error.SemanticFailed;
                 const prefix = parent.projections orelse return error.SemanticFailed;
-                if (metadata.checked_place_projections) |suffix| {
-                    const combined = try allocator.alloc(sir.CheckedPlaceProjection, prefix.len + suffix.len);
-                    @memcpy(combined[0..prefix.len], prefix);
-                    @memcpy(combined[prefix.len..], suffix);
-                    allocator.free(suffix);
-                    metadata.checked_place_root = parent.root;
-                    metadata.checked_place_projections = combined;
-                    metadata.non_owning_place_origin = true;
-                } else if (lowered.expr.* == .local) {
-                    const combined = try allocator.dupe(sir.CheckedPlaceProjection, prefix);
-                    metadata.checked_place_root = parent.root;
-                    metadata.checked_place_projections = combined;
-                    metadata.non_owning_place_origin = true;
-                }
+                const suffix = metadata.checked_place_projections orelse &.{};
+                const combined = try allocator.alloc(sir.CheckedPlaceProjection, prefix.len + suffix.len);
+                @memcpy(combined[0..prefix.len], prefix);
+                @memcpy(combined[prefix.len..], suffix);
+                if (metadata.checked_place_projections) |old| allocator.free(old);
+                metadata.checked_place_root = parent.root;
+                metadata.checked_place_projections = combined;
+                metadata.non_owning_place_origin = true;
             }
             try recordExprMetadata(context, lowered.expr, metadata);
             projections_recorded = true;
@@ -6839,6 +6794,7 @@ pub fn Owner(comptime host: anytype) type {
             expr: *ast.Expr,
             expected_type_id: ?semantic_types.TypeId,
         ) SemaError!TypedExpr {
+            try rejectMovedPlaceUse(context, path, locals, expr);
             const out = try allocator.create(sir.Expr);
             // The node is neutralised before any child is attached, so an error part
             // way through lowering releases the children the node already owns.
@@ -8149,6 +8105,10 @@ pub fn Owner(comptime host: anytype) type {
                     }
                 },
             }
+            const capture_mode = if (capture_type) |payload_type|
+                try captureModeForTypedPayload(context, path, program, current_module, subject, payload_type)
+            else
+                .copy;
 
             if (is_test.capture_name) |capture_name| {
                 const same_name_narrow = is_test.kind == .type_union and is_test.subject.* == .name and
@@ -8160,7 +8120,8 @@ pub fn Owner(comptime host: anytype) type {
                 var binding = try localBinding(context, capture_name, capture_type.?, false, false);
                 if (is_test.kind == .optional_some) binding.generic_shape = try loweredProjectionShape(context, subject.generic_shape, capture_type, .payload);
                 binding.generic_origin = try payloadOrigin(context, capture_type, subject);
-                binding.is_borrowed_capture = subject.kind(context) == .ref or is_test.subject.* == .address_of;
+                binding.capture_mode = capture_mode;
+                binding.is_borrowed_capture = capture_mode == .borrow;
                 binding.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, subject.provenance.derived());
                 binding.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, is_test.subject, capture_type.?, binding.provenance);
                 if (binding.is_borrowed_capture) {
@@ -8168,27 +8129,11 @@ pub fn Owner(comptime host: anytype) type {
                     if (resolvePlace(context, program, current_module, globals, locals.items, source)) |place| {
                         if (place.roots.hasAny()) {
                             binding.borrowed_place.roots = place.roots;
-                            binding.borrowed_place.projection = place.projection;
+                            binding.borrowed_place.projection = ownership_owner.PlaceProjectionPath.conservativeRoot();
                             binding.borrowed_place.mode = .alias;
                         }
                     }
                 }
-                const active_case = checkedIfPayloadCase(context, program, if_kind, subject.type_id, union_decl_id, case_name);
-                const projected_place = try projectedCapturePlace(
-                    context,
-                    allocator,
-                    path,
-                    program,
-                    globals,
-                    locals.items,
-                    subject.expr,
-                    capture_type.?,
-                    active_case,
-                );
-                errdefer if (projected_place) |place| {
-                    if (place.projections) |projections| allocator.free(projections);
-                };
-                applyProjectedCapture(context, globals, locals.items, &binding, projected_place);
                 binding.projection_origin = is_test.subject;
                 if (is_test.capture_token) |capture_token| {
                     try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, capture_token, capture_name, binding.type_id, binding.provenance);
@@ -8208,6 +8153,8 @@ pub fn Owner(comptime host: anytype) type {
                     if_stmt.then_body,
                     if_stmt.else_body,
                     binding,
+                    is_test.subject,
+                    capture_mode,
                 );
                 return .{ .@"if" = .{
                     .kind = if_kind,
@@ -8217,9 +8164,8 @@ pub fn Owner(comptime host: anytype) type {
                     .capture_name = capture_name,
                     .capture_binding_id = binding.binding_id,
                     .capture_type_id = capture_type,
-                    .capture_path = checkedCapturePath(checkedCaptureOrigin(context, subject.expr), active_case),
-                    .capture_mode = if (projected_place != null) .projected else .owning,
-                    .capture_projected_place = projected_place,
+                    .capture_path = checkedCapturePath(checkedCaptureOrigin(context, subject.expr), checkedIfPayloadCase(context, program, if_kind, subject.type_id, union_decl_id, case_name)),
+                    .capture_mode = capture_mode,
                     .then_body = lowered_bodies.then_body,
                     .else_body = lowered_bodies.else_body,
                 } };
@@ -8237,6 +8183,8 @@ pub fn Owner(comptime host: anytype) type {
                 if_stmt.then_body,
                 if_stmt.else_body,
                 null,
+                null,
+                .copy,
             );
             return .{ .@"if" = .{
                 .kind = if_kind,
@@ -8367,12 +8315,21 @@ pub fn Owner(comptime host: anytype) type {
             try lowerImplicitHandoff(context, path, program, locals, try_expr.expr, value.type_id, value.expr);
             try markCheckedNamedHandoff(context, path, program, @constCast(locals), try_expr.expr, value.expr, value.type_id);
 
+            const try_metadata = semanticExprMetadata(context, value.expr) orelse return error.SemanticFailed;
+            const capture_source = sir.captureSourceForSubject(try_metadata, canonicalTypeKind(context, try_metadata.type_id) == .ref);
+            const payload_behavior: sir.ValueBehavior = switch (try valueBehavior(context, path, program, current_module, result.ok)) {
+                .plain => .plain,
+                .shared => .shared,
+                .owned => .owned,
+            };
             out.* = .{ .@"try" = .{
                 .expr = value.expr,
                 .site_line = @intCast(try_expr.token.line),
                 .result_ok_type_id = result.ok,
                 .result_err_type_id = result.err,
                 .widen_ordinal = widen_ordinal,
+                .capture_source = capture_source,
+                .payload_mode = sir.captureModeFor(capture_source, payload_behavior),
             } };
             return makeTypedExprFromIdWithProvenance(out, result.ok, value.provenance.derived());
         }
@@ -9419,7 +9376,7 @@ pub fn Owner(comptime host: anytype) type {
                 }));
             }
             try rejectBorrowedCallStateEscapes(context, path, program, current_module, globals, locals, static_call.args, method, concrete.params, concrete.args);
-            try rejectProjectedTaskGroupConsumption(context, path, locals, method, static_call);
+            try rejectProjectedTaskGroupConsumption(context, path, method, static_call);
 
             const return_type = try resolvedFunctionReturnType(context, path, program, method, concrete.params, concrete.args);
             const owned_args = try args.toOwnedSlice(allocator);
@@ -9443,7 +9400,6 @@ pub fn Owner(comptime host: anytype) type {
         fn rejectProjectedTaskGroupConsumption(
             context: *SemaContext,
             path: []const u8,
-            locals: []const LocalBinding,
             method: ast.Function,
             call: ast.Call,
         ) SemaError!void {
@@ -9452,26 +9408,9 @@ pub fn Owner(comptime host: anytype) type {
                 (!std.mem.eql(u8, method.name, "finish") and !std.mem.eql(u8, method.name, "cancel_and_wait")) or
                 call.args.len == 0) return;
             const receiver = call.args[0].value;
-            if (!receiverIsProjectedConcurrencyPlace(locals, receiver)) return;
+            if (receiver.* != .field and receiver.* != .index) return;
             try context.diagnostic_context.emitToken(path, firstExprToken(receiver), "cannot consume concurrency handle through a projected place; keep the handle in a local and pass data or IDs through the aggregate", .{});
             return SemaError.SemanticFailed;
-        }
-
-        fn receiverIsProjectedConcurrencyPlace(locals: []const LocalBinding, receiver: *ast.Expr) bool {
-            return switch (receiver.*) {
-                .field, .index => true,
-                .name => |name| if (findLocal(locals, name.text)) |local| local.binding_mode == .projected else false,
-                else => false,
-            };
-        }
-
-        fn receiverRootsAtProjectedBinding(locals: []const LocalBinding, receiver: *ast.Expr) bool {
-            return switch (receiver.*) {
-                .name => |name| if (findLocal(locals, name.text)) |local| local.binding_mode == .projected else false,
-                .field => |field| receiverRootsAtProjectedBinding(locals, field.object),
-                .index => |index| receiverRootsAtProjectedBinding(locals, index.object),
-                else => false,
-            };
         }
 
         pub fn lowerCall(
@@ -9731,7 +9670,7 @@ pub fn Owner(comptime host: anytype) type {
                     args.appendAssumeCapacity(slot.*.?);
                     slot.* = null;
                 }
-                try rejectProjectedTaskGroupConsumption(context, path, locals, callee, call);
+                try rejectProjectedTaskGroupConsumption(context, path, callee, call);
                 const return_type = try resolvedFunctionReturnType(context, path, program, callee, context.function_state.current_generic_params, context.function_state.current_generic_args);
                 const owned_args = try args.toOwnedSlice(allocator);
                 out.* = .{ .call = .{
@@ -10841,7 +10780,7 @@ pub fn Owner(comptime host: anytype) type {
         pub fn lowerMethodCallWithReceiver(
             context: *SemaContext,
             allocator: std.mem.Allocator,
-            path: []const u8,
+            fallback_path: []const u8,
             program: ast.Program,
             current_module: []const u8,
             globals: []const GlobalBinding,
@@ -10851,6 +10790,7 @@ pub fn Owner(comptime host: anytype) type {
             qualified_protocol: ?identity.DeclId,
             prelowered_receiver: ?TypedExpr,
         ) SemaError!TypedExpr {
+            const path = moduleSourcePath(program, current_module, fallback_path);
             var call = input_call;
             if (call.object.* == .name) {
                 const object_name = call.object.name.text;
@@ -11683,19 +11623,14 @@ pub fn Owner(comptime host: anytype) type {
                 break :blk try lowerBorrowedReceiver(context, allocator, path, program, current_module, globals, locals, call.object, object.expr, object.type_id, &owns_object_expr, !requires_mutable_receiver);
             } else blk: {
                 try expectType(context, path, firstExprToken(call.object), self_type, object.type_id);
-                const consumes_concurrency_handle =
-                    std.mem.eql(u8, method.module_name, "std.thread") and
+                try rejectBorrowedOwnedValueHandoff(context, path, program, current_module, object.expr, self_type, call.method_token, "method receiver");
+                if (std.mem.eql(u8, method.module_name, "std.thread") and
                     ((std.mem.startsWith(u8, struct_name, "Task<") and
                         (std.mem.eql(u8, call.method, "join") or std.mem.eql(u8, call.method, "discard"))) or
                         (std.mem.eql(u8, struct_name, "TaskGroup") and
-                            (std.mem.eql(u8, call.method, "finish") or std.mem.eql(u8, call.method, "cancel_and_wait"))));
-                if (consumes_concurrency_handle and receiverRootsAtProjectedBinding(locals, call.object)) {
-                    try context.diagnostic_context.emitToken(path, firstExprToken(call.object), "cannot consume concurrency handle through a projected place; keep the handle in a local and pass data or IDs through the aggregate", .{});
-                    return error.SemanticFailed;
-                }
-                try rejectBorrowedOwnedValueHandoff(context, path, program, object.expr, self_type, call.method_token, "method receiver");
-                if (consumes_concurrency_handle) {
-                    if (receiverIsProjectedConcurrencyPlace(locals, call.object)) {
+                            (std.mem.eql(u8, call.method, "finish") or std.mem.eql(u8, call.method, "cancel_and_wait")))))
+                {
+                    if (call.object.* == .field or call.object.* == .index) {
                         try context.diagnostic_context.emitToken(path, firstExprToken(call.object), "cannot consume concurrency handle through a projected place; keep the handle in a local and pass data or IDs through the aggregate", .{});
                         return error.SemanticFailed;
                     }
@@ -12006,7 +11941,7 @@ pub fn Owner(comptime host: anytype) type {
             out: *sir.Expr,
             index: ast.Index,
         ) SemaError!TypedExpr {
-            var object = try lowerExpr(context, allocator, path, program, current_module, globals, locals, index.object, null);
+            var object = try lowerProjectionBaseExpr(context, allocator, path, program, current_module, globals, locals, index.object, null);
             var owns_object_expr = true;
             errdefer if (owns_object_expr) object.expr.destroy(allocator);
             try recordLoweredOperationUse(context, "index", index.token, object);
@@ -12241,7 +12176,7 @@ pub fn Owner(comptime host: anytype) type {
                 try expectTypeFrom(context, path, firstExprToken(expr), expected, lowered.type_id, expectation_origin);
                 try rejectScopedAllocCallEscape(context, path, program, locals, expr, expected, "function call");
                 try rejectProjectedOwnedValueHandoff(context, path, program, firstExprToken(expr), lowered, expected, "function call");
-                try rejectBorrowedOwnedValueHandoff(context, path, program, lowered.expr, expected, firstExprToken(expr), "function argument");
+                try rejectBorrowedOwnedValueHandoff(context, path, program, current_module, lowered.expr, expected, firstExprToken(expr), "function argument");
                 try lowerImplicitHandoff(context, path, program, locals, expr, expected, lowered.expr);
                 try markCheckedNamedHandoff(context, path, program, @constCast(locals), expr, lowered.expr, expected);
                 return .{ .value = lowered.expr };
@@ -14281,7 +14216,7 @@ pub fn Owner(comptime host: anytype) type {
                 }
             }
 
-            var object = try lowerExpr(context, allocator, path, program, current_module, globals, locals, field.object, null);
+            var object = try lowerProjectionBaseExpr(context, allocator, path, program, current_module, globals, locals, field.object, null);
             errdefer object.expr.destroy(allocator);
             const object_type = canonicalUnwrapOwned(context, object.type_id);
             if (isDefinitionSiteBinder(context, object_type)) {
@@ -16015,14 +15950,14 @@ pub fn Owner(comptime host: anytype) type {
                 else => false,
             };
         }
-        pub fn rejectBorrowedOwnedValueHandoff(context: *SemaContext, path: []const u8, program: ast.Program, lowered: *const sir.Expr, expected: semantic_types.TypeId, token: lexer.Token, action: []const u8) SemaError!void {
+        pub fn rejectBorrowedOwnedValueHandoff(context: *SemaContext, path: []const u8, program: ast.Program, current_module: []const u8, lowered: *const sir.Expr, expected: semantic_types.TypeId, token: lexer.Token, action: []const u8) SemaError!void {
             const maybe_metadata = semanticExprMetadata(context, lowered);
             if (maybe_metadata) |metadata| {
                 if (!metadata.non_owning_place_origin) return;
             }
             if (!try typeIsOwnedValue(context, path, program, expected)) return;
             _ = maybe_metadata orelse return error.SemanticFailed;
-            try context.diagnostic_context.emitToken(path, token, "cannot hand off an owned value as a {s} through a borrowed place; hand off the owner or use a borrowed receiver", .{action});
+            try context.diagnostic_context.emitToken(moduleSourcePath(program, current_module, path), token, "cannot hand off an owned value as a {s} through a borrowed place; hand off the owner or use a borrowed receiver", .{action});
             return SemaError.SemanticFailed;
         }
         pub fn expectNoExplicitMethodTypeArgs(context: *SemaContext, path: []const u8, call: ast.MethodCall) SemaError!void {

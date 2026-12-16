@@ -428,28 +428,19 @@ pub fn lowerBorrowedUnionFieldPlacePointer(self: anytype, field: sir.UnionFieldA
     };
 }
 
-pub fn lowerClosureCapturePlacePointer(self: anytype, capture: sir.ClosureCapture) LowerError!PlacePointer {
-    const env_local = try self.getLocal(capture.env_name);
-    const env_ptr = try self.emit(.{ .load = env_local.ptr_value }, env_local.ty);
-    const env_ty = try self.mb.lowerStructTypeById(capture.env_decl_id);
-    const env_decl = switch (self.mb.types.items[env_ty]) {
-        .@"struct" => |decl| decl,
-        else => return error.LowerInvariantViolation,
-    };
-    if (capture.field_index >= env_decl.fields.len) return error.LowerInvariantViolation;
-    const field_ty = env_decl.fields[capture.field_index].ty;
-    const ptr_ty = try self.mb.appendType(.{ .pointer = field_ty });
-    return .{
-        .ptr_value = try self.emit(.{ .field_ptr = .{
-            .ptr = env_ptr,
-            .field_index = @intCast(capture.field_index),
-        } }, ptr_ty),
-        .ty = field_ty,
-    };
-}
-
 pub fn lowerAddressableBorrowedProjectionPlacePointer(self: anytype, expr: *sir.Expr) LowerError!PlacePointer {
     return switch (expr.*) {
+        .local => |name| blk: {
+            const local = self.getLocalIfPresent(name) orelse
+                break :blk try @TypeOf(self.*).lowerAddressablePlacePointer(self, expr);
+            if (local.read_through_alias and self.mb.types.items[local.ty] == .pointer) {
+                break :blk .{
+                    .ptr_value = try self.emit(.{ .load = local.ptr_value }, local.ty),
+                    .ty = self.mb.types.items[local.ty].pointer,
+                };
+            }
+            break :blk try @TypeOf(self.*).lowerAddressablePlacePointer(self, expr);
+        },
         .field => |field| blk: {
             const base = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, field.object);
             break :blk try @TypeOf(self.*).lowerFieldPlacePointer(self, base, .{
@@ -478,30 +469,7 @@ pub fn lowerAddressableBorrowedProjectionPlacePointer(self: anytype, expr: *sir.
         .borrowed_field => |field| try @TypeOf(self.*).lowerBorrowedFieldPlacePointer(self, field),
         .borrowed_index => |index| try @TypeOf(self.*).lowerBorrowedIndexPlacePointer(self, index),
         .borrowed_union_field => |field| try @TypeOf(self.*).lowerBorrowedUnionFieldPlacePointer(self, field),
-        .closure_capture => |capture| try @TypeOf(self.*).lowerClosureCapturePlacePointer(self, capture),
-        .local => |name| blk: {
-            const local = try self.getLocal(name);
-            if (local.read_through_alias and self.mb.types.items[local.ty] == .pointer) {
-                break :blk .{
-                    .ptr_value = try self.emit(.{ .load = local.ptr_value }, local.ty),
-                    .ty = self.mb.types.items[local.ty].pointer,
-                };
-            }
-            break :blk try @TypeOf(self.*).lowerAddressablePlacePointer(self, expr);
-        },
-        .ref_local,
-        .ref_global,
-        .ref_alias_local,
-        .ref_owned_local,
-        .ref_field_local,
-        .ref_field_owned_local,
-        .ref_field_expr,
-        .ref_union_field_local,
-        .ref_index_local,
-        .ref_index_path_local,
-        .ref_path_local,
-        .ref_raw_deref,
-        => blk: {
+        .ref_local, .ref_global, .ref_alias_local, .ref_owned_local, .ref_field_local, .ref_field_owned_local, .ref_field_expr, .ref_union_field_local, .ref_index_local, .ref_index_path_local, .ref_path_local, .ref_raw_deref => blk: {
             const ptr_value = try self.lowerExpr(expr);
             const ptr_ty = try @TypeOf(self.*).lowerExprType(self, expr);
             break :blk .{
@@ -520,16 +488,6 @@ pub fn lowerAddressableBorrowedProjectionPlacePointer(self: anytype, expr: *sir.
         },
         else => try @TypeOf(self.*).lowerAddressablePlacePointer(self, expr),
     };
-}
-
-pub fn lowerProjectedCapturePlacePointer(
-    self: anytype,
-    subject: *sir.Expr,
-    active_case: sir.CheckedPayloadCase,
-    payload_ty: lir.TypeId,
-) LowerError!PlacePointer {
-    const source = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, subject);
-    return @TypeOf(self.*).lowerPayloadPlacePointer(self, source, active_case, payload_ty);
 }
 
 pub fn lowerPayloadPlacePointer(

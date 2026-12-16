@@ -1036,9 +1036,9 @@ const FunctionLowerer = struct {
     pub const lowerStmtListWithMovedCapturedLocal = ownership_lowering.lowerStmtListWithMovedCapturedLocal;
     pub const valueSemanticsNeedsMatchSourceDrop = ownership_lowering.valueSemanticsNeedsMatchSourceDrop;
     pub const captureMatchSourceMovesPayload = ownership_lowering.captureMatchSourceMovesPayload;
-    pub const captureMatchSourceOwnsPayload = ownership_lowering.captureMatchSourceOwnsPayload;
     pub const captureMatchSourceNeedsDrop = ownership_lowering.captureMatchSourceNeedsDrop;
     pub const lowerStmtListWithCapturedLocalAndDrop = ownership_lowering.lowerStmtListWithCapturedLocalAndDrop;
+    pub const lowerStmtListWithCapturedLocalAndDropTracked = ownership_lowering.lowerStmtListWithCapturedLocalAndDropTracked;
     pub const typeHasSharedValueSemantics = ownership_lowering.typeHasSharedValueSemantics;
     pub const valueSemanticsNeedsDropAfterContainerCopy = ownership_lowering.valueSemanticsNeedsDropAfterContainerCopy;
     pub const valueSemanticsNeedsStringCleanup = ownership_lowering.valueSemanticsNeedsStringCleanup;
@@ -1112,8 +1112,6 @@ const FunctionLowerer = struct {
     pub const lowerBorrowedIndexPlacePointer = place_lowering.lowerBorrowedIndexPlacePointer;
     pub const lowerBorrowedUnionFieldPlacePointer = place_lowering.lowerBorrowedUnionFieldPlacePointer;
     pub const lowerAddressableBorrowedProjectionPlacePointer = place_lowering.lowerAddressableBorrowedProjectionPlacePointer;
-    pub const lowerClosureCapturePlacePointer = place_lowering.lowerClosureCapturePlacePointer;
-    pub const lowerProjectedCapturePlacePointer = place_lowering.lowerProjectedCapturePlacePointer;
     pub const lowerPayloadPlacePointer = place_lowering.lowerPayloadPlacePointer;
     pub const lowerAddressablePlacePointer = place_lowering.lowerAddressablePlacePointer;
     pub const exprIsPlace = place_lowering.exprIsPlace;
@@ -1486,8 +1484,11 @@ const SwitchContext = struct {
 
 const CatchScope = struct {
     carrier: lir.ValueId,
+    source_ty: lir.TypeId,
     binding_id: ?identity.BindingId,
     failure_binding_id: ?identity.BindingId,
+    source_place_ptr: ?lir.ValueId = null,
+    source_cleanup_index: ?usize = null,
 };
 
 const ScopeRestore = struct {
@@ -1573,7 +1574,7 @@ test "match and string cleanup decisions follow value semantics" {
     try std.testing.expect(FunctionLowerer.valueSemanticsNeedsMatchSourceDrop(temporary));
     try std.testing.expect(FunctionLowerer.valueSemanticsNeedsStringCleanup(temporary));
     try std.testing.expect(FunctionLowerer.valueSemanticsNeedsStringReceiverOwner(temporary));
-    try std.testing.expect(!FunctionLowerer.valueSemanticsNeedsMatchSourceDrop(transferred));
+    try std.testing.expect(FunctionLowerer.valueSemanticsNeedsMatchSourceDrop(transferred));
     try std.testing.expect(!FunctionLowerer.valueSemanticsNeedsStringCleanup(transferred));
     try std.testing.expect(FunctionLowerer.valueSemanticsNeedsStringReceiverOwner(transferred));
 }

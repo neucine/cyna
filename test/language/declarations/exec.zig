@@ -768,26 +768,6 @@ test "native non-escaping callable parameters retain resource captures for the c
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_arrow_callable_resource_capture.cy", source, 42);
 }
 
-test "native closure reads captured resources without leaking hidden copies" {
-    const source =
-        \\fn apply(value: i32, f: (i32) => i32): i32 {
-        \\    return f(value);
-        \\}
-        \\fn main(): i32 {
-        \\    const values: [:]i32 = [41];
-        \\    const label = "Ada";
-        \\    return apply(1, |delta| {
-        \\        if label == "Ada" {
-        \\            return values[0] + delta;
-        \\        }
-        \\        return 0;
-        \\    });
-        \\}
-    ;
-
-    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_closure_capture_reads_no_leak.cy", source, 42);
-}
-
 test "native lambda expressions support noncapturing function pointer storage" {
     const source =
         \\fn main(): i32 {

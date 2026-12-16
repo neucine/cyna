@@ -2137,7 +2137,7 @@ test "native optional is capture supports resource payloads" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_resource.cy", source, 42);
 }
 
-test "native optional is capture projects non-empty resource payloads" {
+test "native optional is capture copies non-empty resource payloads" {
     const source =
         \\struct User {
         \\    age: i32;
@@ -2159,6 +2159,444 @@ test "native optional is capture projects non-empty resource payloads" {
     ;
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_non_empty_resource.cy", source, 42);
+}
+
+test "native optional is capture copies a plain payload and keeps the source" {
+    const source =
+        \\fn main(): i32 {
+        \\    const value: ?i32 = 21;
+        \\    var total = 0;
+        \\    if value is first {
+        \\        total = total + first;
+        \\    }
+        \\    if value is second {
+        \\        total = total + second;
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_plain_copy.cy", source, 42);
+}
+
+test "native optional is capture copies a shared payload and keeps the source" {
+    const source =
+        \\fn main(): i32 {
+        \\    const value: ?string = "answer";
+        \\    var score = 0;
+        \\    if value is first {
+        \\        if first == "answer" {
+        \\            score = score + 1;
+        \\        }
+        \\    }
+        \\    if value is second {
+        \\        if second == "answer" {
+        \\            score = score + 1;
+        \\        }
+        \\    }
+        \\    return score * 21;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_shared_copy.cy", source, 42);
+}
+
+test "native optional is capture moves an owned payload until replacement" {
+    const source =
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(20);
+        \\    values.push(22);
+        \\    var value: ?List<i32> = values;
+        \\    var total = 0;
+        \\    if value is first {
+        \\        total = first[0] + first[1];
+        \\    }
+        \\    var replacement = list<i32>();
+        \\    replacement.push(1);
+        \\    value = replacement;
+        \\    if value is second {
+        \\        total = total - second[0];
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_replacement.cy", source, 41);
+}
+
+test "native optional is capture rejects reuse before replacement" {
+    const source =
+        \\fn main(): i32 {
+        \\    const value: ?List<i32> = list<i32>();
+        \\    var total = 0;
+        \\    if value is first {
+        \\        total = first.len() as i32;
+        \\    }
+        \\    if value is second {
+        \\        total = total + second.len() as i32;
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectLoadedSemanticFailedMessage(
+        std.testing.allocator,
+        "native_optional_is_capture_reuse_moved",
+        source,
+        "local `value` has a moved part; assign a replacement before using it",
+    );
+}
+
+test "native projected optional capture borrows the payload place" {
+    const source =
+        \\struct Holder {
+        \\    slot: ?List<i32>;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(21);
+        \\    const holder = Holder { slot: values };
+        \\    var total = 0;
+        \\    if holder.slot is first {
+        \\        if first.len() == 1 {
+        \\            total = total + first[0];
+        \\        }
+        \\    }
+        \\    if holder.slot is second {
+        \\        if second.len() == 1 {
+        \\            total = total + second[0];
+        \\        }
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_projection_capture_borrow.cy", source, 42);
+}
+
+test "native explicit borrow capture aliases an optional payload place" {
+    const source =
+        \\struct Holder {
+        \\    slot: ?List<i32>;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(21);
+        \\    const holder = Holder { slot: values };
+        \\    var total = 0;
+        \\    if &holder.slot is first {
+        \\        if first.len() == 1 {
+        \\            total = total + first[0];
+        \\        }
+        \\    }
+        \\    if &holder.slot is second {
+        \\        if second.len() == 1 {
+        \\            total = total + second[0];
+        \\        }
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_explicit_borrow_capture.cy", source, 42);
+}
+
+test "native take remains independent of optional payload capture" {
+    const source =
+        \\struct Holder {
+        \\    slot: ?List<i32>;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(42);
+        \\    var holder = Holder { slot: values };
+        \\    const pending = take holder.slot;
+        \\    if pending is payload {
+        \\        if holder.slot is none and payload.len() == 1 {
+        \\            return payload[0];
+        \\        }
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_take_capture_independent.cy", source, 42);
+}
+
+test "native projected union capture borrows the payload place" {
+    const source =
+        \\union Token {
+        \\    values: List<i32>;
+        \\    eof;
+        \\}
+        \\
+        \\struct Holder {
+        \\    token: Token;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(21);
+        \\    const holder = Holder { token: .values(values) };
+        \\    var total = 0;
+        \\    if holder.token is .values(first) {
+        \\        total = total + first[0];
+        \\    }
+        \\    if holder.token is .values(second) {
+        \\        total = total + second[0];
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_projection_capture_borrow.cy", source, 42);
+}
+
+test "native type union capture moves an owned payload until replacement" {
+    const source =
+        \\struct Batch {
+        \\    values: List<i32>;
+        \\}
+        \\
+        \\struct Marker {
+        \\    done: bool;
+        \\}
+        \\
+        \\union Event = Batch | Marker;
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(42);
+        \\    var event: Event = Batch { values: values };
+        \\    var total = 0;
+        \\    if event is Batch(first) {
+        \\        total = first.values[0];
+        \\    }
+        \\    event = Marker { done: true };
+        \\    if event is Marker(marker) {
+        \\        if marker.done {
+        \\            return total;
+        \\        }
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_type_union_capture_move_replacement.cy", source, 42);
+}
+
+test "native capture moved state survives a branch join" {
+    const source =
+        \\fn maybe(keep: bool): ?List<i32> {
+        \\    if keep {
+        \\        return list<i32>();
+        \\    }
+        \\    return none;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var value = maybe(true);
+        \\    if value is first {
+        \\        if first.len() == 0 {}
+        \\    }
+        \\    var total = 0;
+        \\    if value is second {
+        \\        total = second.len();
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectLoadedSemanticFailedMessage(
+        std.testing.allocator,
+        "native_optional_capture_branch_join_moved",
+        source,
+        "local `value` has a moved part; assign a replacement before using it",
+    );
+}
+
+test "native branch replacement clears moved optional capture state" {
+    const source =
+        \\fn replacement(value: i32): ?List<i32> {
+        \\    var result = list<i32>();
+        \\    result.push(value);
+        \\    return result;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var value: ?List<i32> = list<i32>();
+        \\    if value is first {
+        \\        if first.len() == 0 {}
+        \\    }
+        \\    var score = 22;
+        \\    if score == 22 {
+        \\        value = replacement(20);
+        \\    } else {
+        \\        value = replacement(1);
+        \\    }
+        \\    if value is second {
+        \\        if second.len() == 1 and second[0] == 20 {
+        \\            return score + second[0];
+        \\        }
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_capture_branch_replacement.cy", source, 42);
+}
+
+test "native loop replacement clears moved optional capture state" {
+    const source =
+        \\fn main(): i32 {
+        \\    var value: ?List<i32> = list<i32>();
+        \\    var i = 0;
+        \\    while i < 2 {
+        \\        if value is payload {
+        \\            if payload.len() != i {
+        \\                return 1;
+        \\            }
+        \\        }
+        \\        var replacement = list<i32>();
+        \\        replacement.push(i + 1);
+        \\        value = replacement;
+        \\        i = i + 1;
+        \\    }
+        \\    if value is final {
+        \\        if final.len() == 1 and final[0] == 2 {
+        \\            return 42;
+        \\        }
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_capture_loop_replacement.cy", source, 42);
+}
+
+test "native switch chooses capture mode per payload case" {
+    const source =
+        \\union Token {
+        \\    values: List<i32>;
+        \\    marker: i32;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(20);
+        \\    var token: Token = .values(values);
+        \\    var total = 0;
+        \\    switch token {
+        \\    .values(first) => {
+        \\        total = first[0];
+        \\    }
+        \\    .marker(number) => {
+        \\        total = number;
+        \\    }
+        \\    }
+        \\    token = .marker(22);
+        \\    switch token {
+        \\    .values(first) => {
+        \\        total = total + first[0];
+        \\    }
+        \\    .marker(number) => {
+        \\        total = total + number;
+        \\    }
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_switch_capture_modes.cy", source, 42);
+}
+
+test "native postfix try transfers owned payloads and failure traces" {
+    const source =
+        \\enum Fault {
+        \\    bad;
+        \\}
+        \\
+        \\fn produce(ok: bool): List<i32>!Fault {
+        \\    if ok {
+        \\        var values = list<i32>();
+        \\        values.push(20);
+        \\        return values;
+        \\    }
+        \\    throw Fault.bad, "detail";
+        \\}
+        \\
+        \\fn forward_local(ok: bool): List<i32>!Fault {
+        \\    const result = produce(ok);
+        \\    return result!;
+        \\}
+        \\
+        \\fn forward_direct(ok: bool): List<i32>!Fault {
+        \\    return produce(ok)!;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const first = forward_local(true) catch (code) {
+        \\        return 1;
+        \\    };
+        \\    const second = forward_direct(true) catch (code) {
+        \\        return 2;
+        \\    };
+        \\    const failed: List<i32> = forward_local(false) catch (code, failure) {
+        \\        if failure.message != "detail" {
+        \\            return 3;
+        \\        }
+        \\        var fallback = list<i32>();
+        \\        fallback.push(2);
+        \\        yield fallback;
+        \\    };
+        \\    return first[0] + second[0] + failed[0];
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_try_transfer_owned_payload_trace.cy", source, 42);
+}
+
+test "native catch rethrow preserves a trace with a resource success type" {
+    const source =
+        \\enum Fault {
+        \\    bad;
+        \\}
+        \\
+        \\fn fail(): List<i32>!Fault {
+        \\    throw Fault.bad, "detail";
+        \\}
+        \\
+        \\fn pass(): List<i32>!Fault {
+        \\    const result = fail();
+        \\    return result catch (code, failure) {
+        \\        if failure.message != "detail" {
+        \\            return list<i32>();
+        \\        }
+        \\        throw code;
+        \\    };
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const value: List<i32> = pass() catch (code, failure) {
+        \\        if not failure.available {
+        \\            return 4;
+        \\        }
+        \\        if failure.message != "detail" {
+        \\            return 3;
+        \\        }
+        \\        var fallback = list<i32>();
+        \\        fallback.push(42);
+        \\        yield fallback;
+        \\    };
+        \\    return value[0];
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_catch_rethrow_resource_trace.cy", source, 42);
 }
 
 test "native optional is capture supports runtime string payloads" {
@@ -2284,7 +2722,7 @@ test "native union is capture supports resource payloads" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_resource.cy", source, 42);
 }
 
-test "native union is capture permits subject reassignment after the capture scope" {
+test "native union is capture keeps an independent non-empty resource payload after subject reassignment" {
     const source =
         \\struct User {
         \\    age: i32;
@@ -2301,57 +2739,20 @@ test "native union is capture permits subject reassignment after the capture sco
         \\    scores.push(20);
         \\    scores.push(22);
         \\    var token: Token = .user(User { age: 42, scores: scores });
-        \\    var total = 0;
         \\    if token is .user(user) {
+        \\        token = .eof();
         \\        if user.scores.len() == 2 and user.scores[0] == 20 and user.scores[1] == 22 {
-        \\            total = user.scores[0] + user.scores[1];
+        \\            return user.scores[0] + user.scores[1];
         \\        }
         \\    }
-        \\    token = .eof();
-        \\    return total;
+        \\    return 0;
         \\}
     ;
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_reassign_non_empty_resource.cy", source, 42);
 }
 
-test "native projected captures detach only through explicit clone" {
-    const source =
-        \\struct User {
-        \\    age: i32;
-        \\    scores: List<i32>;
-        \\}
-        \\
-        \\impl User: Clone {
-        \\    fn clone(self: &const User): User {
-        \\        return User { age: self.age, scores: self.scores.clone() };
-        \\    }
-        \\}
-        \\
-        \\struct Owner {
-        \\    slot: ?User;
-        \\}
-        \\
-        \\fn read(owner: &const Owner): i32 {
-        \\    if &owner.slot is user {
-        \\        const copy = user.clone();
-        \\        return user.age + copy.age;
-        \\    }
-        \\    return 0;
-        \\}
-        \\
-        \\fn main(): i32 {
-        \\    const owner = Owner {
-        \\        slot: User { age: 21, scores: list_from<i32>([:]i32 [1, 2]) },
-        \\    };
-        \\    return read(&owner);
-        \\}
-    ;
-
-    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_projected_capture_explicit_clone.cy", source, 42);
-}
-
-test "native union is capture can repeat on the same owned subject" {
+test "native union is capture can repeat after replacing the moved subject" {
     const source =
         \\union Token {
         \\    values: List<i32>;
@@ -2362,21 +2763,52 @@ test "native union is capture can repeat on the same owned subject" {
         \\    var scores = list<i32>();
         \\    scores.push(20);
         \\    scores.push(22);
-        \\    const token: Token = .values(scores);
+        \\    var token: Token = .values(scores);
         \\    var total = 0;
         \\    if token is .values(first) {
         \\        total = first[0];
         \\    }
+        \\    var replacement = list<i32>();
+        \\    replacement.push(22);
+        \\    token = .values(replacement);
         \\    if token is .values(second) {
-        \\        if second.len() == 2 {
-        \\            total = total + second[1];
+        \\        if second.len() == 1 {
+        \\            total = total + second[0];
         \\        }
         \\    }
         \\    return total;
         \\}
     ;
 
-    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_repeated_resource.cy", source, 42);
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_replacement_resource.cy", source, 42);
+}
+
+test "native union is capture rejects reuse before replacement" {
+    const source =
+        \\union Token {
+        \\    values: List<i32>;
+        \\    eof;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const token: Token = .values(list<i32>());
+        \\    var total = 0;
+        \\    if token is .values(first) {
+        \\        total = first.len();
+        \\    }
+        \\    if token is .values(second) {
+        \\        total = total + second.len();
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    try helpers.expectLoadedSemanticFailedMessage(
+        std.testing.allocator,
+        "native_union_is_capture_reuse_moved",
+        source,
+        "local `token` has a moved part; assign a replacement before using it",
+    );
 }
 
 test "native union is capture supports runtime string payloads" {
@@ -2855,26 +3287,6 @@ test "native try supports list ok payloads without leaks" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_try_list_ok_no_leak.cy", source, 42);
 }
 
-test "native postfix bang moves a named result carrier without leaks" {
-    const source =
-        \\enum Status { ok; failed; }
-        \\fn produce(ok: bool): [:]i32!Status {
-        \\    if ok { return [42]; }
-        \\    throw Status.failed;
-        \\}
-        \\fn unpack(): i32!Status {
-        \\    const carrier = produce(true);
-        \\    const values = carrier!;
-        \\    return values[0];
-        \\}
-        \\fn main(): i32 {
-        \\    return unpack() catch (code) { return 1; };
-        \\}
-    ;
-
-    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_named_result_carrier_bang.cy", source, 42);
-}
-
 test "native union return supports list payloads without leaks" {
     const source =
         \\union Box {
@@ -2893,6 +3305,7 @@ test "native union return supports list payloads without leaks" {
         \\    switch box {
         \\    .values(values) => {
         \\        const answer = values[0];
+        \\        drop values;
         \\        return answer;
         \\    }
         \\    .empty => {

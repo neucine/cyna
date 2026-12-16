@@ -327,10 +327,10 @@ fn emitDescriptorHelperBody(
             if (is_copy) {
                 try writer.print("  %src_val = load {s}, ptr %src\n", .{optional_llvm});
                 try writer.print("  %src_tag_raw = extractvalue {s} %src_val, 0\n", .{optional_llvm});
-                try writer.writeAll("  %src_tag = icmp ne i8 %src_tag_raw, 0\n");
+                try writer.writeAll("  %src_tag = icmp eq i8 %src_tag_raw, 1\n");
                 try writer.writeAll("  br i1 %src_tag, label %copy_some, label %copy_none\n");
                 try writer.writeAll("copy_none:\n");
-                try writer.print("  store {s} %src_val, ptr %dst\n", .{optional_llvm});
+                try writer.print("  store {s} zeroinitializer, ptr %dst\n", .{optional_llvm});
                 try writer.writeAll("  br label %copy_cont\n");
                 try writer.writeAll("copy_some:\n");
                 try writer.print("  %dst_payload = getelementptr inbounds {s}, ptr %dst, i32 0, i32 1\n", .{optional_llvm});
@@ -345,7 +345,7 @@ fn emitDescriptorHelperBody(
             } else {
                 try writer.print("  %opt_val = load {s}, ptr %value\n", .{optional_llvm});
                 try writer.print("  %opt_tag_raw = extractvalue {s} %opt_val, 0\n", .{optional_llvm});
-                try writer.writeAll("  %opt_tag = icmp ne i8 %opt_tag_raw, 0\n");
+                try writer.writeAll("  %opt_tag = icmp eq i8 %opt_tag_raw, 1\n");
                 try writer.writeAll("  br i1 %opt_tag, label %drop_some, label %drop_cont\n");
                 try writer.writeAll("drop_some:\n");
                 try writer.print("  %payload_ptr = getelementptr inbounds {s}, ptr %value, i32 0, i32 1\n", .{optional_llvm});
@@ -382,8 +382,13 @@ fn emitDescriptorHelperBody(
                 try writer.print("  store {s} zeroinitializer, ptr %dst\n", .{result_llvm});
                 try writer.print("  %src_val = load {s}, ptr %src\n", .{result_llvm});
                 try writer.print("  %src_tag_raw = extractvalue {s} %src_val, 0\n", .{result_llvm});
+                try writer.print("  %dst_tag_slot = getelementptr inbounds {s}, ptr %dst, i32 0, i32 0\n", .{result_llvm});
+                try writer.writeAll("  store i8 %src_tag_raw, ptr %dst_tag_slot\n");
                 try writer.writeAll("  %src_is_ok = icmp eq i8 %src_tag_raw, 0\n");
-                try writer.writeAll("  br i1 %src_is_ok, label %copy_ok, label %copy_err\n");
+                try writer.writeAll("  br i1 %src_is_ok, label %copy_ok, label %copy_not_ok\n");
+                try writer.writeAll("copy_not_ok:\n");
+                try writer.writeAll("  %src_is_err = icmp eq i8 %src_tag_raw, 1\n");
+                try writer.writeAll("  br i1 %src_is_err, label %copy_err, label %copy_cont\n");
                 try writer.writeAll("copy_ok:\n");
                 if (ok_desc) |payload_desc| {
                     try writer.print("  %dst_ok = getelementptr inbounds {s}, ptr %dst, i32 0, i32 1\n", .{result_llvm});
@@ -392,8 +397,6 @@ fn emitDescriptorHelperBody(
                     try writer.writeAll("  %copy_ok_fn = load ptr, ptr %copy_ok_slot\n");
                     try writer.print("  call void %copy_ok_fn(ptr %dst_ok, ptr %src_ok, ptr @{s})\n", .{payload_desc});
                 }
-                try writer.print("  %dst_tag = getelementptr inbounds {s}, ptr %dst, i32 0, i32 0\n", .{result_llvm});
-                try writer.writeAll("  store i8 0, ptr %dst_tag\n");
                 try writer.writeAll("  br label %copy_cont\n");
                 try writer.writeAll("copy_err:\n");
                 try writer.print("  %dst_err = getelementptr inbounds {s}, ptr %dst, i32 0, i32 2\n", .{result_llvm});
@@ -401,15 +404,16 @@ fn emitDescriptorHelperBody(
                 try writer.print("  %copy_err_slot = getelementptr inbounds {s}, ptr @{s}, i32 0, i32 {d}\n", .{ runtime_symbols.type_desc_llvm_type, err_desc, type_desc_copy_field_index });
                 try writer.writeAll("  %copy_err_fn = load ptr, ptr %copy_err_slot\n");
                 try writer.print("  call void %copy_err_fn(ptr %dst_err, ptr %src_err, ptr @{s})\n", .{err_desc});
-                try writer.print("  %dst_tag_err = getelementptr inbounds {s}, ptr %dst, i32 0, i32 0\n", .{result_llvm});
-                try writer.writeAll("  store i8 1, ptr %dst_tag_err\n");
                 try writer.writeAll("  br label %copy_cont\n");
                 try writer.writeAll("copy_cont:\n");
             } else {
                 try writer.print("  %result_val = load {s}, ptr %value\n", .{result_llvm});
                 try writer.print("  %result_tag_raw = extractvalue {s} %result_val, 0\n", .{result_llvm});
                 try writer.writeAll("  %result_is_ok = icmp eq i8 %result_tag_raw, 0\n");
-                try writer.writeAll("  br i1 %result_is_ok, label %drop_ok, label %drop_err\n");
+                try writer.writeAll("  br i1 %result_is_ok, label %drop_ok, label %drop_not_ok\n");
+                try writer.writeAll("drop_not_ok:\n");
+                try writer.writeAll("  %result_is_err = icmp eq i8 %result_tag_raw, 1\n");
+                try writer.writeAll("  br i1 %result_is_err, label %drop_err, label %drop_cont\n");
                 try writer.writeAll("drop_ok:\n");
                 if (ok_desc) |payload_desc| {
                     try writer.print("  %ok_payload = getelementptr inbounds {s}, ptr %value, i32 0, i32 1\n", .{result_llvm});

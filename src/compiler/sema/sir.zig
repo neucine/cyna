@@ -235,6 +235,41 @@ pub const CheckedPayloadCase = union(enum) {
     inline_error_union: struct { type_id: TypeId, ordinal: u32 },
 };
 
+pub const CaptureMode = enum {
+    copy,
+    move,
+    borrow,
+};
+
+pub const CaptureSource = enum {
+    borrow,
+    owned,
+    value,
+};
+
+/// How a pattern subject is reached. A projection or reference borrows its
+/// storage; an owned place or materialized temporary can hand off its payload.
+pub fn captureSourceForSubject(metadata: ExprMetadata, subject_is_reference: bool) CaptureSource {
+    if (subject_is_reference or metadata.non_owning_place_origin or metadata.semantics.projected_read) return .borrow;
+    return switch (metadata.semantics.category) {
+        .place => .owned,
+        .value => if (metadata.semantics.cleanup == .full_expression or metadata.semantics.cleanup == .transferred)
+            .owned
+        else
+            .value,
+    };
+}
+
+/// Owned payloads move out of an owned source. Plain and shared payloads keep
+/// their ordinary copy behavior, and borrowed sources always alias the place.
+pub fn captureModeFor(source: CaptureSource, payload_behavior: ValueBehavior) CaptureMode {
+    return switch (source) {
+        .borrow => .borrow,
+        .owned => if (payload_behavior == .owned) .move else .copy,
+        .value => .copy,
+    };
+}
+
 pub const CheckedCapturePath = struct {
     source: ?CheckedCaptureOrigin,
     active_case: CheckedPayloadCase,
@@ -248,7 +283,6 @@ pub const CheckedPlaceProjection = struct {
     step: union(enum) {
         field: struct { owner_decl_id: identity.DeclId, name: []const u8 },
         union_payload: struct { owner_decl_id: identity.DeclId, name: []const u8 },
-        payload: CheckedPayloadCase,
         index: CheckedIndex,
         range: CheckedRange,
     },
@@ -283,7 +317,6 @@ fn checkedStepsMayOverlap(left: @FieldType(CheckedPlaceProjection, "step"), righ
     return switch (left) {
         .field => |field| right == .field and field.owner_decl_id == right.field.owner_decl_id and std.mem.eql(u8, field.name, right.field.name),
         .union_payload => |field| right == .union_payload and field.owner_decl_id == right.union_payload.owner_decl_id and std.mem.eql(u8, field.name, right.union_payload.name),
-        .payload => |payload| right == .payload and std.meta.eql(payload, right.payload),
         .index => |index| switch (right) {
             .index => |other| index != .fixed or other != .fixed or index.fixed == other.fixed,
             .range => |range| rangeMayContainIndex(range, index),
@@ -1822,16 +1855,6 @@ pub const Module = struct {
                 {
                     return error.InvalidCaptureIdentity;
                 }
-                if ((if_stmt.capture_mode == .projected) != (if_stmt.capture_projected_place != null)) {
-                    return error.InvalidCaptureIdentity;
-                }
-                if (if_stmt.capture_projected_place) |projected| {
-                    const path = if_stmt.capture_path orelse return error.InvalidCaptureIdentity;
-                    const capture_type_id = if_stmt.capture_type_id orelse return error.InvalidCaptureIdentity;
-                    if (!captureProjectedPlaceMatches(path, projected, capture_type_id)) {
-                        return error.InvalidCaptureIdentity;
-                    }
-                }
                 if (if_stmt.capture_path) |path| {
                     if (path.source) |origin| {
                         if (if_stmt.capture_name == null or !self.captureOriginMatches(if_stmt.condition, origin)) return error.InvalidCaptureIdentity;
@@ -1901,16 +1924,6 @@ pub const Module = struct {
                 for (switch_stmt.cases) |case| {
                     if ((case.payload_name == null) != (case.payload_binding_id == null) or
                         (case.payload_name == null) != (case.payload_type_id == null)) return error.InvalidCaptureIdentity;
-                    if ((case.payload_mode == .projected) != (case.payload_projected_place != null)) {
-                        return error.InvalidCaptureIdentity;
-                    }
-                    if (case.payload_projected_place) |projected| {
-                        const path = case.payload_path orelse return error.InvalidCaptureIdentity;
-                        const payload_type_id = case.payload_type_id orelse return error.InvalidCaptureIdentity;
-                        if (!captureProjectedPlaceMatches(path, projected, payload_type_id)) {
-                            return error.InvalidCaptureIdentity;
-                        }
-                    }
                     if (case.payload_path) |path| {
                         if (path.source) |origin| {
                             if (case.payload_name == null or !self.captureOriginMatches(switch_stmt.value, origin)) return error.InvalidCaptureIdentity;
@@ -2114,7 +2127,7 @@ pub const Module = struct {
                     }
                     if (!root_in_scope) return error.InvalidBindingIdentity;
                     for (place.projections.?) |projection| switch (projection.step) {
-                        .field, .union_payload, .payload, .index => {},
+                        .field, .union_payload, .index => {},
                         else => return error.InvalidBindingIdentity,
                     };
                 } else if (local.projected_place != null) return error.InvalidBindingIdentity;
@@ -2368,25 +2381,6 @@ pub const Module = struct {
             },
             .temporary => |temporary_id| metadata.temporary_id == temporary_id,
         };
-    }
-
-    fn captureProjectedPlaceMatches(path: CheckedCapturePath, projected: CheckedPlacePath, captured_type_id: TypeId) bool {
-        if (!projected.non_owning) return false;
-        const source = switch (path.source orelse return false) {
-            .place => |place| place,
-            .temporary => return false,
-        };
-        if (!std.meta.eql(source.root, projected.root)) return false;
-        const source_steps = source.projections orelse &.{};
-        const projected_steps = projected.projections orelse return false;
-        if (projected_steps.len != source_steps.len + 1) return false;
-        for (source_steps, projected_steps[0..source_steps.len]) |expected, actual| {
-            if (!std.meta.eql(expected, actual)) return false;
-        }
-        const payload = projected_steps[source_steps.len];
-        return payload.step == .payload and
-            std.meta.eql(payload.step.payload, path.active_case) and
-            payload.result_type_id == captured_type_id;
     }
 
     fn captureSubjectHasIdentity(self: Module, expr: *const Expr) bool {
@@ -3884,10 +3878,6 @@ pub const Module = struct {
             if (entry.expr.* != .@"switch") continue;
             for (entry.expr.@"switch".cases) |case| {
                 try putBindingType(allocator, index, case.payload_binding_id, case.payload_type_id);
-                if (case.payload_binding_id) |binding_id| if (case.payload_projected_place) |place| {
-                    const slot = try index.places.getOrPut(allocator, binding_id);
-                    if (!slot.found_existing) slot.value_ptr.* = place;
-                };
                 try indexBindingFactsInStatements(allocator, index, case.body);
             }
             try indexBindingFactsInStatements(allocator, index, entry.expr.@"switch".else_body);
@@ -3930,7 +3920,6 @@ pub const Module = struct {
         for (self.expr_metadata) |entry| {
             if (entry.expr.* != .@"switch") continue;
             for (entry.expr.@"switch".cases) |case| {
-                if (case.payload_binding_id == binding_id) return case.payload_projected_place;
                 if (projectedPlaceInStatements(case.body, binding_id)) |place| return place;
             }
             if (projectedPlaceInStatements(entry.expr.@"switch".else_body, binding_id)) |place| return place;
@@ -3945,17 +3934,13 @@ fn projectedPlaceInStatements(statements: []const Stmt, binding_id: identity.Bin
         .using_alloc => |scope| if (projectedPlaceInStatements(scope.body, binding_id)) |place| return place,
         .unchecked, .selected_block => |body| if (projectedPlaceInStatements(body, binding_id)) |place| return place,
         .@"if" => |branch| {
-            if (branch.capture_binding_id == binding_id) return branch.capture_projected_place;
             if (projectedPlaceInStatements(branch.then_body, binding_id)) |place| return place;
             if (projectedPlaceInStatements(branch.else_body, binding_id)) |place| return place;
         },
         .@"while" => |loop| if (projectedPlaceInStatements(loop.body, binding_id)) |place| return place,
         .@"for" => |loop| if (projectedPlaceInStatements(loop.body, binding_id)) |place| return place,
         .@"switch" => |branch| {
-            for (branch.cases) |case| {
-                if (case.payload_binding_id == binding_id) return case.payload_projected_place;
-                if (projectedPlaceInStatements(case.body, binding_id)) |place| return place;
-            }
+            for (branch.cases) |case| if (projectedPlaceInStatements(case.body, binding_id)) |place| return place;
             if (projectedPlaceInStatements(branch.else_body, binding_id)) |place| return place;
         },
         else => {},
@@ -4026,10 +4011,6 @@ fn indexBindingFactsInStatements(
         .@"if" => |branch| {
             if (branch.capture_binding_id) |binding_id| {
                 try putBindingType(allocator, index, binding_id, branch.capture_type_id);
-                if (branch.capture_projected_place) |place| {
-                    const slot = try index.places.getOrPut(allocator, binding_id);
-                    if (!slot.found_existing) slot.value_ptr.* = place;
-                }
             }
             try indexBindingFactsInStatements(allocator, index, branch.then_body);
             try indexBindingFactsInStatements(allocator, index, branch.else_body);
@@ -4043,10 +4024,6 @@ fn indexBindingFactsInStatements(
             for (branch.cases) |case| {
                 if (case.payload_binding_id) |binding_id| {
                     try putBindingType(allocator, index, binding_id, case.payload_type_id);
-                    if (case.payload_projected_place) |place| {
-                        const slot = try index.places.getOrPut(allocator, binding_id);
-                        if (!slot.found_existing) slot.value_ptr.* = place;
-                    }
                 }
                 try indexBindingFactsInStatements(allocator, index, case.body);
             }
@@ -4525,6 +4502,8 @@ pub const Function = struct {
 pub const TryStmt = struct {
     expr: *Expr,
     site_line: u32,
+    capture_source: CaptureSource = .value,
+    payload_mode: CaptureMode = .copy,
 };
 
 pub const Stmt = union(enum) {
@@ -4736,15 +4715,11 @@ pub const If = struct {
     capture_binding_id: ?identity.BindingId = null,
     capture_type_id: ?TypeId = null,
     capture_path: ?CheckedCapturePath = null,
-    capture_mode: BindingMode = .owning,
-    capture_projected_place: ?CheckedPlacePath = null,
+    capture_mode: CaptureMode = .copy,
     then_body: []const Stmt,
     else_body: []const Stmt,
 
     pub fn deinit(self: If, allocator: std.mem.Allocator) void {
-        if (self.capture_projected_place) |place| {
-            if (place.projections) |projections| allocator.free(projections);
-        }
         self.condition.destroy(allocator);
         for (self.then_body) |stmt| stmt.deinit(allocator);
         allocator.free(self.then_body);
@@ -4817,9 +4792,6 @@ pub const Switch = struct {
     pub fn deinit(self: Switch, allocator: std.mem.Allocator) void {
         self.value.destroy(allocator);
         for (self.cases) |case| {
-            if (case.payload_projected_place) |place| {
-                if (place.projections) |projections| allocator.free(projections);
-            }
             for (case.body) |stmt| stmt.deinit(allocator);
             allocator.free(case.body);
             if (case.scalar_pattern) |pattern| switch (pattern) {
@@ -4842,8 +4814,7 @@ pub const SwitchCase = struct {
     payload_binding_id: ?identity.BindingId = null,
     payload_type_id: ?TypeId = null,
     payload_path: ?CheckedCapturePath = null,
-    payload_mode: BindingMode = .owning,
-    payload_projected_place: ?CheckedPlacePath = null,
+    payload_mode: CaptureMode = .copy,
     body: []const Stmt,
 };
 
@@ -5453,6 +5424,8 @@ pub const TryExpr = struct {
     result_ok_type_id: ?TypeId = null,
     result_err_type_id: ?TypeId = null,
     widen_ordinal: ?u32 = null,
+    capture_source: CaptureSource = .value,
+    payload_mode: CaptureMode = .copy,
 };
 
 pub const FailureDetailField = enum { available, origin, origin_file, site_count, omitted, message, site, site_file };

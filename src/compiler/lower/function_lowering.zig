@@ -3,8 +3,77 @@ const sir = @import("../sema/sir.zig");
 const identity = @import("../sema/identity.zig");
 const language_contracts = @import("../language_contracts.zig");
 const lir = @import("lir.zig");
+const place_lowering = @import("place_lowering.zig");
 const errors = @import("errors.zig");
 const LowerError = errors.Error;
+
+const CaptureSubject = struct {
+    value: lir.ValueId,
+    ty: lir.TypeId,
+    place: ?place_lowering.PlacePointer,
+};
+
+fn loadCaptureSnapshot(self: anytype, expr: *sir.Expr) LowerError!CaptureSubject {
+    var value = try self.lowerExpr(expr);
+    var ty = try @TypeOf(self.*).lowerExprType(self, expr);
+    switch (self.mb.types.items[ty]) {
+        .pointer => |pointee| switch (self.mb.types.items[pointee]) {
+            .optional, .result, .@"union" => {
+                ty = pointee;
+                value = try self.emit(.{ .load = value }, pointee);
+            },
+            else => {},
+        },
+        else => {},
+    }
+    return .{ .value = value, .ty = ty, .place = null };
+}
+
+fn lowerCaptureSubject(self: anytype, expr: *sir.Expr, mode: sir.CaptureMode) LowerError!CaptureSubject {
+    const needs_place = mode == .borrow or
+        (mode == .move and try @TypeOf(self.*).exprIsAddressableProjectionSource(self, expr));
+    if (needs_place) {
+        const place = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, expr);
+        switch (self.mb.types.items[place.ty]) {
+            .optional, .result, .@"union" => {},
+            else => return error.LowerInvariantViolation,
+        }
+        return .{
+            .value = try self.emit(.{ .load = place.ptr_value }, place.ty),
+            .ty = place.ty,
+            .place = place,
+        };
+    }
+    return loadCaptureSnapshot(self, expr);
+}
+
+fn consumeCaptureSubject(self: anytype, expr: *sir.Expr, subject: CaptureSubject, release_trace: bool) LowerError!void {
+    const consumed_tag: i64 = switch (self.mb.types.items[subject.ty]) {
+        .optional => lir.optional_consumed_tag,
+        .result => lir.result_consumed_tag,
+        .@"union" => lir.union_consumed_tag,
+        else => return error.LowerInvariantViolation,
+    };
+    if (release_trace and self.mb.types.items[subject.ty] == .result) {
+        try self.emitVoid(.{ .release_result_trace = subject.value });
+    }
+    const consumed = try self.emit(.{ .set_tag = .{
+        .value = subject.value,
+        .tag = consumed_tag,
+    } }, subject.ty);
+    if (subject.place) |place| {
+        try self.emitVoid(.{ .store = .{
+            .ptr = place.ptr_value,
+            .value = consumed,
+        } });
+        return;
+    }
+    if (try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, expr) and
+        try @TypeOf(self.*).typeNeedsDrop(self, subject.ty))
+    {
+        try @TypeOf(self.*).emitDropValue(self, consumed, subject.ty);
+    }
+}
 
 // Function and control-flow lowering interface.
 pub fn lowerFunction(self: anytype, sir_fn: sir.Function) LowerError!lir.Function {
@@ -336,7 +405,14 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
         .@"switch" => |switch_stmt| try lowerSwitchStmt(self, switch_stmt),
         .@"try" => |attempt| {
             const metadata = try self.mb.exprMetadata(attempt.expr);
-            _ = try lowerTryResultExpr(self, attempt.expr, metadata.try_widen_ordinal, attempt.site_line);
+            _ = try lowerTryResultExpr(
+                self,
+                attempt.expr,
+                metadata.try_widen_ordinal,
+                attempt.site_line,
+                attempt.capture_source,
+                attempt.payload_mode,
+            );
         },
         .@"defer" => |expr| {
             try self.defers.append(self.mb.allocator, expr);
@@ -446,34 +522,12 @@ pub fn lowerOptionalIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
         return;
     }
 
-    var opt_v: lir.ValueId = undefined;
-    var opt_ty: lir.TypeId = undefined;
-    var projected_source_ptr: ?lir.ValueId = null;
-    var projected_source_ty: ?lir.TypeId = null;
-    if (if_stmt.capture_mode == .projected) {
-        const source = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, if_stmt.condition);
-        if (self.mb.types.items[source.ty] != .optional) return error.LowerInvariantViolation;
-        opt_ty = source.ty;
-        opt_v = try self.emit(.{ .load = source.ptr_value }, source.ty);
-        projected_source_ptr = source.ptr_value;
-        projected_source_ty = source.ty;
-    } else {
-        opt_v = try self.lowerExpr(if_stmt.condition);
-        opt_ty = try @TypeOf(self.*).lowerExprType(self, if_stmt.condition);
-        // A borrowed optional subject arrives as a pointer to the optional storage.
-        // Read the snapshot once so tag and payload extraction see an aggregate.
-        switch (self.mb.types.items[opt_ty]) {
-            .pointer => |pointee| switch (self.mb.types.items[pointee]) {
-                .optional => {
-                    opt_ty = pointee;
-                    opt_v = try self.emit(.{ .load = opt_v }, pointee);
-                },
-                else => {},
-            },
-            else => {},
-        }
-    }
-    const drop_opt_value = if (projected_source_ptr == null and try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, if_stmt.condition) and try @TypeOf(self.*).typeNeedsDrop(self, opt_ty))
+    const subject = try lowerCaptureSubject(self, if_stmt.condition, if_stmt.capture_mode);
+    const opt_v = subject.value;
+    const opt_ty = subject.ty;
+    const drop_opt_value = if (if_stmt.capture_mode != .borrow and
+        try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, if_stmt.condition) and
+        try @TypeOf(self.*).typeNeedsDrop(self, opt_ty))
         opt_v
     else
         null;
@@ -488,26 +542,48 @@ pub fn lowerOptionalIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
     self.current_block = then_blk;
     if (then_is_some and if_stmt.capture_name != null) {
         const capture_ty = try self.mb.lowerCanonicalType(if_stmt.capture_type_id);
-        if (projected_source_ptr) |source_ptr| {
-            const active_case = (if_stmt.capture_path orelse return error.LowerInvariantViolation).active_case;
-            const payload_place = try @TypeOf(self.*).lowerPayloadPlacePointer(
-                self,
-                .{ .ptr_value = source_ptr, .ty = projected_source_ty orelse return error.LowerInvariantViolation },
-                active_case,
-                capture_ty,
-            );
-            try @TypeOf(self.*).lowerStmtListWithAliasedLocal(
-                self,
-                if_stmt.capture_name.?,
-                capture_ty,
-                payload_place.ptr_value,
-                if_stmt.then_body,
-            );
-        } else {
-            const payload_v = try self.emit(.{ .extract_payload = .{ .value = opt_v } }, capture_ty);
-            const moves_payload = (try @TypeOf(self.*).captureMatchSourceMovesPayload(self, if_stmt.condition)) or
-                (drop_opt_value != null and try @TypeOf(self.*).captureMatchSourceOwnsPayload(self, if_stmt.condition));
-            if (moves_payload) {
+        switch (if_stmt.capture_mode) {
+            .borrow => {
+                const active_case = (if_stmt.capture_path orelse return error.LowerInvariantViolation).active_case;
+                const payload_place = try @TypeOf(self.*).lowerPayloadPlacePointer(
+                    self,
+                    subject.place orelse return error.LowerInvariantViolation,
+                    active_case,
+                    capture_ty,
+                );
+                try @TypeOf(self.*).lowerStmtListWithAliasedLocal(
+                    self,
+                    if_stmt.capture_name.?,
+                    capture_ty,
+                    payload_place.ptr_value,
+                    if_stmt.then_body,
+                );
+            },
+            .copy => {
+                const payload_v = try self.emit(.{ .extract_payload = .{ .value = opt_v } }, capture_ty);
+                if (drop_opt_value) |owned_opt| {
+                    try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDrop(
+                        self,
+                        if_stmt.capture_name.?,
+                        capture_ty,
+                        payload_v,
+                        owned_opt,
+                        opt_ty,
+                        if_stmt.then_body,
+                    );
+                } else {
+                    try @TypeOf(self.*).lowerStmtListWithCapturedLocal(
+                        self,
+                        if_stmt.capture_name.?,
+                        capture_ty,
+                        payload_v,
+                        if_stmt.then_body,
+                    );
+                }
+            },
+            .move => {
+                const payload_v = try self.emit(.{ .extract_payload = .{ .value = opt_v } }, capture_ty);
+                try consumeCaptureSubject(self, if_stmt.condition, subject, false);
                 try @TypeOf(self.*).lowerStmtListWithMovedCapturedLocal(
                     self,
                     if_stmt.capture_name.?,
@@ -515,25 +591,7 @@ pub fn lowerOptionalIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
                     payload_v,
                     if_stmt.then_body,
                 );
-            } else if (drop_opt_value) |owned_opt| {
-                try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDrop(
-                    self,
-                    if_stmt.capture_name.?,
-                    capture_ty,
-                    payload_v,
-                    owned_opt,
-                    opt_ty,
-                    if_stmt.then_body,
-                );
-            } else {
-                try @TypeOf(self.*).lowerStmtListWithCapturedLocal(
-                    self,
-                    if_stmt.capture_name.?,
-                    capture_ty,
-                    payload_v,
-                    if_stmt.then_body,
-                );
-            }
+            },
         }
     } else {
         if (then_is_some) {
@@ -549,6 +607,9 @@ pub fn lowerOptionalIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
     }
 
     self.current_block = else_blk;
+    if (drop_opt_value) |owned_opt| {
+        try @TypeOf(self.*).emitDropValue(self, owned_opt, opt_ty);
+    }
     try lowerStmtList(self, if_stmt.else_body);
     const else_fell_through = self.currentBlock().terminator == .none;
     if (else_fell_through) {
@@ -569,25 +630,12 @@ pub fn lowerUnionIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
     const else_blk = try self.beginBlock("if_else");
     const cont_blk = try self.beginBlock("if_cont");
 
-    var union_v: lir.ValueId = undefined;
-    var union_ty: lir.TypeId = undefined;
-    var projected_source_ptr: ?lir.ValueId = null;
-    var projected_source_ty: ?lir.TypeId = null;
-    if (if_stmt.capture_mode == .projected) {
-        const source = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, if_stmt.condition);
-        switch (self.mb.types.items[source.ty]) {
-            .result, .@"union" => {},
-            else => return error.LowerInvariantViolation,
-        }
-        union_ty = source.ty;
-        union_v = try self.emit(.{ .load = source.ptr_value }, source.ty);
-        projected_source_ptr = source.ptr_value;
-        projected_source_ty = source.ty;
-    } else {
-        union_v = try self.lowerExpr(if_stmt.condition);
-        union_ty = try @TypeOf(self.*).lowerExprType(self, if_stmt.condition);
-    }
-    const drop_union_value = if (projected_source_ptr == null and try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, if_stmt.condition) and try @TypeOf(self.*).typeNeedsDrop(self, union_ty))
+    const subject = try lowerCaptureSubject(self, if_stmt.condition, if_stmt.capture_mode);
+    const union_v = subject.value;
+    const union_ty = subject.ty;
+    const drop_union_value = if (if_stmt.capture_mode != .borrow and
+        try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, if_stmt.condition) and
+        try @TypeOf(self.*).typeNeedsDrop(self, union_ty))
         union_v
     else
         null;
@@ -627,32 +675,60 @@ pub fn lowerUnionIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
             },
             else => return error.LowerInvariantViolation,
         } else try self.unionCasePayloadTypeResolved(if_stmt.union_decl_id, union_name, case_name);
-        if (projected_source_ptr) |source_ptr| {
-            const active_case = (if_stmt.capture_path orelse return error.LowerInvariantViolation).active_case;
-            const payload_place = try @TypeOf(self.*).lowerPayloadPlacePointer(
-                self,
-                .{ .ptr_value = source_ptr, .ty = projected_source_ty orelse return error.LowerInvariantViolation },
-                active_case,
-                capture_ty,
-            );
-            try @TypeOf(self.*).lowerStmtListWithAliasedLocal(
-                self,
-                if_stmt.capture_name.?,
-                capture_ty,
-                payload_place.ptr_value,
-                if_stmt.then_body,
-            );
-        } else {
-            const payload_v = if (result_case) |kind|
-                try emitExtractResultCaseValue(self, union_v, kind == .err, capture_ty)
-            else
-                try self.emit(.{ .extract_payload = .{
-                    .value = union_v,
-                    .union_tag = try self.unionCaseTagResolved(if_stmt.union_decl_id, union_name, case_name),
-                } }, capture_ty);
-            const moves_payload = (try @TypeOf(self.*).captureMatchSourceMovesPayload(self, if_stmt.condition)) or
-                (drop_union_value != null and try @TypeOf(self.*).captureMatchSourceOwnsPayload(self, if_stmt.condition));
-            if (moves_payload) {
+        switch (if_stmt.capture_mode) {
+            .borrow => {
+                const active_case = (if_stmt.capture_path orelse return error.LowerInvariantViolation).active_case;
+                const payload_place = try @TypeOf(self.*).lowerPayloadPlacePointer(
+                    self,
+                    subject.place orelse return error.LowerInvariantViolation,
+                    active_case,
+                    capture_ty,
+                );
+                try @TypeOf(self.*).lowerStmtListWithAliasedLocal(
+                    self,
+                    if_stmt.capture_name.?,
+                    capture_ty,
+                    payload_place.ptr_value,
+                    if_stmt.then_body,
+                );
+            },
+            .copy => {
+                const payload_v = if (result_case) |kind|
+                    try emitExtractResultCaseValue(self, union_v, kind == .err, capture_ty)
+                else
+                    try self.emit(.{ .extract_payload = .{
+                        .value = union_v,
+                        .union_tag = try self.unionCaseTagResolved(if_stmt.union_decl_id, union_name, case_name),
+                    } }, capture_ty);
+                if (drop_union_value) |owned_union| {
+                    try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDrop(
+                        self,
+                        if_stmt.capture_name.?,
+                        capture_ty,
+                        payload_v,
+                        owned_union,
+                        union_ty,
+                        if_stmt.then_body,
+                    );
+                } else {
+                    try @TypeOf(self.*).lowerStmtListWithCapturedLocal(
+                        self,
+                        if_stmt.capture_name.?,
+                        capture_ty,
+                        payload_v,
+                        if_stmt.then_body,
+                    );
+                }
+            },
+            .move => {
+                const payload_v = if (result_case) |kind|
+                    try emitExtractResultCaseValue(self, union_v, kind == .err, capture_ty)
+                else
+                    try self.emit(.{ .extract_payload = .{
+                        .value = union_v,
+                        .union_tag = try self.unionCaseTagResolved(if_stmt.union_decl_id, union_name, case_name),
+                    } }, capture_ty);
+                try consumeCaptureSubject(self, if_stmt.condition, subject, true);
                 try @TypeOf(self.*).lowerStmtListWithMovedCapturedLocal(
                     self,
                     if_stmt.capture_name.?,
@@ -660,25 +736,7 @@ pub fn lowerUnionIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
                     payload_v,
                     if_stmt.then_body,
                 );
-            } else if (drop_union_value) |owned_union| {
-                try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDrop(
-                    self,
-                    if_stmt.capture_name.?,
-                    capture_ty,
-                    payload_v,
-                    owned_union,
-                    union_ty,
-                    if_stmt.then_body,
-                );
-            } else {
-                try @TypeOf(self.*).lowerStmtListWithCapturedLocal(
-                    self,
-                    if_stmt.capture_name.?,
-                    capture_ty,
-                    payload_v,
-                    if_stmt.then_body,
-                );
-            }
+            },
         }
     } else {
         if (drop_union_value) |owned_union| {
@@ -692,6 +750,9 @@ pub fn lowerUnionIfStmt(self: anytype, if_stmt: sir.If) LowerError!void {
     }
 
     self.current_block = else_blk;
+    if (drop_union_value) |owned_union| {
+        try @TypeOf(self.*).emitDropValue(self, owned_union, union_ty);
+    }
     try lowerStmtList(self, if_stmt.else_body);
     const else_fell_through = self.currentBlock().terminator == .none;
     if (else_fell_through) {
@@ -958,10 +1019,10 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
         source_ptr,
         iterable_ty,
     );
-    try self.emitVoid(.{ .store = .{
-        .ptr = iter_local.ptr_value,
-        .value = iter_value,
-    } });
+    try @TypeOf(self.*).copyValueInto(self, iter_local.ptr_value, iter_value, iter_ty);
+    if (try @TypeOf(self.*).typeNeedsDrop(self, iter_ty)) {
+        try @TypeOf(self.*).emitDropValue(self, iter_value, iter_ty);
+    }
     self.markCleanupActive(iter_local);
 
     const cursor_ty = try self.mb.lowerCanonicalType(for_stmt.iterator_cursor_type_id);
@@ -1014,10 +1075,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
         iter_local.ptr_value,
         cursor_ty,
     );
-    try self.emitVoid(.{ .store = .{
-        .ptr = cursor_local.ptr_value,
-        .value = cursor_value,
-    } });
+    try @TypeOf(self.*).copyValueInto(self, cursor_local.ptr_value, cursor_value, cursor_ty);
     const item_value = if (item_use) |item_record|
         try emitIterableIndexHookCall(
             self,
@@ -1095,11 +1153,6 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
 
         self.current_block = cont_blk;
     }
-    if (try @TypeOf(self.*).typeNeedsDrop(self, iter_ty)) {
-        const final_iter = try self.emit(.{ .load = iter_local.ptr_value }, iter_ty);
-        try @TypeOf(self.*).emitDropValue(self, final_iter, iter_ty);
-    }
-    self.markCleanupInactive(iter_local);
 }
 
 fn iteratorCallArgument(self: anytype, storage_ptr: lir.ValueId, value_type: lir.TypeId, parameter_type: lir.TypeId) LowerError!lir.ValueId {
@@ -1366,32 +1419,20 @@ pub fn lowerEnumSwitchStmt(self: anytype, switch_stmt: sir.Switch, result: ?Swit
 }
 
 pub fn lowerTaggedSumSwitchStmt(self: anytype, switch_stmt: sir.Switch, result: ?SwitchResult) LowerError!void {
-    var has_projected_capture = false;
+    var subject_mode: sir.CaptureMode = .copy;
     for (switch_stmt.cases) |case| {
-        if (case.payload_mode == .projected) {
-            has_projected_capture = true;
+        if (case.payload_mode == .borrow) {
+            subject_mode = .borrow;
             break;
         }
+        if (case.payload_mode == .move) subject_mode = .move;
     }
-    var sum_v: lir.ValueId = undefined;
-    var sum_ty: lir.TypeId = undefined;
-    var projected_source_ptr: ?lir.ValueId = null;
-    var projected_source_ty: ?lir.TypeId = null;
-    if (has_projected_capture) {
-        const source = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, switch_stmt.value);
-        switch (self.mb.types.items[source.ty]) {
-            .result, .@"union" => {},
-            else => return error.LowerInvariantViolation,
-        }
-        sum_ty = source.ty;
-        sum_v = try self.emit(.{ .load = source.ptr_value }, source.ty);
-        projected_source_ptr = source.ptr_value;
-        projected_source_ty = source.ty;
-    } else {
-        sum_v = try self.lowerExpr(switch_stmt.value);
-        sum_ty = try @TypeOf(self.*).lowerExprType(self, switch_stmt.value);
-    }
-    const drop_sum_value = if (projected_source_ptr == null and try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, switch_stmt.value) and try @TypeOf(self.*).typeNeedsDrop(self, sum_ty))
+    const subject = try lowerCaptureSubject(self, switch_stmt.value, subject_mode);
+    const sum_v = subject.value;
+    const sum_ty = subject.ty;
+    const drop_sum_value = if (subject.place == null and subject_mode != .borrow and
+        try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, switch_stmt.value) and
+        try @TypeOf(self.*).typeNeedsDrop(self, sum_ty))
         sum_v
     else
         null;
@@ -1450,40 +1491,59 @@ pub fn lowerTaggedSumSwitchStmt(self: anytype, switch_stmt: sir.Switch, result: 
         defer _ = self.switch_stack.pop();
         if (is_catch_error) try self.catch_stack.append(self.mb.allocator, .{
             .carrier = sum_v,
+            .source_ty = sum_ty,
             .binding_id = case.payload_binding_id,
             .failure_binding_id = switch_stmt.failure_binding_id,
+            .source_place_ptr = if (subject.place) |place| place.ptr_value else null,
         });
         defer {
             if (is_catch_error) _ = self.catch_stack.pop();
         }
         if (case.payload_name) |payload_name| {
             const payload_ty = try sumCasePayloadType(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal);
-            if (case.payload_mode == .projected) {
-                const active_case = (case.payload_path orelse return error.LowerInvariantViolation).active_case;
-                const payload_place = try @TypeOf(self.*).lowerPayloadPlacePointer(
-                    self,
-                    .{ .ptr_value = projected_source_ptr orelse return error.LowerInvariantViolation, .ty = projected_source_ty orelse return error.LowerInvariantViolation },
-                    active_case,
-                    payload_ty,
-                );
-                try @TypeOf(self.*).lowerStmtListWithAliasedLocal(self, payload_name, payload_ty, payload_place.ptr_value, case.body);
-            } else {
-                const payload_v = try emitExtractSumCasePayload(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal, payload_ty);
-                const moves_payload = (try @TypeOf(self.*).captureMatchSourceMovesPayload(self, switch_stmt.value)) or
-                    (drop_sum_value != null and try @TypeOf(self.*).captureMatchSourceOwnsPayload(self, switch_stmt.value));
-                if (moves_payload) {
-                    try @TypeOf(self.*).lowerStmtListWithMovedCapturedLocal(self, payload_name, payload_ty, payload_v, case.body);
-                } else {
-                    try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDrop(
+            switch (case.payload_mode) {
+                .borrow => {
+                    const active_case = (case.payload_path orelse return error.LowerInvariantViolation).active_case;
+                    const payload_place = try @TypeOf(self.*).lowerPayloadPlacePointer(
                         self,
-                        payload_name,
+                        subject.place orelse return error.LowerInvariantViolation,
+                        active_case,
                         payload_ty,
-                        payload_v,
-                        drop_sum_value,
-                        sum_ty,
-                        case.body,
                     );
-                }
+                    try @TypeOf(self.*).lowerStmtListWithAliasedLocal(self, payload_name, payload_ty, payload_place.ptr_value, case.body);
+                },
+                .copy => {
+                    const payload_v = try emitExtractSumCasePayload(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal, payload_ty);
+                    if (drop_sum_value) |owned_sum| {
+                        const source_cleanup_index: ?*?usize = if (is_catch_error and self.catch_stack.items.len != 0)
+                            &self.catch_stack.items[self.catch_stack.items.len - 1].source_cleanup_index
+                        else
+                            null;
+                        try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDropTracked(
+                            self,
+                            payload_name,
+                            payload_ty,
+                            payload_v,
+                            owned_sum,
+                            sum_ty,
+                            source_cleanup_index,
+                            case.body,
+                        );
+                    } else {
+                        try @TypeOf(self.*).lowerStmtListWithCapturedLocal(
+                            self,
+                            payload_name,
+                            payload_ty,
+                            payload_v,
+                            case.body,
+                        );
+                    }
+                },
+                .move => {
+                    const payload_v = try emitExtractSumCasePayload(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal, payload_ty);
+                    try consumeCaptureSubject(self, switch_stmt.value, subject, !is_catch_error);
+                    try @TypeOf(self.*).lowerStmtListWithMovedCapturedLocal(self, payload_name, payload_ty, payload_v, case.body);
+                },
             }
         } else {
             if (drop_sum_value) |owned_sum| {
@@ -1815,14 +1875,48 @@ pub fn forIterableItem(
 }
 
 pub fn lowerTryExprFromNode(self: anytype, try_expr: sir.TryExpr) LowerError!lir.ValueId {
-    return lowerTryResultExpr(self, try_expr.expr, try_expr.widen_ordinal, try_expr.site_line);
+    return lowerTryExpr(self, try_expr);
 }
 
-pub fn lowerTryResultExpr(self: anytype, expr: *sir.Expr, widen_ordinal: ?u32, site_line: u32) LowerError!lir.ValueId {
+pub fn lowerTryExpr(self: anytype, try_expr: sir.TryExpr) LowerError!lir.ValueId {
+    return lowerTryResultExpr(
+        self,
+        try_expr.expr,
+        try_expr.widen_ordinal,
+        try_expr.site_line,
+        try_expr.capture_source,
+        try_expr.payload_mode,
+    );
+}
+
+fn consumeTrySource(self: anytype, expr: *sir.Expr, value: lir.ValueId, ty: lir.TypeId) LowerError!void {
+    const consumed = try self.emit(.{ .set_tag = .{
+        .value = value,
+        .tag = lir.result_consumed_tag,
+    } }, ty);
+    if (!(try @TypeOf(self.*).exprIsAddressableProjectionSource(self, expr))) return;
+    const place = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, expr);
+    if (!self.mb.typeIdsEqual(place.ty, ty)) return error.LowerInvariantViolation;
+    try self.emitVoid(.{ .store = .{
+        .ptr = place.ptr_value,
+        .value = consumed,
+    } });
+}
+
+pub fn lowerTryResultExpr(
+    self: anytype,
+    expr: *sir.Expr,
+    widen_ordinal: ?u32,
+    site_line: u32,
+    capture_source: sir.CaptureSource,
+    payload_mode: sir.CaptureMode,
+) LowerError!lir.ValueId {
     const result_ty = self.result_return_type orelse return error.LowerInvariantViolation;
     const source_type_id = (try self.mb.canonicalTypeNode((try self.mb.exprMetadata(expr)).type_id)).result.err;
     const result_v = try self.lowerExpr(expr);
     const lowered_result_ty = try @TypeOf(self.*).lowerExprType(self, expr);
+    const source_needs_drop = (try @TypeOf(self.*).captureMatchSourceNeedsDrop(self, expr)) and
+        (try @TypeOf(self.*).typeNeedsDrop(self, lowered_result_ty));
     const payload_ty = switch (self.mb.types.items[lowered_result_ty]) {
         .result => |decl| decl.ok,
         else => return error.LowerInvariantViolation,
@@ -1839,37 +1933,22 @@ pub fn lowerTryResultExpr(self: anytype, expr: *sir.Expr, widen_ordinal: ?u32, s
     } });
 
     self.current_block = ok_blk;
+    var payload_ptr: ?lir.ValueId = null;
     if (payload_ty == self.mb.void_type) {
-        try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
+        if (source_needs_drop) try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
         try self.endBlock(.{ .br = cont_blk });
     } else {
         const tmp_ptr = try self.emit(.{ .stack_alloc = payload_ty }, payload_ty);
+        payload_ptr = tmp_ptr;
         const payload_v = try emitExtractResultCaseValue(self, result_v, false, payload_ty);
-        // The successful value outlives the temporary result carrier.
-        const moves_payload = (try self.mb.exprMetadata(expr)).consumption.transfer != .copy;
-        if (moves_payload) {
+        if (payload_mode == .move) {
             try self.emitVoid(.{ .store = .{ .ptr = tmp_ptr, .value = payload_v } });
+            try consumeTrySource(self, expr, result_v, lowered_result_ty);
         } else {
             try @TypeOf(self.*).copyValueInto(self, tmp_ptr, payload_v, payload_ty);
-            try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
+            if (source_needs_drop) try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
         }
         try self.endBlock(.{ .br = cont_blk });
-
-        self.current_block = err_blk;
-        {
-            const err_ty = try resultErrTypeFromValue(self, result_v);
-            const err_v = try emitExtractResultCaseValue(self, result_v, true, err_ty);
-            const propagated_err = try widenTryError(self, result_ty, err_v, widen_ordinal, source_type_id);
-            const propagated = try lowerResultCaseValue(self, result_ty, .err, propagated_err, null, true, .{ .transfer = .{ .carrier = result_v, .append_site = site_line } });
-            try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
-            try @TypeOf(self.*).emitDefersFrom(self, 0, "return");
-            try @TypeOf(self.*).emitAutoDropsFrom(self, 0, "return");
-            try recordCatchExits(self, 0, null);
-            try self.endBlock(.{ .@"return" = propagated });
-        }
-
-        self.current_block = cont_blk;
-        return self.emit(.{ .load = tmp_ptr }, payload_ty);
     }
 
     self.current_block = err_blk;
@@ -1877,8 +1956,21 @@ pub fn lowerTryResultExpr(self: anytype, expr: *sir.Expr, widen_ordinal: ?u32, s
         const err_ty = try resultErrTypeFromValue(self, result_v);
         const err_v = try emitExtractResultCaseValue(self, result_v, true, err_ty);
         const propagated_err = try widenTryError(self, result_ty, err_v, widen_ordinal, source_type_id);
-        const propagated = try lowerResultCaseValue(self, result_ty, .err, propagated_err, null, true, .{ .transfer = .{ .carrier = result_v, .append_site = site_line } });
-        try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
+        const source_owned = capture_source == .owned;
+        const propagated = try lowerResultCaseValue(
+            self,
+            result_ty,
+            .err,
+            propagated_err,
+            null,
+            !source_owned,
+            .{ .transfer = .{ .carrier = result_v, .append_site = site_line } },
+        );
+        if (source_owned) {
+            try consumeTrySource(self, expr, result_v, lowered_result_ty);
+        } else if (source_needs_drop) {
+            try @TypeOf(self.*).emitDropValue(self, result_v, lowered_result_ty);
+        }
         try @TypeOf(self.*).emitDefersFrom(self, 0, "return");
         try @TypeOf(self.*).emitAutoDropsFrom(self, 0, "return");
         try recordCatchExits(self, 0, null);
@@ -1886,7 +1978,10 @@ pub fn lowerTryResultExpr(self: anytype, expr: *sir.Expr, widen_ordinal: ?u32, s
     }
 
     self.current_block = cont_blk;
-    return result_v;
+    return if (payload_ptr) |ptr|
+        self.emit(.{ .load = ptr }, payload_ty)
+    else
+        result_v;
 }
 
 fn widenTryError(self: anytype, result_ty: lir.TypeId, err_v: lir.ValueId, ordinal: ?u32, source_type_id: sir.TypeId) LowerError!lir.ValueId {
@@ -2010,7 +2105,21 @@ pub fn traceActionForResultCase(self: anytype, result_case: sir.ResultCase, case
                 i -= 1;
                 const scope = self.catch_stack.items[i];
                 if (scope.binding_id != null and scope.binding_id.? == binding_id) {
-                    return .{ .transfer = .{ .carrier = scope.carrier } };
+                    const matched = &self.catch_stack.items[i];
+                    if (matched.source_place_ptr) |place_ptr| {
+                        const consumed = try self.emit(.{ .set_tag = .{
+                            .value = matched.carrier,
+                            .tag = lir.result_consumed_tag,
+                        } }, matched.source_ty);
+                        try self.emitVoid(.{ .store = .{
+                            .ptr = place_ptr,
+                            .value = consumed,
+                        } });
+                    }
+                    if (matched.source_cleanup_index) |cleanup_index| {
+                        self.ownership.cleanup_entries.items[cleanup_index].consume_tag_before_drop = lir.result_consumed_tag;
+                    }
+                    return .{ .transfer = .{ .carrier = matched.carrier } };
                 }
             }
         }
