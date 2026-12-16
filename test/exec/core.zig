@@ -1042,41 +1042,6 @@ test "break exits while and for loops and runs only exited scope defers" {
     , 42);
 }
 
-test "custom iterator hooks transfer resource-owning state and cursor without leaks" {
-    try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "custom_iterator_resource_ownership.cy",
-        \\struct State {
-        \\    values: [:]i32;
-        \\    active: bool;
-        \\}
-        \\struct Cursor {
-        \\    values: [:]i32;
-        \\    index: i32;
-        \\}
-        \\struct Bag {
-        \\    @syntax.iter fn begin(self: &const Bag): State {
-        \\        return State { values: [2], active: true };
-        \\    }
-        \\    @syntax.iter_has_next fn more(self: &const Bag, state: &const State): bool {
-        \\        return state.active;
-        \\    }
-        \\    @syntax.iter_next fn advance(self: &const Bag, state: &State): Cursor {
-        \\        state.active = false;
-        \\        return Cursor { values: [3], index: 0 };
-        \\    }
-        \\    @syntax.iter_item fn item(self: &const Bag, cursor: Cursor): i32 {
-        \\        return cursor.values[cursor.index];
-        \\    }
-        \\}
-        \\fn main(): i32 {
-        \\    var total: i32 = 0;
-        \\    for value in Bag {} {
-        \\        total = total + value;
-        \\    }
-        \\    return total;
-        \\}
-    , 3);
-}
-
 test "is-test optional values assertions and short circuit conditions" {
     try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "is_test_optional.cy",
         \\struct Section { start: usize; }

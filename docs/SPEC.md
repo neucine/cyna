@@ -1481,30 +1481,32 @@ if user is u {
 }
 ```
 
-When a pattern tests an owned payload in stable storage, the capture is a
-read-only projected binding for the matching payload place in the branch. Its
-type remains the payload type, not a reference type. This rule applies to
-optional, named-union, type-union, inline-error-union and sparse-slot payloads,
-through `is` or `switch`, including a place reached through an existing
-read-only borrow. Writing `&` before the subject still gives the capture the
-payload type; it sets the access limit from the borrow and does not cause a
-payload copy.
+When an optional or union pattern captures a payload, the capture follows the
+ownership of the tested source:
 
-The owning root remains the only cleanup owner. A projected capture can be
-read, have fields or indexed elements read, and be passed to borrowed
-parameters or receiver methods under the ordinary access rules. It cannot be
-returned, stored as an owned value, passed to an owned parameter, or explicitly
-dropped. Moving or dropping the owner, replacing the captured field or sum
-case, detaching an overlapping slot, or mutating an overlapping place is
-rejected while the capture is live. Mutation of a provably disjoint sibling
-remains allowed. Use `.clone()` when an independent owned value is required,
-or `take` when the matching payload should be detached and moved.
+- Through a reference, an explicitly borrowed place (`&...`), or a projected
+  place read, the capture aliases the active payload place. It is read-only and
+  owns no cleanup. A projection such as `holder.slot` or `holder.token`
+  already supplies this alias; adding `&` is not required.
+- A plain or shared payload captured from owned storage uses its ordinary copy
+  or shared-value behavior. The source keeps its value.
+- An owned payload captured from owned storage moves into the capture. The
+  matching optional or union payload is consumed, the capture owns and cleans
+  up the payload, and duplicate cleanup of the consumed slot is suppressed.
+  Using the moved place is rejected until assignment replaces it or a parent
+  that contains it. A field-based moved state does not block disjoint siblings.
 
-Plain payloads keep their ordinary value-copy behavior, and shared payloads
-keep their ordinary shared-value copy behavior. When the tested expression is
-a temporary or an explicit `take`, the matching payload moves into the capture
-and the source's duplicate cleanup is suppressed. That capture owns the
-payload and can be used as an owned value.
+Moved state joins across continuing branches and loop iterations. Assigning to
+the moved path or a parent clears it. When the tested expression is a temporary
+or a transferred result payload, the matching payload transfers to the capture
+and duplicate cleanup is suppressed. Postfix `!` transfers an owned success or
+error payload, and a catch rethrow transfers the failure trace without
+duplicate release.
+
+`take` remains ordinary place detachment, independent of capture. It clears
+the selected optional place and returns an owned value; a later capture follows
+the rules above. Capture does not implicitly clone an owned payload; use
+`.clone()` when an independent duplicate is required.
 
 A failed test creates no capture binding and leaves the source unchanged.
 
@@ -1580,9 +1582,8 @@ that overlap its checked place path. Disjoint sibling fields and distinct
 constant indices remain mutable under ordinary place rules; dynamic indices
 conservatively overlap. `var` bindings, temporaries, packed fields, alias
 roots without a tracked borrow dependency, value-returning indexing hooks,
-`c union` fields do not acquire this rule. Pattern captures of stable owned
-payloads acquire projected mode under the Capture Rule above rather than
-copying their payload.
+`c union` fields do not acquire this rule. Projected pattern captures borrow
+under the capture rule above; they do not become declaration bindings.
 
 Other projected owned value reads in binding, assignment, return, or owned-value
 call-argument positions are rejected unless the program spells an explicit

@@ -1,8 +1,8 @@
 # Unions, Optionals, And Results
 
 This feature folder owns named unions, type unions, optionals,
-`Result`, payload narrowing, projection, switches, `try`, and related resource
-payload behavior.
+`Result`, payload narrowing, projection, switches, postfix `!`, and related
+resource payload behavior.
 
 Current files:
 

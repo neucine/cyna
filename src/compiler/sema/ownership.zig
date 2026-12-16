@@ -677,6 +677,162 @@ pub fn placeProjectionPathFromExpr(expr: *ast.Expr) PlaceProjectionPath {
     return .{ .has_root = true, .step_count = count, .source_step_count = count, .source_expr = expr };
 }
 
+fn movedProjectionStepsOverlap(a: PlaceProjectionStep, b: PlaceProjectionStep) bool {
+    return switch (a) {
+        .field => |a_field| switch (b) {
+            .field => |b_field| std.mem.eql(u8, a_field, b_field),
+            else => false,
+        },
+        .index => |a_index| switch (b) {
+            .index => |b_index| a_index == null or b_index == null or a_index.? == b_index.?,
+            .container => true,
+            else => false,
+        },
+        .container => switch (b) {
+            .index, .container => true,
+            else => false,
+        },
+    };
+}
+
+/// Whether a use path overlaps a moved place path. A moved parent invalidates
+/// every child, and a moved child invalidates use of the whole parent.
+pub fn movedPlaceOverlapsUse(moved: PlaceProjectionPath, use_path: PlaceProjectionPath) bool {
+    if (!moved.has_root or !use_path.has_root) return false;
+    if (moved.truncated or use_path.truncated) return true;
+    const shared_len = @min(moved.step_count, use_path.step_count);
+    var index: usize = 0;
+    while (index < shared_len) : (index += 1) {
+        if (!movedProjectionStepsOverlap(moved.stepAt(index), use_path.stepAt(index))) return false;
+    }
+    return true;
+}
+
+fn movedProjectionStepEqual(a: PlaceProjectionStep, b: PlaceProjectionStep) bool {
+    return switch (a) {
+        .field => |a_field| switch (b) {
+            .field => |b_field| std.mem.eql(u8, a_field, b_field),
+            else => false,
+        },
+        .index => |a_index| switch (b) {
+            .index => |b_index| a_index == b_index or (a_index != null and b_index != null and a_index.? == b_index.?),
+            else => false,
+        },
+        .container => b == .container,
+    };
+}
+
+pub fn placeProjectionPathsEqual(a: PlaceProjectionPath, b: PlaceProjectionPath) bool {
+    if (a.has_root != b.has_root or a.truncated != b.truncated or a.step_count != b.step_count) return false;
+    var i: usize = 0;
+    while (i < a.step_count) : (i += 1) {
+        if (!movedProjectionStepEqual(a.stepAt(i), b.stepAt(i))) return false;
+    }
+    return true;
+}
+
+/// Whether assigning through `target` replaces ownership of `moved`.
+pub fn placeAssignmentCoversPath(target: PlaceProjectionPath, moved: PlaceProjectionPath) bool {
+    if (!target.has_root or !moved.has_root) return false;
+    if (target.truncated) return true;
+    if (moved.truncated) return target.step_count == 0;
+    if (target.step_count > moved.step_count) return false;
+    var i: usize = 0;
+    while (i < target.step_count) : (i += 1) {
+        if (!movedProjectionStepsOverlap(target.stepAt(i), moved.stepAt(i))) return false;
+    }
+    return true;
+}
+
+pub fn clearAssignedMovedPlaces(local: anytype, target: PlaceProjectionPath) void {
+    if (!target.has_root) return;
+    if (target.step_count == 0 and !target.truncated) {
+        local.moved_place_count = 0;
+        local.moved_places_overflow = false;
+        return;
+    }
+    if (local.moved_places_overflow) return;
+    var i: usize = 0;
+    while (i < local.moved_place_count) {
+        if (placeAssignmentCoversPath(target, local.moved_places[i])) {
+            const last = local.moved_place_count - 1;
+            local.moved_places[i] = local.moved_places[last];
+            local.moved_place_count = last;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+pub fn markMovedPlace(local: anytype, moved: PlaceProjectionPath) void {
+    if (!moved.has_root) return;
+    if (moved.step_count == 0 and !moved.truncated) {
+        local.moved_place_count = 1;
+        local.moved_places[0] = moved;
+        local.moved_places_overflow = false;
+        return;
+    }
+    if (local.moved_places_overflow) return;
+    var i: usize = 0;
+    while (i < local.moved_place_count) : (i += 1) {
+        if (placeAssignmentCoversPath(local.moved_places[i], moved)) return;
+    }
+    i = 0;
+    while (i < local.moved_place_count) {
+        if (placeAssignmentCoversPath(moved, local.moved_places[i])) {
+            const last = local.moved_place_count - 1;
+            local.moved_places[i] = local.moved_places[last];
+            local.moved_place_count = last;
+        } else {
+            i += 1;
+        }
+    }
+    if (local.moved_place_count >= local.moved_places.len) {
+        local.moved_places_overflow = true;
+        return;
+    }
+    local.moved_places[local.moved_place_count] = moved;
+    local.moved_place_count += 1;
+}
+
+pub fn localMovedPlaceOverlapsUse(local: anytype, use_path: PlaceProjectionPath) bool {
+    if (local.moved_places_overflow) return true;
+    var i: usize = 0;
+    while (i < local.moved_place_count) : (i += 1) {
+        if (movedPlaceOverlapsUse(local.moved_places[i], use_path)) return true;
+    }
+    return false;
+}
+
+pub fn mergeMovedPlaces(out: anytype, left: anytype, right: anytype) void {
+    const overflow = left.moved_places_overflow or right.moved_places_overflow;
+    out.moved_place_count = 0;
+    out.moved_places_overflow = false;
+    var i: usize = 0;
+    while (i < left.moved_place_count) : (i += 1) markMovedPlace(out, left.moved_places[i]);
+    i = 0;
+    while (i < right.moved_place_count) : (i += 1) markMovedPlace(out, right.moved_places[i]);
+    out.moved_places_overflow = out.moved_places_overflow or overflow;
+}
+
+pub fn movedPlacesEqual(left: anytype, right: anytype) bool {
+    if (left.moved_places_overflow != right.moved_places_overflow or
+        left.moved_place_count != right.moved_place_count) return false;
+    var i: usize = 0;
+    while (i < left.moved_place_count) : (i += 1) {
+        var found = false;
+        var j: usize = 0;
+        while (j < right.moved_place_count) : (j += 1) {
+            if (placeProjectionPathsEqual(left.moved_places[i], right.moved_places[j])) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
 fn sourceProjectionStepCount(expr: *ast.Expr) ?usize {
     return switch (expr.*) {
         .name => 0,
@@ -1801,7 +1957,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     else
                         NormalizedBorrowRoots.localValue(root_name.text),
                     .projection = if (local.is_borrowed_capture and local.borrowed_place.hasBorrow())
-                        local.borrowed_place.projection
+                        PlaceProjectionPath.conservativeRoot()
                     else
                         projection,
                     .addressability = if (projection.step_count == 0) .root else .projected_candidate,
@@ -3887,7 +4043,6 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     .field => |field| projection.appendField(field.name),
                     .union_payload => |field| projection.appendField(field.name),
                     .index => |item_index| projection.appendIndex(if (item_index == .fixed) item_index.fixed else null),
-                    .payload => projection.appendContainer(),
                     .range => {
                         if (mode == .view and index + 1 == steps.len) continue;
                         projection.appendContainer();
@@ -4670,6 +4825,7 @@ pub fn localAbstractStateEqual(a: anytype, b: @TypeOf(a)) bool {
         if (!borrowedDependencyEqual(left.borrowed_place, right.borrowed_place)) return false;
         if (left.projection_origin != right.projection_origin) return false;
         if (left.is_unavailable != right.is_unavailable) return false;
+        if (!movedPlacesEqual(left, right)) return false;
         if (left.deferred_handoff_depth != right.deferred_handoff_depth) return false;
         if (left.is_scoped_alloc_value != right.is_scoped_alloc_value) return false;
         if (left.scoped_alloc_origin != right.scoped_alloc_origin) return false;

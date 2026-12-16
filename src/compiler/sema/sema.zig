@@ -106,6 +106,7 @@ const BodyOwner = body_owner.Owner(.{
     .provenanceOutlivesScope = provenanceOutlivesScope,
     .typeIsOwnedValue = OwnershipTypeAnalysis.canonicalTypeIsOwnedValue,
     .emitOwnershipDiagnostic = emitOwnershipDiagnostic,
+    .valueBehavior = valueBehavior,
     .checkedStoredBorrowDependency = checkedStoredBorrowDependency,
     .rejectIsolatedMutableGlobalAccess = rejectIsolatedMutableGlobalAccess,
     .TakeAstStep = TakeAstStep,
@@ -357,12 +358,14 @@ const WitnessSynthesis = protocols.witness_synthesis.Owner(.{
     .parseTypeWithSelf = parseTypeWithSelf,
     .makeTypedExprFromId = makeTypedExprFromId,
     .finalizeAndRecordExprSemantics = finalizeAndRecordExprSemantics,
+    .semanticExprMetadata = semanticExprMetadata,
     .recordGeneratedBindingRoot = recordGeneratedBindingRoot,
     .attachCheckedCallUse = attachCheckedCallUse,
     .recordExprSink = recordExprSink,
     .checkedCapturePath = checkedCapturePath,
     .checkedCaptureOrigin = checkedCaptureOrigin,
     .registeredOrGeneratedDeclId = registeredOrGeneratedDeclId,
+    .valueBehavior = valueBehavior,
 });
 
 const makeTypedExprFromIdWithProvenance = BodyOwner.makeTypedExprFromIdWithProvenance;
@@ -1454,6 +1457,10 @@ pub const LocalBinding = struct {
     deferred_handoff_depth: ?usize = null,
     deferred_handoff_at: ?lexer.Token = null,
     projection_origin: ?*ast.Expr = null,
+    capture_mode: sir.CaptureMode = .copy,
+    moved_place_count: u8 = 0,
+    moved_places: [8]ownership_owner.PlaceProjectionPath = undefined,
+    moved_places_overflow: bool = false,
     is_scoped_alloc_value: bool,
     scoped_alloc_origin: ?*ast.Expr = null,
     scope_depth: usize,

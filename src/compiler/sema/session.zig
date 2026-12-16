@@ -343,6 +343,7 @@ pub fn FunctionContext(comptime LocalBinding: type) type {
 
         active_locals: ?*std.ArrayListUnmanaged(LocalBinding) = null,
         active_switch_yield: ?*SwitchYieldContext = null,
+        suppress_partial_move_check_depth: usize = 0,
         unchecked_depth: usize = 0,
         scoped_alloc_depth: usize = 0,
         scoped_alloc_region_depth: ?usize = null,

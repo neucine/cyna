@@ -203,6 +203,8 @@ pub const Module = struct {
             .sparse_len,
             .sparse_capacity,
             .extract_tag,
+            .extract_raw_tag,
+            .release_result_trace,
             .string_len,
             .extract_slice_ptr,
             .extract_slice_len,
@@ -305,6 +307,7 @@ pub const Module = struct {
                     else => {},
                 }
             },
+            .set_tag => |value| try verifyValueRef(value_types, value.value),
         }
     }
 
@@ -860,6 +863,9 @@ pub const InstData = union(enum) {
     inline_asm: InlineAsm,
 
     extract_tag: ValueId,
+    extract_raw_tag: ValueId,
+    set_tag: SetTag,
+    release_result_trace: ValueId,
     extract_payload: ExtractPayload,
     extract_result: ExtractResult,
     trace_detail: TraceDetail,
@@ -1015,6 +1021,9 @@ pub const InstData = union(enum) {
                 try writer.writeAll(" }");
             },
             .extract_tag => |value| try writer.print("extract_tag %{}", .{value}),
+            .extract_raw_tag => |value| try writer.print("extract_raw_tag %{}", .{value}),
+            .set_tag => |value| try writer.print("set_tag %{}, {}", .{ value.value, value.tag }),
+            .release_result_trace => |value| try writer.print("release_result_trace %{}", .{value}),
             .extract_payload => |payload| {
                 try writer.print("extract_payload %{}", .{payload.value});
                 if (payload.union_tag) |tag| {
@@ -1240,6 +1249,24 @@ pub const MakeResult = struct {
     payload: ?ValueId,
     trace: TraceAction = .none,
 };
+
+pub const SetTag = struct {
+    value: ValueId,
+    tag: i64,
+};
+
+pub const optional_consumed_tag: i64 = 2;
+pub const result_consumed_tag: i64 = 2;
+pub const union_consumed_tag: i64 = -1;
+
+pub fn consumedTagForType(module: Module, ty: TypeId) i64 {
+    return switch (module.types[ty]) {
+        .optional => optional_consumed_tag,
+        .result => result_consumed_tag,
+        .@"union" => union_consumed_tag,
+        else => -1,
+    };
+}
 
 // Compiler-only record provenance. A transfer keeps the source record's sole
 // alias; append_site is set only for a propagating `!`.

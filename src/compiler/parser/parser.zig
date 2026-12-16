@@ -3757,7 +3757,9 @@ const Parser = struct {
     }
 
     fn parseUnary(self: *Parser) ParseError!*ast.Expr {
-        if (self.check(.identifier) and std.mem.eql(u8, self.peek().lexeme, "try")) {
+        if (self.check(.identifier) and std.mem.eql(u8, self.peek().lexeme, "try") and
+            startsUnambiguousTryOperand(self.peekAhead(1).tag))
+        {
             try self.diagnostic_context.emitToken(self.path, self.peek(), "prefix `try` is no longer supported; write `value!` after the fallible expression", .{});
             return ParseError.ParseFailed;
         }
@@ -5780,6 +5782,29 @@ const Parser = struct {
 fn isKeywordToken(tag: lexer.TokenTag) bool {
     return switch (tag) {
         .keyword_import, .keyword_module, .keyword_const, .keyword_var, .keyword_fn, .keyword_return, .keyword_unreachable, .keyword_if, .keyword_else, .keyword_while, .keyword_for, .keyword_continue, .keyword_break, .keyword_in, .keyword_switch, .keyword_case, .keyword_struct, .keyword_packed, .keyword_enum, .keyword_flags, .keyword_union, .keyword_protocol, .keyword_impl, .keyword_pub, .keyword_extern, .keyword_export, .keyword_test, .keyword_type, .keyword_comptime, .keyword_catch, .keyword_defer, .keyword_drop, .keyword_new, .keyword_unchecked, .keyword_using, .keyword_alloc, .keyword_scoped, .keyword_asm, .keyword_none, .keyword_is, .keyword_as, .keyword_and, .keyword_or, .keyword_not, .keyword_true, .keyword_false => true,
+        else => false,
+    };
+}
+
+fn startsUnambiguousTryOperand(tag: lexer.TokenTag) bool {
+    return switch (tag) {
+        .identifier,
+        .int_lit,
+        .float_lit,
+        .rune_lit,
+        .string_lit,
+        .interpolated_string_lit,
+        .keyword_switch,
+        .keyword_fn,
+        .keyword_true,
+        .keyword_false,
+        .keyword_none,
+        .keyword_new,
+        .keyword_asm,
+        .keyword_comptime,
+        .keyword_not,
+        .tilde,
+        => true,
         else => false,
     };
 }

@@ -357,6 +357,8 @@ fn instructionMayEmitCall(data: lir.InstData) bool {
         .float_cmp,
         .string_len,
         .extract_tag,
+        .extract_raw_tag,
+        .set_tag,
         .extract_payload,
         .extract_result,
         .extract_field,

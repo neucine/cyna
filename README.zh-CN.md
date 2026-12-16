@@ -31,6 +31,6 @@ cyna build examples/milestone_app.cy --emit-lir
 - 日常代码优先使用值和容器。需要指针时，`^T` 表示拥有所有权，`&T` 表示借用，`*T` 表示原始指针。
 - 需要执行不安全操作时，用 `unchecked` 明确标出边界。
 - 与 C 交互时，可以使用 `c struct`、`c union`、`c enum`、`extern c` 和 `export c`。
-- 函数可以用 `T!E` 表示可能失败，并用 `throw`、`try` 和 `catch` 处理失败。
+- 函数可以用 `T!E` 表示可能失败，并用 `throw`、后缀 `!` 和 `catch` 处理失败。
 
 想快速了解写法，可以先看[语法速查表](docs/CHEATSHEET.md)；遇到细节问题时再查[语言规范](docs/SPEC.md)。更多示例、限制和工具链说明见[英文 README](README.md)。有问题或建议，欢迎到 [GitHub Issues](https://github.com/neucine/cyna/issues) 交流。

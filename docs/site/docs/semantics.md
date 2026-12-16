@@ -1087,9 +1087,10 @@ if boxed is .payload {
 Its read is a borrowed projection; it carries no cleanup or ownership handoff.
 Overlapping mutation, detach, replacement, or owner movement is rejected while
 the binding is live. Owned sinks still reject it. This rule does not apply to
-`c union` fields, temporary roots, packed fields, or `var`. Pattern captures
-of stable owned payloads acquire the same projected mode under the Capture
-Rule below. Indexed owned storage follows the admission cases described above.
+`c union` fields, temporary roots, packed fields, or `var`. Indexed owned
+storage follows the admission cases described above. Projected pattern
+captures borrow under the Capture Rule below; they do not become declaration
+bindings.
 
 Outside this declaration rule, plain projected owned value access does not
 become an implicit borrow.
@@ -1106,42 +1107,38 @@ attempted projected handoff.
 
 ### Capture Rule
 
-Pattern matching narrows storage; it does not select an implicit copy. When an
-`is` or `switch` pattern tests an owned payload in stable storage, the capture
-is a read-only projected binding for the matching payload place in that branch.
-The binding has the payload's normal type and checked path, plus the active-case
-proof. It carries no cleanup responsibility.
+An `is` or `switch` payload capture follows the ownership of the tested source
+and the captured payload:
 
-This applies to optional, named-union, type-union, inline-error-union and
-sparse-slot payloads, whether the test is written with `if` or `switch`, and
-when the place is reached through an existing read-only borrow. Adding `&`
-before the subject keeps the payload type and limits access no more than the
-borrow. It does not create a copy or make an owned payload representable as a
-new owner.
+- A reference, an explicitly borrowed place, or a projected place read aliases
+  the active payload place. The capture is read-only and owns no cleanup. A
+  projected read such as `holder.slot` already supplies this alias; adding `&`
+  is not required.
+- A plain or shared payload captured from owned storage keeps its ordinary
+  copy or shared-value behavior. The source keeps its value.
+- An owned payload captured from owned storage moves into the capture. The
+  matching optional or union payload is consumed, the capture becomes its
+  owner, and duplicate cleanup of the consumed slot is suppressed.
 
-While a projected capture is live:
+The moved state is tracked per field and index. A branch join keeps a place
+moved when any continuing branch may have moved it, and a loop carries that
+state around its back edge. Other fields remain usable. Assigning a replacement
+to the moved place, or to a parent that contains it, clears the moved state.
+Until then, using the moved place is rejected.
 
-- reading it and reading its fields or indexed elements observes the existing
-  storage;
-- moving, returning, storing, dropping, or passing it to an owned parameter is
-  rejected;
-- moving or dropping its owner, replacing or detaching the captured place, or
-  mutating an overlapping place is rejected; and
-- mutation of a provably disjoint sibling remains allowed.
+When the tested expression is a temporary or a transferred result payload, the
+matching payload transfers into the capture and the source's duplicate cleanup
+is suppressed. Postfix `!` transfers an owned success or error payload out of
+its result. A catch rethrow likewise transfers the recorded failure trace, so
+catch cleanup does not release that trace again.
 
-Use `.clone()` when the type supports it and an independent owned value is
-needed. Use an applicable `take` when the operation should detach the payload.
-The capture itself never becomes an implicit detach or duplication operation.
+`take` is independent of pattern capture. It detaches the selected optional
+place and returns an ordinary owned value. A later capture of that value
+follows the rules above.
 
-Plain payloads retain ordinary value-copy behavior. Shared payloads retain
-ordinary shared-value copy behavior. When the tested expression is a
-temporary or an explicit `take`, the matching payload moves into the capture
-and the source's duplicate cleanup is suppressed. The capture then owns the
-payload and may be used as an owned value.
-
-A failed test creates no capture binding and does not change the subject. At a
-branch join, the capture ends with the branch scope while the source keeps its
-original lifetime and cleanup responsibility.
+Capture never duplicates an owned payload implicitly. Use `.clone()` when an
+independent duplicate is needed and the type supports it. A failed test creates
+no capture binding and does not change the source.
 
 ### Explicit Borrow Rule
 
