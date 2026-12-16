@@ -1801,7 +1801,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     else
                         NormalizedBorrowRoots.localValue(root_name.text),
                     .projection = if (local.is_borrowed_capture and local.borrowed_place.hasBorrow())
-                        PlaceProjectionPath.conservativeRoot()
+                        local.borrowed_place.projection
                     else
                         projection,
                     .addressability = if (projection.step_count == 0) .root else .projected_candidate,
@@ -3887,6 +3887,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     .field => |field| projection.appendField(field.name),
                     .union_payload => |field| projection.appendField(field.name),
                     .index => |item_index| projection.appendIndex(if (item_index == .fixed) item_index.fixed else null),
+                    .payload => projection.appendContainer(),
                     .range => {
                         if (mode == .view and index + 1 == steps.len) continue;
                         projection.appendContainer();

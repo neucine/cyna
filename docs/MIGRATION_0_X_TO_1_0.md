@@ -31,6 +31,31 @@ fn load(path: string): string!LoadError {
 The prefix form `try read_text(path)` no longer compiles. The postfix `!`
 keeps the error in the function's `T!E` result.
 
+## Make owned pattern captures explicit
+
+Matching an owned payload in live storage now names that storage instead of
+copying the payload into the capture. Reading the capture and passing it to a
+borrowed parameter or method work as before. Returning it, storing it as an
+owned value, dropping it, or changing the source while the capture is live is
+now rejected.
+
+Choose an explicit ownership operation:
+
+```cyna
+if holder.slot is payload {
+    values.push(payload.clone()); // independent owner
+}
+
+if take holder.slot is payload {
+    values.push(payload);         // detach and move
+}
+```
+
+Move or replace the source after the capture branch when the program only
+needs to read the payload first. Plain values, shared handles, captures from a
+temporary, and captures formed with `take` keep their previous ownership
+behavior.
+
 ## What the compiler reports
 
 The command line names the removed spelling and the replacement:

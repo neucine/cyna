@@ -619,6 +619,7 @@ pub const settlement = struct {
                 path = switch (projection.step) {
                     .field => |field| if (path.len == 0) field.name else try std.fmt.allocPrint(self.allocator, "{s}.{s}", .{ path, field.name }),
                     .union_payload => |field| if (path.len == 0) field.name else try std.fmt.allocPrint(self.allocator, "{s}.{s}", .{ path, field.name }),
+                    .payload => return null,
                     .index => |index| switch (index) {
                         .fixed => |value| try std.fmt.allocPrint(self.allocator, "{s}[{d}]", .{ path, value }),
                         .dynamic => return null,

@@ -2137,7 +2137,7 @@ test "native optional is capture supports resource payloads" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_is_capture_resource.cy", source, 42);
 }
 
-test "native optional is capture copies non-empty resource payloads" {
+test "native optional is capture projects non-empty resource payloads" {
     const source =
         \\struct User {
         \\    age: i32;
@@ -2284,7 +2284,7 @@ test "native union is capture supports resource payloads" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_resource.cy", source, 42);
 }
 
-test "native union is capture keeps an independent non-empty resource payload after subject reassignment" {
+test "native union is capture permits subject reassignment after the capture scope" {
     const source =
         \\struct User {
         \\    age: i32;
@@ -2301,17 +2301,54 @@ test "native union is capture keeps an independent non-empty resource payload af
         \\    scores.push(20);
         \\    scores.push(22);
         \\    var token: Token = .user(User { age: 42, scores: scores });
+        \\    var total = 0;
         \\    if token is .user(user) {
-        \\        token = .eof();
         \\        if user.scores.len() == 2 and user.scores[0] == 20 and user.scores[1] == 22 {
-        \\            return user.scores[0] + user.scores[1];
+        \\            total = user.scores[0] + user.scores[1];
         \\        }
         \\    }
-        \\    return 0;
+        \\    token = .eof();
+        \\    return total;
         \\}
     ;
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_is_capture_reassign_non_empty_resource.cy", source, 42);
+}
+
+test "native projected captures detach only through explicit clone" {
+    const source =
+        \\struct User {
+        \\    age: i32;
+        \\    scores: List<i32>;
+        \\}
+        \\
+        \\impl User: Clone {
+        \\    fn clone(self: &const User): User {
+        \\        return User { age: self.age, scores: self.scores.clone() };
+        \\    }
+        \\}
+        \\
+        \\struct Owner {
+        \\    slot: ?User;
+        \\}
+        \\
+        \\fn read(owner: &const Owner): i32 {
+        \\    if &owner.slot is user {
+        \\        const copy = user.clone();
+        \\        return user.age + copy.age;
+        \\    }
+        \\    return 0;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const owner = Owner {
+        \\        slot: User { age: 21, scores: list_from<i32>([:]i32 [1, 2]) },
+        \\    };
+        \\    return read(&owner);
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_projected_capture_explicit_clone.cy", source, 42);
 }
 
 test "native union is capture can repeat on the same owned subject" {
@@ -2818,6 +2855,26 @@ test "native try supports list ok payloads without leaks" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_try_list_ok_no_leak.cy", source, 42);
 }
 
+test "native postfix bang moves a named result carrier without leaks" {
+    const source =
+        \\enum Status { ok; failed; }
+        \\fn produce(ok: bool): [:]i32!Status {
+        \\    if ok { return [42]; }
+        \\    throw Status.failed;
+        \\}
+        \\fn unpack(): i32!Status {
+        \\    const carrier = produce(true);
+        \\    const values = carrier!;
+        \\    return values[0];
+        \\}
+        \\fn main(): i32 {
+        \\    return unpack() catch (code) { return 1; };
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_named_result_carrier_bang.cy", source, 42);
+}
+
 test "native union return supports list payloads without leaks" {
     const source =
         \\union Box {
@@ -2836,7 +2893,6 @@ test "native union return supports list payloads without leaks" {
         \\    switch box {
         \\    .values(values) => {
         \\        const answer = values[0];
-        \\        drop values;
         \\        return answer;
         \\    }
         \\    .empty => {

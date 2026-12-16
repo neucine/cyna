@@ -746,6 +746,49 @@ test "LIR lowers each generated iterator hook from its checked record" {
     copy.loop.generated_method_uses[1] = has_next;
 }
 
+test "LIR moves custom iterator state and cursor hook results without copying" {
+    const source =
+        \\struct State {
+        \\    values: [:]i32;
+        \\    active: bool;
+        \\}
+        \\struct Cursor {
+        \\    values: [:]i32;
+        \\    index: i32;
+        \\}
+        \\struct Bag {
+        \\    @syntax.iter fn begin(self: &const Bag): State {
+        \\        return State { values: [2], active: true };
+        \\    }
+        \\    @syntax.iter_has_next fn more(self: &const Bag, state: &const State): bool {
+        \\        return state.active;
+        \\    }
+        \\    @syntax.iter_next fn advance(self: &const Bag, state: &State): Cursor {
+        \\        state.active = false;
+        \\        return Cursor { values: [3], index: 0 };
+        \\    }
+        \\    @syntax.iter_item fn item(self: &const Bag, cursor: Cursor): i32 {
+        \\        return cursor.values[cursor.index];
+        \\    }
+        \\}
+        \\fn main(): i32 {
+        \\    var total: i32 = 0;
+        \\    for value in Bag {} {
+        \\        total = total + value;
+        \\    }
+        \\    return total;
+        \\}
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_custom_iter_resource.cy", source);
+    defer std.testing.allocator.free(text);
+    const main_at = std.mem.indexOf(u8, text, "fn main(") orelse return error.TestUnexpectedResult;
+    const main_end = std.mem.indexOfPos(u8, text, main_at + 1, "\nfn ") orelse text.len;
+    const main_body = text[main_at..main_end];
+    errdefer std.debug.print("Custom iterator main LIR:\n{s}\n", .{main_body});
+    try std.testing.expect(std.mem.indexOf(u8, main_body, "call cyna_copy_") == null);
+}
+
 const print_helper_source =
     \\fn report(count: i64): void {
     \\    println("checked");

@@ -1087,9 +1087,9 @@ if boxed is .payload {
 Its read is a borrowed projection; it carries no cleanup or ownership handoff.
 Overlapping mutation, detach, replacement, or owner movement is rejected while
 the binding is live. Owned sinks still reject it. This rule does not apply to
-`c union` fields, optional or switch capture bindings, temporary roots, packed
-fields, or `var`. Indexed owned storage follows the admission cases described
-above. Captured payload bindings keep their existing owning-mode behavior.
+`c union` fields, temporary roots, packed fields, or `var`. Pattern captures
+of stable owned payloads acquire the same projected mode under the Capture
+Rule below. Indexed owned storage follows the admission cases described above.
 
 Outside this declaration rule, plain projected owned value access does not
 become an implicit borrow.
@@ -1106,25 +1106,42 @@ attempted projected handoff.
 
 ### Capture Rule
 
-An `is` capture binding is an immutable owning snapshot scoped to the matching
-branch. Its value behavior follows the captured type:
+Pattern matching narrows storage; it does not select an implicit copy. When an
+`is` or `switch` pattern tests an owned payload in stable storage, the capture
+is a read-only projected binding for the matching payload place in that branch.
+The binding has the payload's normal type and checked path, plus the active-case
+proof. It carries no cleanup responsibility.
 
-- a plain payload is copied by value;
-- a shared payload uses its shared-value copy behavior;
-- an owned payload is copied to an independent owner, including owned
-  containers and their backing storage.
+This applies to optional, named-union, type-union, inline-error-union and
+sparse-slot payloads, whether the test is written with `if` or `switch`, and
+when the place is reached through an existing read-only borrow. Adding `&`
+before the subject keeps the payload type and limits access no more than the
+borrow. It does not create a copy or make an owned payload representable as a
+new owner.
 
-The tested subject is not moved or detached by a successful capture. Its root
-and through-root owned fields remain available under the ordinary ownership
-rules, and the subject cleans up independently from the capture. A failed test
-creates no capture binding and does not change the subject. At a branch join,
-the capture ends with the branch scope while the source keeps its original
-lifetime.
+While a projected capture is live:
 
-When the tested expression is a temporary, the matching payload may be
-transferred into the capture and the temporary's duplicate cleanup suppressed.
-Capture is owning-mode syntax, not borrow formation. Use `&` where an explicit
-borrow is accepted.
+- reading it and reading its fields or indexed elements observes the existing
+  storage;
+- moving, returning, storing, dropping, or passing it to an owned parameter is
+  rejected;
+- moving or dropping its owner, replacing or detaching the captured place, or
+  mutating an overlapping place is rejected; and
+- mutation of a provably disjoint sibling remains allowed.
+
+Use `.clone()` when the type supports it and an independent owned value is
+needed. Use an applicable `take` when the operation should detach the payload.
+The capture itself never becomes an implicit detach or duplication operation.
+
+Plain payloads retain ordinary value-copy behavior. Shared payloads retain
+ordinary shared-value copy behavior. When the tested expression is a
+temporary or an explicit `take`, the matching payload moves into the capture
+and the source's duplicate cleanup is suppressed. The capture then owns the
+payload and may be used as an owned value.
+
+A failed test creates no capture binding and does not change the subject. At a
+branch join, the capture ends with the branch scope while the source keeps its
+original lifetime and cleanup responsibility.
 
 ### Explicit Borrow Rule
 

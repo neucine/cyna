@@ -553,7 +553,7 @@ test "task group optional captures allow explicit library protocol" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_optional_capture_settled", source);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_optional_capture_settled", source, "cannot consume concurrency handle through a projected place");
     const nested =
         \\import { TaskGroup } from std.thread;
         \\struct Holder { group: TaskGroup; }
@@ -571,7 +571,7 @@ test "task group optional captures allow explicit library protocol" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_nested_optional_capture_settled", nested_optional);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_nested_optional_capture_settled", nested_optional, "cannot consume concurrency handle through a projected place");
     const indexed =
         \\import { TaskGroup } from std.thread;
         \\fn settle(value: ?[2]TaskGroup): void {
@@ -598,7 +598,7 @@ test "task group union captures allow explicit library protocol" {
     try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_abandoned", abandoned);
     const settled = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, "fn settle(value: Choice): void { if value is .active(group) { group.finish(); } } fn main(): i32 { return 0; }" });
     defer std.testing.allocator.free(settled);
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_settled", settled);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_settled", settled, "cannot consume concurrency handle through a projected place");
     const alternatives =
         \\import { TaskGroup } from std.thread;
         \\union Choice { left: TaskGroup; right: TaskGroup; empty; }
@@ -608,17 +608,17 @@ test "task group union captures allow explicit library protocol" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_alternatives_settled", alternatives);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_alternatives_settled", alternatives, "cannot consume concurrency handle through a projected place");
     const partial =
         \\import { TaskGroup } from std.thread;
         \\union Choice { left: TaskGroup; right: TaskGroup; empty; }
         \\fn abandon(value: Choice): void { if value is .left(left) { left.finish(); } }
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_alternative_unsettled", partial);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_alternative_unsettled", partial, "cannot consume concurrency handle through a projected place");
     const switched = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, "fn settle(value: Choice): void { switch value { .active(group) => { group.finish(); } .empty => {} } } fn main(): i32 { return 0; }" });
     defer std.testing.allocator.free(switched);
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_switch_settled", switched);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_switch_settled", switched, "cannot consume concurrency handle through a projected place");
     const switched_alternatives =
         \\import { TaskGroup } from std.thread;
         \\union Choice { left: TaskGroup; right: TaskGroup; empty; }
@@ -631,7 +631,7 @@ test "task group union captures allow explicit library protocol" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_switch_alternatives", switched_alternatives);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_union_switch_alternatives", switched_alternatives, "cannot consume concurrency handle through a projected place");
     const temporary = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, "fn wrap(group: TaskGroup): Choice { return .active(group); } fn settle(group: TaskGroup): void { if wrap(group) is .active(item) { item.finish(); } } fn main(): i32 { return 0; }" });
     defer std.testing.allocator.free(temporary);
     try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_union_temporary_capture_settled", temporary);
@@ -878,7 +878,7 @@ test "task group nested union handoff allows explicit protocol" {
         \\}
         \\fn main(): i32 { return 0; }
     ;
-    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "group_nested_carrier_settled", source);
+    try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "group_nested_carrier_settled", source, "cannot consume concurrency handle through a projected place");
 }
 
 test "task group struct value may leave without terminal call" {

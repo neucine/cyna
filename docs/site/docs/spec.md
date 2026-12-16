@@ -1485,19 +1485,32 @@ if user is u {
 }
 ```
 
-The capture binding is an owning snapshot for the branch. Scalars and shared
-values use their ordinary copy behavior. An owned payload is copied into an
-independent value, including owned containers and their backing storage. A
-successful capture does not move, detach, or invalidate the original subject.
-The source keeps its own value and cleanup; the capture cleans up when its
-branch scope ends. A failed test creates no capture binding and leaves the
-source unchanged. Repeated captures of the same subject therefore make
-independent snapshots.
+When a pattern tests an owned payload in stable storage, the capture is a
+read-only projected binding for the matching payload place in the branch. Its
+type remains the payload type, not a reference type. This rule applies to
+optional, named-union, type-union, inline-error-union and sparse-slot payloads,
+through `is` or `switch`, including a place reached through an existing
+read-only borrow. Writing `&` before the subject still gives the capture the
+payload type; it sets the access limit from the borrow and does not cause a
+payload copy.
 
-If the tested expression is a temporary, the successful payload may be handed
-to the capture instead of copied, and the temporary's duplicate cleanup is
-suppressed. Capture syntax does not create a borrow. Use an explicit borrow
-such as `&value` where the intended operation accepts a borrowed value.
+The owning root remains the only cleanup owner. A projected capture can be
+read, have fields or indexed elements read, and be passed to borrowed
+parameters or receiver methods under the ordinary access rules. It cannot be
+returned, stored as an owned value, passed to an owned parameter, or explicitly
+dropped. Moving or dropping the owner, replacing the captured field or sum
+case, detaching an overlapping slot, or mutating an overlapping place is
+rejected while the capture is live. Mutation of a provably disjoint sibling
+remains allowed. Use `.clone()` when an independent owned value is required,
+or `take` when the matching payload should be detached and moved.
+
+Plain payloads keep their ordinary value-copy behavior, and shared payloads
+keep their ordinary shared-value copy behavior. When the tested expression is
+a temporary or an explicit `take`, the matching payload moves into the capture
+and the source's duplicate cleanup is suppressed. That capture owns the
+payload and can be used as an owned value.
+
+A failed test creates no capture binding and leaves the source unchanged.
 
 For type unions, checked projection uses `as`:
 
@@ -1571,8 +1584,9 @@ that overlap its checked place path. Disjoint sibling fields and distinct
 constant indices remain mutable under ordinary place rules; dynamic indices
 conservatively overlap. `var` bindings, temporaries, packed fields, alias
 roots without a tracked borrow dependency, value-returning indexing hooks,
-`c union` fields, and optional or switch capture bindings do not acquire this
-rule. Captured payload bindings keep their existing owning-mode behavior.
+`c union` fields do not acquire this rule. Pattern captures of stable owned
+payloads acquire projected mode under the Capture Rule above rather than
+copying their payload.
 
 Other projected owned value reads in binding, assignment, return, or owned-value
 call-argument positions are rejected unless the program spells an explicit
