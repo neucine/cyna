@@ -7,8 +7,8 @@ const queue_version: i32 = 1;
 var launches: i32 = 0;
 
 fn push_task(tasks: &List<Task>, maybe_task: ?Task): void ! WorkflowError {
-    const primary = maybe_task;
-    if primary is task {
+    var primary = maybe_task;
+    if take primary is task {
         tasks.push(task);
         return;
     }
@@ -22,18 +22,15 @@ fn build(): i32 ! WorkflowError {
     var tasks: List<Task> = list<Task>();
     push_task(&tasks, take slots[0])!;
 
-    const second = take slots[1];
-    if second is task {
+    if take slots[1] is task {
         tasks.push(task);
     }
 
-    const third = take slots[3];
-    if third is task {
+    if take slots[3] is task {
         tasks.push(task);
     }
 
-    const fourth = take slots[4];
-    if fourth is task {
+    if take slots[4] is task {
         tasks.push(task);
     }
 

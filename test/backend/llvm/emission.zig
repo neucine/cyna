@@ -2058,7 +2058,7 @@ test "LLVM emits mixed index and field Array optional resource take path" {
     try std.testing.expect(std.mem.indexOf(u8, text, "define void @cyna_drop_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call ptr @cyna_dense_new(ptr @cyna_desc_") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "insertvalue { ptr, i64, i64 } undef, ptr null, 0") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_copy_") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_copy_") == null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_drop_") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "extractvalue { i8, { i32, { { ptr, i64, i64 }, i64 } } }") != null);
 }

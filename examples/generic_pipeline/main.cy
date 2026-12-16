@@ -11,20 +11,17 @@ fn build(): i32 ! PipelineError {
     var slots = seed_items();
     var items: List<WorkItem> = list<WorkItem>();
 
-    const first = take slots[0];
-    if first is item {
+    if take slots[0] is item {
         append<WorkItem>(&items, item);
     } else {
         throw PipelineError.missing_seed;
     }
 
-    const second = take slots[1];
-    if second is item {
+    if take slots[1] is item {
         append<WorkItem>(&items, item);
     }
 
-    const third = take slots[3];
-    if third is item {
+    if take slots[3] is item {
         append<WorkItem>(&items, item);
     }
 

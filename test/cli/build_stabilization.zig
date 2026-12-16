@@ -92,7 +92,7 @@ test "stabilization Debug CLI honors deferred TaskGroup settlement" {
     try helpers.expectStderrNotContains(result.stderr, "leaked");
 }
 
-test "stabilization Debug CLI honors optional TaskGroup capture settlement" {
+test "stabilization Debug CLI rejects optional TaskGroup capture settlement" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, ".");
@@ -103,32 +103,29 @@ test "stabilization Debug CLI honors optional TaskGroup capture settlement" {
     const result = try support.runCommand(&.{ "zig", "build", "run", "-Doptimize=debug", "--", "check", source_path });
     defer std.testing.allocator.free(result.stdout);
     defer std.testing.allocator.free(result.stderr);
-    try std.testing.expectEqual(@as(u8, 0), result.term.exited);
-    try helpers.expectStderrNotContains(result.stderr, "without finish() or cancel_and_wait()");
+    try std.testing.expect(result.term.exited != 0);
+    try helpers.expectStderrContains(result.stderr, "cannot consume concurrency handle through a projected place");
     try helpers.expectStderrNotContains(result.stderr, "leaked");
 }
 
-test "stabilization Debug CLI permits explicit union TaskGroup protocol" {
+test "stabilization Debug CLI rejects union TaskGroup capture settlement" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try compat.tmpDirRealpathAlloc(std.testing.allocator, &tmp, ".");
     defer std.testing.allocator.free(root);
     const source_path = try std.fs.path.join(std.testing.allocator, &.{ root, "main.cy" });
     defer std.testing.allocator.free(source_path);
-    const cases = [_][]const u8{
-        "fn abandon(value: Choice): void {}",
-        "fn settle(value: Choice): void { switch value { .active(group) => { group.finish(); } .empty => {} } }",
-    };
-    for (cases) |case| {
-        const source = try std.fmt.allocPrint(std.testing.allocator, "import {{ TaskGroup }} from std.thread; union Choice {{ active: TaskGroup; empty; }} {s} fn main(): i32 {{ return 0; }}", .{case});
-        defer std.testing.allocator.free(source);
-        try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
-        const result = try support.runCommand(&.{ "zig", "build", "run", "-Doptimize=debug", "--", "check", source_path });
-        defer std.testing.allocator.free(result.stdout);
-        defer std.testing.allocator.free(result.stderr);
-        try std.testing.expectEqual(@as(u8, 0), result.term.exited);
-        try helpers.expectStderrNotContains(result.stderr, "leaked");
-    }
+    const source =
+        "import { TaskGroup } from std.thread; union Choice { active: TaskGroup; empty; } " ++
+        "fn settle(value: Choice): void { switch value { .active(group) => { group.finish(); } .empty => {} } } " ++
+        "fn main(): i32 { return 0; }";
+    try compat.dirWriteFile(tmp.dir, .{ .sub_path = "main.cy", .data = source });
+    const result = try support.runCommand(&.{ "zig", "build", "run", "-Doptimize=debug", "--", "check", source_path });
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    try std.testing.expect(result.term.exited != 0);
+    try helpers.expectStderrContains(result.stderr, "cannot consume concurrency handle through a projected place");
+    try helpers.expectStderrNotContains(result.stderr, "leaked");
 }
 
 test "stabilization Debug CLI rejects indexed TaskGroup settlement" {

@@ -507,6 +507,10 @@ pub fn captureMatchSourceMovesPayload(self: anytype, expr: *sir.Expr) LowerError
     return (try self.mb.exprMetadata(expr)).consumption.transfer == .take;
 }
 
+pub fn captureMatchSourceOwnsPayload(self: anytype, expr: *sir.Expr) LowerError!bool {
+    return (try self.mb.exprMetadata(expr)).semantics.behavior == .owned;
+}
+
 pub fn captureMatchSourceNeedsDrop(self: anytype, expr: *sir.Expr) LowerError!bool {
     return valueSemanticsNeedsMatchSourceDrop((try self.mb.exprMetadata(expr)).semantics);
 }

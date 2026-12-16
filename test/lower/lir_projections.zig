@@ -16,6 +16,13 @@ const lowerModuleWithOptions = compiler.lower.lowerModuleWithOptions;
 
 const lir_support = @import("lir_support.zig");
 
+fn functionSection(text: []const u8, marker: []const u8) ![]const u8 {
+    const marker_at = std.mem.indexOf(u8, text, marker) orelse return error.MissingFunction;
+    const start = std.mem.lastIndexOf(u8, text[0..marker_at], "fn ") orelse return error.MissingFunction;
+    const end = std.mem.indexOfPos(u8, text, start + 3, "\nfn ") orelse text.len;
+    return text[start..end];
+}
+
 test "LIR projected locals reuse owner field storage and cleanup" {
     const source =
         \\struct Inner { items: [:]i32; }
@@ -38,6 +45,121 @@ test "LIR projected locals reuse owner field storage and cleanup" {
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, main_body, "  projected field\n"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, main_body, "  projected same\n"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, main_body, "  projected items\n"));
+}
+
+test "LIR projects stable optional and union captures without copying" {
+    const source =
+        \\struct Payload {
+        \\    values: List<i32>;
+        \\}
+        \\union Choice {
+        \\    payload: Payload;
+        \\    empty;
+        \\}
+        \\fn optional_capture(): i32 {
+        \\    var value: ?Payload = Payload { values: list_from<i32>([:]i32 [1, 2]) };
+        \\    if value is payload {
+        \\        return payload.values.len() as i32;
+        \\    }
+        \\    return 0;
+        \\}
+        \\fn union_capture(): i32 {
+        \\    var choice: Choice = .payload(Payload { values: list_from<i32>([:]i32 [1, 2]) });
+        \\    switch choice {
+        \\    .payload(payload) => { return payload.values.len() as i32; }
+        \\    .empty => { return 0; }
+        \\    }
+        \\}
+        \\fn main(): i32 { return optional_capture() + union_capture(); }
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_projected_capture_no_copy.cy", source);
+    defer std.testing.allocator.free(text);
+
+    const optional_body = try functionSection(text, "_optional_capture(");
+    try std.testing.expect(std.mem.indexOf(u8, optional_body, "call cyna_copy_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, optional_body, "auto_drop payload") == null);
+    try std.testing.expect(std.mem.indexOf(u8, optional_body, "field_ptr") != null);
+
+    const union_body = try functionSection(text, "_union_capture(");
+    try std.testing.expect(std.mem.indexOf(u8, union_body, "call cyna_copy_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, union_body, "auto_drop payload") == null);
+    try std.testing.expect(std.mem.indexOf(u8, union_body, "union_payload_ptr") != null);
+}
+
+test "LIR moves temporary capture payloads without copying" {
+    const source =
+        \\struct Payload {
+        \\    values: List<i32>;
+        \\}
+        \\union Choice {
+        \\    payload: Payload;
+        \\    empty;
+        \\}
+        \\fn make_optional(): ?Payload {
+        \\    return Payload { values: list_from<i32>([:]i32 [1, 2]) };
+        \\}
+        \\fn make_choice(): Choice {
+        \\    return .payload(Payload { values: list_from<i32>([:]i32 [1, 2]) });
+        \\}
+        \\fn temporary_optional(): i32 {
+        \\    if make_optional() is payload {
+        \\        return payload.values.len() as i32;
+        \\    }
+        \\    return 0;
+        \\}
+        \\fn temporary_switch(): i32 {
+        \\    switch make_choice() {
+        \\    .payload(payload) => { return payload.values.len() as i32; }
+        \\    .empty => { return 0; }
+        \\    }
+        \\}
+        \\fn main(): i32 { return temporary_optional() + temporary_switch(); }
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_temporary_capture_moves.cy", source);
+    defer std.testing.allocator.free(text);
+
+    const optional_body = try functionSection(text, "_temporary_optional(");
+    try std.testing.expect(std.mem.indexOf(u8, optional_body, "call cyna_copy_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, optional_body, "auto_drop payload") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, optional_body, "dense_drop"));
+
+    const switch_body = try functionSection(text, "_temporary_switch(");
+    try std.testing.expect(std.mem.indexOf(u8, switch_body, "call cyna_copy_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, switch_body, "auto_drop payload") != null);
+}
+
+test "LIR projects captures without adding owner cleanup on normal or early exits" {
+    const source =
+        \\struct Payload {
+        \\    values: List<i32>;
+        \\}
+        \\struct Owner {
+        \\    slot: ?Payload;
+        \\    sibling: i32;
+        \\}
+        \\fn inspect(early: bool): i32 {
+        \\    var owner = Owner {
+        \\        slot: Payload { values: list_from<i32>([:]i32 [1, 2]) },
+        \\        sibling: 42,
+        \\    };
+        \\    if owner.slot is payload {
+        \\        if early { return payload.values.len() as i32; }
+        \\    }
+        \\    return owner.sibling;
+        \\}
+        \\fn main(): i32 { return inspect(false); }
+    ;
+
+    const text = try lir_support.lowerLirText(std.testing.allocator, "lir_projected_capture_owner_cleanup.cy", source);
+    defer std.testing.allocator.free(text);
+
+    const body = try functionSection(text, "_inspect(");
+    try std.testing.expect(std.mem.indexOf(u8, body, "call cyna_copy_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "auto_drop payload") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "owner payload") == null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, body, "auto_drop owner"));
 }
 
 test "LIR field assignment writes only the projected field" {

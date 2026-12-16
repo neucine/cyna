@@ -248,20 +248,8 @@ pub fn lowerClosure(self: anytype, closure: sir.Closure) LowerError!lir.ValueId 
 }
 
 pub fn lowerClosureCapture(self: anytype, capture: sir.ClosureCapture) LowerError!lir.ValueId {
-    const env_local = try self.getLocal(capture.env_name);
-    const env_ptr = try self.emit(.{ .load = env_local.ptr_value }, env_local.ty);
-    const env_ty = try self.mb.lowerStructTypeById(capture.env_decl_id);
-    const env_decl = switch (self.mb.types.items[env_ty]) {
-        .@"struct" => |decl| decl,
-        else => return error.LowerInvariantViolation,
-    };
-    if (capture.field_index >= env_decl.fields.len) return error.LowerInvariantViolation;
-    const env_value = try self.emit(.{ .load = env_ptr }, env_ty);
-    const value = try self.emit(.{ .extract_field = .{
-        .value = env_value,
-        .field_index = capture.field_index,
-    } }, env_decl.fields[capture.field_index].ty);
-    return @TypeOf(self.*).captureAliasedValue(self, value, env_decl.fields[capture.field_index].ty);
+    const place = try @TypeOf(self.*).lowerClosureCapturePlacePointer(self, capture);
+    return @TypeOf(self.*).lowerBorrowedProjectionValueFromPlace(self, place);
 }
 
 pub fn lowerIndirectCall(self: anytype, call: sir.IndirectCall) LowerError!lir.ValueId {

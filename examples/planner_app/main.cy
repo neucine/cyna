@@ -11,15 +11,13 @@ fn build_day(): i32 ! PlannerError {
     var slots = seed();
     var day: List<Ticket> = list<Ticket>();
 
-    const first = take slots[0];
-    if first is focus {
+    if take slots[0] is focus {
         day.push(focus);
     } else {
         throw PlannerError.missing_focus;
     }
 
-    const second = take slots[3];
-    if second is docs {
+    if take slots[3] is docs {
         day.push(docs);
     }
 
