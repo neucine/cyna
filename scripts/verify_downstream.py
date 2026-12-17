@@ -55,6 +55,18 @@ def git_worktree_dirty(path: Path) -> bool | None:
     return bool(result.stdout.strip()) if result.returncode == 0 else None
 
 
+def resolve_repository_root(name: str, repos_root: Path) -> Path:
+    """Find a sibling checkout in local or Buildkite pipeline layout."""
+    candidates = (repos_root / name, repos_root / f"{name}-ci")
+    for candidate in candidates:
+        if (candidate / GATE_SCRIPT).is_file():
+            return candidate
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return repos_root / name
+
+
 def compiler_version(binary: Path) -> str:
     result = subprocess.run(
         [str(binary), "version"],
@@ -146,7 +158,7 @@ def stage_repo(
     log_dir: Path,
     allow_missing: bool,
 ) -> dict:
-    repo_root = repos_root / name
+    repo_root = resolve_repository_root(name, repos_root)
     script = repo_root / GATE_SCRIPT
     evidence: dict = {
         "repository": name,

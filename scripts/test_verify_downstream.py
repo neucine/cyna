@@ -74,6 +74,25 @@ class VerifyDownstreamTests(unittest.TestCase):
         self.assertEqual(evidence["repos"][0]["revision"], None)
         self.assertIsNone(evidence["repos"][0]["worktree_dirty"])
 
+    def test_resolves_buildkite_pipeline_checkout_suffix(self):
+        self.write_gate("cava-ci", 'test "$("$CYNA" version)" = "cyna $CYNA_EXPECT_VERSION"\n')
+        code, evidence = self.run_staging("cava")
+        self.assertEqual(code, 0)
+        repo = evidence["repos"][0]
+        self.assertEqual(repo["repository"], "cava")
+        self.assertEqual(Path(repo["repository_root"]), (self.repos / "cava-ci").resolve())
+        self.assertEqual(repo["status"], "passed")
+
+    def test_prefers_exact_repository_over_pipeline_checkout(self):
+        self.write_gate("cava", "exit 0\n")
+        self.write_gate("cava-ci", "exit 1\n")
+        code, evidence = self.run_staging("cava")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            Path(evidence["repos"][0]["repository_root"]),
+            (self.repos / "cava").resolve(),
+        )
+
     def test_records_dirty_worktree(self):
         self.write_gate("dirty", "exit 0\n")
         repo = self.repos / "dirty"
