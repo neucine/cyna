@@ -44,7 +44,7 @@ steps:
   - wait: ~
 
   - label: ":staging: Downstream staging gate"
-    key: downstream-staging
+    key: merged-downstream-staging
     command: /opt/homebrew/bin/python3.13 .buildkite/scripts/run-downstream-staging.py --step-prefix merged-verify
     agents:
       queue: macos-local
