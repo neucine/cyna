@@ -3,7 +3,7 @@ set -eu
 
 # Update this on each release so the bootstrap script installs the current
 # public distribution by default.
-CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.9.3}"
+CYNA_RELEASE_VERSION="${CYNA_RELEASE_VERSION:-0.9.4}"
 
 usage() {
     cat <<'EOF'

@@ -41,6 +41,14 @@ steps:
     agents:
       queue: macos-local
 
+  - wait: ~
+
+  - label: ":staging: Downstream staging gate"
+    key: downstream-staging
+    command: /opt/homebrew/bin/python3.13 .buildkite/scripts/run-downstream-staging.py --step-prefix merged-verify
+    agents:
+      queue: macos-local
+
   - block: ":rocket: Approve Cyna release"
     key: release-approval
     prompt: "Publish the three verified archives from this merged commit?"

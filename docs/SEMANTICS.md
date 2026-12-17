@@ -1110,15 +1110,18 @@ attempted projected handoff.
 An `is` or `switch` payload capture follows the ownership of the tested source
 and the captured payload:
 
-- A reference, an explicitly borrowed place, or a projected place read aliases
-  the active payload place. The capture is read-only and owns no cleanup. A
-  projected read such as `holder.slot` already supplies this alias; adding `&`
-  is not required.
-- A plain or shared payload captured from owned storage keeps its ordinary
-  copy or shared-value behavior. The source keeps its value.
-- An owned payload captured from owned storage moves into the capture. The
-  matching optional or union payload is consumed, the capture becomes its
-  owner, and duplicate cleanup of the consumed slot is suppressed.
+- A reference subject aliases the storage it refers to. This includes an
+  explicit borrow (`&...`) and a reference-returning expression such as a
+  container lookup. The capture is read-only and owns no cleanup.
+- A projected place read aliases an owned payload. The capture is read-only
+  and owns no cleanup. A read such as `holder.slot` already supplies this
+  alias; adding `&` is not required. A plain or shared payload keeps its
+  ordinary copy or shared-value behavior.
+- An owned payload captured from an owned place, temporary, or transferred
+  result moves into the capture. The matching optional or union payload is
+  consumed, the capture becomes its owner, and duplicate cleanup of the
+  consumed slot is suppressed. A plain or shared payload keeps its ordinary
+  copy or shared-value behavior.
 
 The moved state is tracked per field and index. A branch join keeps a place
 moved when any continuing branch may have moved it, and a loop carries that

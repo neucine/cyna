@@ -1486,17 +1486,20 @@ if user is u {
 ```
 
 When an optional or union pattern captures a payload, the capture follows the
-ownership of the tested source:
+ownership of the tested source and the captured payload:
 
-- Through a reference, an explicitly borrowed place (`&...`), or a projected
-  place read, the capture aliases the active payload place. It is read-only and
-  owns no cleanup. A projection such as `holder.slot` or `holder.token`
-  already supplies this alias; adding `&` is not required.
-- A plain or shared payload captured from owned storage uses its ordinary copy
-  or shared-value behavior. The source keeps its value.
-- An owned payload captured from owned storage moves into the capture. The
-  matching optional or union payload is consumed, the capture owns and cleans
-  up the payload, and duplicate cleanup of the consumed slot is suppressed.
+- A reference subject aliases the storage it refers to. This includes an
+  explicit borrow (`&...`) and a reference-returning expression such as a
+  container lookup. The capture is read-only and owns no cleanup.
+- A projected place read aliases an owned payload. Its capture is read-only
+  and owns no cleanup. A projection such as `holder.slot` or `holder.token`
+  already supplies this alias; adding `&` is not required. A plain or shared
+  payload keeps its ordinary copy or shared-value behavior.
+- An owned payload captured from an owned place, temporary, or transferred
+  result moves into the capture. The matching optional or union payload is
+  consumed, the capture owns and cleans up the payload, and duplicate cleanup
+  of the consumed slot is suppressed. A plain or shared payload keeps its
+  ordinary copy or shared-value behavior.
   Using the moved place is rejected until assignment replaces it or a parent
   that contains it. A field-based moved state does not block disjoint siblings.
 
@@ -1586,8 +1589,8 @@ that overlap its checked place path. Disjoint sibling fields and distinct
 constant indices remain mutable under ordinary place rules; dynamic indices
 conservatively overlap. `var` bindings, temporaries, packed fields, alias
 roots without a tracked borrow dependency, value-returning indexing hooks,
-`c union` fields do not acquire this rule. Projected pattern captures borrow
-under the capture rule above; they do not become declaration bindings.
+`c union` fields do not acquire this rule. Projected pattern captures follow
+the capture rule above; they do not become declaration bindings.
 
 Other projected owned value reads in binding, assignment, return, or owned-value
 call-argument positions are rejected unless the program spells an explicit

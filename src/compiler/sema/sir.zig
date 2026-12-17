@@ -242,15 +242,18 @@ pub const CaptureMode = enum {
 };
 
 pub const CaptureSource = enum {
+    reference,
     borrow,
     owned,
     value,
 };
 
-/// How a pattern subject is reached. A projection or reference borrows its
-/// storage; an owned place or materialized temporary can hand off its payload.
+/// How a pattern subject is reached. A reference subject names its referenced
+/// storage directly; a projected read through a borrowed owner borrows it; an
+/// owned place or materialized temporary can hand off its payload.
 pub fn captureSourceForSubject(metadata: ExprMetadata, subject_is_reference: bool) CaptureSource {
-    if (subject_is_reference or metadata.non_owning_place_origin or metadata.semantics.projected_read) return .borrow;
+    if (subject_is_reference) return .reference;
+    if (metadata.non_owning_place_origin or metadata.semantics.projected_read) return .borrow;
     return switch (metadata.semantics.category) {
         .place => .owned,
         .value => if (metadata.semantics.cleanup == .full_expression or metadata.semantics.cleanup == .transferred)
@@ -260,11 +263,14 @@ pub fn captureSourceForSubject(metadata: ExprMetadata, subject_is_reference: boo
     };
 }
 
-/// Owned payloads move out of an owned source. Plain and shared payloads keep
-/// their ordinary copy behavior, and borrowed sources always alias the place.
+/// A reference subject aliases the storage it references so a projected field
+/// remains borrowable. Owned payloads alias a borrowed projection and move out
+/// of an owned source. Plain and shared payloads keep their ordinary copy
+/// behavior when the source is a value or a projected read.
 pub fn captureModeFor(source: CaptureSource, payload_behavior: ValueBehavior) CaptureMode {
     return switch (source) {
-        .borrow => .borrow,
+        .reference => .borrow,
+        .borrow => if (payload_behavior == .owned) .borrow else .copy,
         .owned => if (payload_behavior == .owned) .move else .copy,
         .value => .copy,
     };
@@ -4601,6 +4607,7 @@ pub const Local = struct {
     binding_id: ?identity.BindingId = null,
     binding_mode: BindingMode = .owning,
     projected_place: ?CheckedPlacePath = null,
+    is_borrowed_capture: bool = false,
     init: *Expr,
     checked_effect: ?Record = null,
 };
