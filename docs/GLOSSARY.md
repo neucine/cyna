@@ -1,17 +1,19 @@
 # Cyna terminology
 
-Use these names throughout Cyna documentation, diagnostics, and explanatory
-code comments. [The spec](SPEC.md) defines behavior; this glossary fixes the
-names. [Semantics](SEMANTICS.md) gives the checker model.
+This glossary explains the terms Cyna uses for values, storage, and ownership.
+For the language rules, see the [spec](SPEC.md). For how the compiler checks
+those rules, see [semantics](SEMANTICS.md).
 
 ## The mental model
 
-Can a subplace hold an owned value? **Yes.** In this example, `box.items`
-holds an owned buffer. Cyna releases that buffer when it cleans up `box`.
+An owned value can live in a subplace and own storage of its own. In this
+example, `box.items` owns the buffer that holds its elements. Responsibility
+for cleaning up the buffer is attached to the root, `box`. When Cyna cleans
+up `box`, it cleans up `items` and releases the buffer.
 
 ```cyna
-struct Box { items: [:]i32; }
-var box = Box { items: [40, 2] };
+struct Box { items: [:]i32; count: i32; }
+var box = Box { items: [40, 2], count: 2 };
 ```
 
 ### Follow the path
@@ -22,9 +24,10 @@ place**. Follow the branches to find a **subplace**. Each branch is a
 
 ```text
 box                        whole Box
-└─ .items                  owned buffer
-   ├─ [0]                  integer 40
-   └─ [1]                  integer 2
+├─ .items                  owned buffer
+│  ├─ [0]                  integer 40
+│  └─ [1]                  integer 2
+└─ .count                  integer 2
 ```
 
 Stop at the root for `box`, follow one step for `box.items`, or follow two
@@ -42,18 +45,27 @@ Each row starts with a fresh `box` as shown above.
 | `var items = box.items;` | Rejected. This would move an owned field out of `box`. |
 | `var other = box;` | Hands off the whole `Box`, including buffer cleanup. `box` becomes unavailable. |
 
-In the borrow example, `ref` names its own local place. That place holds an
-alias that points back to the existing buffer field.
+In `&box.items`, `.items` selects the field and `&` borrows that field.
+`ref` names its own local place, which holds the alias.
 
 ```text
-box ── .items ──> buffer field
-                       ^
-ref ── alias ──────────┘
+box ── .items ──> box.items
+                     ↑
+ref ── alias ────────┘
 ```
 
-Use `.clone()` when the type supports it and you want a separate value. To
-move a value out of a writable optional field, use `take`. It leaves the
-field empty so the enclosing value can still be used.
+### What triggers each operation
+
+| When you write | What Cyna does |
+| --- | --- |
+| A new binding or ordinary assignment, such as `var b = a` or `b = a` | Copies a plain value, shares a shared value, or hands off a whole owned local. Replacing a live owned value also cleans up the old value. |
+| A by-value argument or return, such as `consume(a)` or `return a` | Applies the same copy, share, or handoff rules. An owned subplace cannot be handed off by naming it here. |
+| A borrow or slice, such as `&box.items` or `box.items[..]` | Gives access to existing storage. Cleanup stays with the owner. |
+| A payload capture, such as `if slot is items` | On a match, an owned payload moves out of an owned local `slot`. A match on `holder.slot` or `&slot` gives read-only access to the owned payload in place. Plain and shared payloads copy or share. |
+| A local destructuring binding, such as `const { items } = box` | Moves the whole `Box` into a hidden local binding that handles cleanup. `items` gives read-only access to the field there. The original `box` is unavailable, including `box.count`. |
+| A call to `.clone()` on a value whose type implements `Clone` | Produces another value according to that type's contract. |
+| `take holder.slot`, where `slot` is a writable optional field | Extracts the current optional value with its cleanup responsibility and leaves the field empty. |
+| `drop box` or the end of the owner's lifetime | Cleans up the live owned value and the storage it owns. |
 
 ### Where the bytes live
 
@@ -109,9 +121,10 @@ attribute adds a new behavior class.
 
 ## Access forms
 
-Access answers whether an expression's result depends on storage held
-elsewhere. It is separate from the result's value behavior: an alias or view
-carrier can be copied while its referent remains borrowed.
+These terms describe how a value gives you access to storage. For an alias or
+view, Cyna tracks where the borrowed storage comes from. It also tracks
+whether you can write through that access. For example, `&T` allows writes
+through the alias, and `&const T` gives read-only access.
 
 | Term | Meaning |
 | --- | --- |
@@ -145,7 +158,7 @@ operations that would invalidate a borrow still in use.
 | borrow | Form non-owning access without passing cleanup responsibility. |
 | detach | Extract from a place with a defined valid post-state; `take` detaches from a writable optional place. |
 | remove | Use a named container operation with its own detachment policy, such as `pop()` or `remove(key)`. |
-| drop | End the current holder's compiler-tracked cleanup responsibility. |
+| drop | End the lifetime of an owned value and clean up the resources it owns. |
 
 The compiler's internal IR `move` may consume shared claims or temporaries as
 well as owned values, so it is broader than a source-language handoff.
@@ -154,19 +167,17 @@ operation.
 
 ## Places and projections
 
-These terms distinguish data from the storage an expression accesses. A
-binding is a source-level name; its root place is the storage named by that
-binding. A projection is a semantic path through a field, index, payload, or
-view-producing step. Source syntax such as `.field`, `[i]`, and `[..]` can
-express those steps. Choosing a path alone does not borrow, copy, or detach a
-value.
+A place has a root and a path. The root itself has an empty path.
+For `box.items[0]`, the root is `box` and the path has two steps,
+`.items` and `[0]`. The path selects a place. The surrounding operation
+determines whether that place is read, borrowed, or updated.
 
 | Term | Meaning |
 | --- | --- |
 | binding | A name attached to a value, such as `x` in `var x = ...`. |
 | value | The data an expression produces or a place holds; it may refer to heap storage. A value is not the location holding it. |
 | place | A semantic storage location that an expression identifies, such as the location denoted by `x`, `x.field`, or `xs[i]`. Whether it can be written depends on access and context. |
-| root place | The whole storage location from which a projection starts, such as `user` in `var user = ...`. Handing off a root place moves cleanup responsibility for the value stored there. |
+| root place | The starting storage location, such as `box`. A root can hold an owned value, a plain value, or an alias such as `ref`. |
 | projection | A semantic step from a base place or value to a subplace or derived view, expressed by syntax such as `.field`, `[i]`, or `[..]`. |
 | projected subplace | A location reached by a projection, such as `box.items` or `box.items[i]`. |
 
@@ -179,8 +190,8 @@ without spelling `&`. The binding still depends on the original owner. See
 | Term | Meaning |
 | --- | --- |
 | fixed array | `[N]T`: inline storage whose length is known at compile time. |
-| dense storage | `[:]T`: owned storage with runtime capacity and an initialized prefix. |
-| sparse storage | `[;]T`: owned storage with runtime capacity and explicit slot occupancy. |
+| dense storage | `[:]T`: owned storage whose capacity can vary at runtime. Its live elements occupy consecutive slots starting at index zero. |
+| sparse storage | `[;]T`: owned storage whose capacity is known at runtime. Each slot can be occupied or empty. |
 | container | A library type such as `List<T>`, `Map<K, V>`, `Set<T>`, or `SlotMap<T>` built on storage foundations. |
 | external handle | A copied token such as an OS handle, cleaned up by an explicit API protocol. |
 

@@ -1,119 +1,24 @@
 # Cyna Language Spec
 
-Cyna is a C-compatible systems programming language with modern syntax,
-explicit memory, structured cleanup, safer defaults, and a practical C-like
-semantics model.
-
-The core identity is:
-
-> Cyna syntax can be modern. Cyna semantics should stay close to C.
-
-Cyna is not C source compatible. It is intended to be C ABI compatible and to
-fit into existing C projects with low ceremony.
+Cyna is a systems programming language with explicit allocation, structured
+cleanup, and declarations that use the target platform's C ABI.
 
 ## How to Read This Spec
 
-This spec is organized for a normal language user first and a language
-implementer second. A reader should be able to move from basic program shape,
-to data modeling, to ownership and storage behavior, and only then into lower-
-level escape hatches and ecosystem details.
+Parts I and II define source syntax and types. Part III defines memory,
+ownership, and cleanup. Part IV defines expressions and execution. Part V
+covers interoperability and the standard library.
 
-The document is organized in five parts:
-
-1. **Foundations:** source files, modules, declarations, function syntax, and
-   primitive types.
-2. **Data modeling:** structs, enums, unions, error values, and how named
-   program types are formed.
-3. **Values, ownership, and storage:** pointer forms, aliases, safety
-   boundaries, strings, containers, assignment, copying, ownership handoff,
-   cleanup, and allocator behavior.
-4. **Expressions and execution:** control flow, integer rules, and generics.
-5. **Interoperability and ecosystem:** C interop, standard library shape,
-   tooling, examples, and language scope.
-
-The parts are real document levels:
-
-1. part = `#`
-2. chapter = `##`
-3. subsection = `###`
-
-Quick reader map:
-
-1. readers who need common syntax first should start with `docs/CHEATSHEET.md`
-2. language users usually want Parts I-IV in order
-3. library and runtime implementers should pay special attention to chapters
-   15-19 and 23-25
-4. ownership questions should start with chapters 11 and 13, then read
-   chapters 15-18 in order
-5. construction and container surface questions usually start in chapter 15
-6. assignment, parameter passing, and ownership handoff questions are
-   centralized in chapter 17
-
-Section 17 is the normative assignment model. When another section says that a
-type is a plain value, owned value, alias, or view, assignment and parameter
-passing follow the rules in section 17.
-
-`docs/SEMANTICS.md` is the companion document for checker-oriented meaning.
-This spec defines the language surface and its normative behavior. The
-semantics document explains the abstract model used to make that behavior
-precise and auditable.
-
-## Implementation Status and Audit Convention
-
-This document is both the normative language specification and the description
-of the v1 surface currently intended for users. To keep those roles honest,
-feature claims use these categories:
-
-| Status | Meaning |
-| --- | --- |
-| **Implemented** | Exercised by the compiler/runtime and covered by repository tests or runnable examples. |
-| **Implemented, constrained** | Available, but only in the explicitly documented subset or on the documented targets. |
-| **Reserved / planned** | Recorded as a direction or module name; users must not rely on it yet. |
-| **Rejected / outside v1** | Deliberately not part of this language version. |
-
-Unqualified normative examples in Parts I-IV describe the implemented surface
-unless the surrounding text explicitly says `planned`, `reserved`, `future`,
-`deferred`, or `outside v1`. Standard-library material in Part V is more
-fine-grained: the module-availability table and the status notes in each module
-section control what is currently shipped. A design intention is not evidence
-of implementation.
-
-The audit baseline is the compiler, bundled `packages/std`, runtime, tests, and
-examples in this repository. Distribution packaging, editor tooling, and
-release availability may lag the language implementation; those limitations
-are called out rather than implied away.
-
-Audit index by chapter:
-
-| Chapters | Current status | Audit result |
-| --- | --- | --- |
-| 1-6 | Implemented, constrained | Core source, declaration, function, and primitive surfaces match the parser/sema contract. |
-| 7-10 | Implemented, constrained | Data modeling is shipped; packed layout, C layout, and union forms retain their documented restrictions. |
-| 11-14 | Implemented, constrained | Ownership, raw/volatile pointers, unchecked code, and strings are implemented within the documented safety subset. |
-| 15-19 | Implemented, constrained | Storage, views, assignment, cleanup, and allocator contexts are shipped; selected removal and allocator edge cases remain limited. |
-| 20-24 | Implemented, constrained | Expressions, generics, protocols, C ABI, and inline assembly are available in the documented subset. |
-| 25 | Implemented, constrained | Shipped std modules and target restrictions are listed explicitly; `std.string` and `std.c` remain reserved. |
-| 26-27 | Implemented / summary | The example uses the shipped hosted filesystem surface; the summary is limited to the v1 surface above. |
-
-This index is a navigation aid, not a substitute for the rules in each
-chapter. Where a chapter describes a future API or a rejected form, that local
-status controls the claim.
+Chapter 17 defines assignment and parameter passing. The [glossary](GLOSSARY.md)
+defines common terms. [Semantics](SEMANTICS.md) describes the checker model.
 
 # Part I. Foundations
 
-## 1. Design Goals
+## 1. Scope
 
-1. Keep C's control, speed, predictable machine mapping, explicit allocation,
-   value-oriented data, and ABI usefulness.
-2. Replace C headers with modules.
-3. Replace the preprocessor with constants, imports, generics, inline
-   functions, and compile-time facilities.
-4. Make dangerous operations visible through `unchecked`.
-5. Avoid undocumented hidden allocation, user-defined hidden destructors,
-   exceptions, garbage collection, and surprise dynamic dispatch.
-6. Avoid user-written ownership and lifetime annotations while still preventing
-   common memory bugs in normal code.
-7. Keep the language procedural, data-oriented, and readable to C programmers.
+This specification defines Cyna source syntax and the behavior of its language
+constructs. C declarations use the selected target's ABI as specified in
+chapter 23. See [Build](BUILD.md) for compiler commands and project setup.
 
 ## 2. Source Model
 
@@ -127,21 +32,6 @@ The preferred file extension is:
 
 ```text
 .cy
-```
-
-The core tool surface is:
-
-```text
-cyna build
-cyna run
-cyna test
-cyna check
-cyna fmt
-cyna clean
-cyna install
-cyna package
-cyna lsp
-cyna version
 ```
 
 ### 2.1 Identifiers
@@ -220,8 +110,8 @@ import std.io;
 import std.fs;
 ```
 
-Module paths are Python-like and package-rooted. A file path maps to a module
-path relative to the package entry directory:
+The directory containing the package entry file is its source root. For a
+package with `entry = "src/main.cy"`, module paths start in `src/`.
 
 ```text
 src/main.cy        -> main
@@ -232,7 +122,17 @@ src/math.cy        -> math
 Source files do not declare module names explicitly. The normalized `.cy`
 path is the module path.
 
-Canonical import forms:
+In a project with `cyna.toml`, imports within the same package must start
+with `.`. The dot refers to the importing package's source root. Even from
+`src/ui/view.cy`, both forms below refer to `src/math/vector.cy`.
+
+```cyna
+import .math.vector;
+import { length } from .math.vector;
+```
+
+Omit the leading dot for standard library modules and declared dependencies.
+A dependency name alone selects its declared entry module.
 
 ```cyna
 import std.io;
@@ -259,20 +159,15 @@ Import behavior:
 2. the default local name is the final path segment
 3. `import module.path as local_name;` gives that namespace a different local
    name
-   A package name alone resolves to its declared `entry` when that package is
-   listed in the project's dependencies. For example, `import tensor as t;`
-   binds the entry module to `t`.
 4. `import { name } from module.path;` imports a specific exported declaration
    into the current scope
 5. `import { name as local_name } from module.path;` imports a specific
    exported declaration under a different local name
-6. non-builtin imports resolve from the package root, not from the importing
-   file's directory
-7. source files do not use a `module ...;` declaration; the normalized file
-   path already defines the module path
-8. redundant self-aliases such as `import std.io as io;` when the default name
+6. without a manifest, a bare path that matches no bundled module or
+   dependency resolves from the source root
+7. redundant self-aliases such as `import std.io as io;` when the default name
    is already `io`, or `import { read as read } ...`, are rejected
-9. each function call resolves to a concrete declaration in a concrete module;
+8. each function call resolves to a concrete declaration in a concrete module;
    later same-named declarations in other modules do not change that binding
 
 Examples:
@@ -329,11 +224,13 @@ construction, and nested enum type paths all accept the module namespace:
 ```cyna
 import .model;
 
-const color = model.Color.red;
-const point = model.Point { x: 1, y: 2 };
-const box = model.Box<i32> { value: 1 };
-const owned = new model.Point { x: 3, y: 4 };
-const kind: model.Outer.Inner.Kind = model.Outer.Inner.Kind.first;
+fn example(): void {
+    const color = model.Color.red;
+    const point = model.Point { x: 1, y: 2 };
+    const box = model.Box<i32> { value: 1 };
+    const owned = new model.Point { x: 3, y: 4 };
+    const kind: model.Outer.Inner.Kind = model.Outer.Inner.Kind.first;
+}
 ```
 
 These forms resolve the same declarations as importing `Color`, `Point`,
@@ -426,18 +323,25 @@ const (name, ({ x }, [head])) = record;
 name `vertical`. Nested braces, brackets, and parentheses compose field,
 positional index, and tuple position selections. Bracket and tuple entries
 select positions starting at zero. Fields and
-elements not named in a pattern remain in the source value; no `..` marker is
-needed. A pattern must bind at least one name. A type annotation after the
+elements omitted from the pattern stay in the whole value. The pattern needs
+no `..` marker and must bind at least one name. A type annotation after the
 pattern checks the complete initializer. The initializer is evaluated once.
 Dynamic index selection uses an ordinary binding such as
 `const selected = entries[index];`. Destructuring is local and `const` only.
 A one-position tuple pattern needs a trailing comma: `const (only,) = value;`.
 
-An owned value initializer moves into one owner for the pattern; an owned local
-used as that initializer becomes unavailable. A projected initializer retains
-its existing owner. Owned resource leaves are read-only projected bindings into
-that owner, including nested fields, checked named-union payloads, and indexed
-elements. They do not detach resources or take cleanup responsibility.
+For an owned initializer that moves into a pattern, the owner is an implicit
+local binding that holds the whole value and handles its cleanup.
+Source code can access the selected fields
+through the names introduced by the pattern. For example, given an owned local
+`box` with fields `items` and `count`, `const { items } = box;` moves the
+whole value into that implicit binding. The original `box` becomes unavailable,
+including through `box.count`. The omitted `count` field stays in the moved
+value.
+
+A projected initializer retains its existing owner. Owned resource leaves
+are read-only projected bindings into that owner, including nested fields,
+checked named-union payloads, and indexed elements. Cleanup stays with the owner.
 Borrowed initializers preserve their alias capability and lifetime for admitted
 leaves; owned resource leaves through reference parameter roots are currently
 rejected by the projected binding rule. The owner cleans up once after its
@@ -522,21 +426,33 @@ An initializer cannot call a function, allocate or build a resource, perform
 fallible setup, or depend on module load order. Runtime setup belongs in an
 explicit function. Importing a module does not run its declarations.
 
-Use declarative top-level constants for static configuration:
+For static configuration, a top-level `const` can group related settings
+in a struct. Here `defaults` uses the earlier constant `max_users`.
 
 ```cyna
+struct ServerConfig {
+    user_limit: usize;
+    guest_name: string;
+}
+
 const max_users: usize = 1024;
-const default_name: string = "guest";
-const maximum_channel_magnitude: f64 = 65536.0;
+const defaults: ServerConfig = {
+    user_limit: max_users,
+    guest_name: "guest",
+};
 ```
 
 Runtime setup belongs in an explicit function:
 
 ```cyna
 fn main(): i32 {
-    const config = load_config();
-    const cache = build_cache(config);
-    return run(config, cache);
+    const count = initial_count();
+    println(count);
+    return 0;
+}
+
+fn initial_count(): i32 {
+    return 3;
 }
 ```
 
@@ -599,6 +515,12 @@ pub struct User {
 }
 ```
 
+A companion test file has **friend visibility**. For example, if `User` is
+defined in `src/user.cy`, `src/user.test.cy` can access private declarations
+in that file, including `User.age` and `User.normalize`. The test must still
+import the module or the names it uses, such as `import { User } from .user;`.
+This access applies only to the matching file in the same directory.
+
 ## 5. Function Syntax
 
 Canonical syntax:
@@ -620,9 +542,6 @@ pub fn parse_i32(text: string): i32!ParseStatus {
     ...
 }
 ```
-
-Syntax note: earlier sketches also used `fn name(...) -> Return`. This spec
-uses `: Return`.
 
 ### 5.1 Parameter Defaults and Named Arguments
 
@@ -837,6 +756,8 @@ Struct bodies may contain nested `struct` and `packed struct` declarations.
 Nested type references use qualified type syntax:
 
 ```cyna
+import { Reg } from std.embedded.mmio;
+
 struct Uart0 {
     pub packed struct Txdata {
         data: u8;
@@ -1023,31 +944,30 @@ fn clear(self: &Buffer): void {
 }
 ```
 
-Visibility is private by default unless marked `pub`:
+Fields and functions are private by default. Functions inside the struct
+and other code in the same module can access its private members. Use `pub`
+to expose individual members to other modules. Companion tests have the
+access described in [§4.4 Visibility](#44-visibility).
 
 ```cyna
-pub struct String {
-    data: *u8;
-    len: usize;
-    cap: usize;
+pub struct Counter {
+    value: i32;
 
-    pub fn init(alloc: &Allocator): String {
-        ...
+    fn current(self: Counter): i32 {
+        return self.value;
     }
 
-    pub fn len(self: String): usize {
-        return self.len;
-    }
-
-    fn grow(self: &String, new_cap: usize): Status {
-        ...
+    pub fn is_empty(self: Counter): bool {
+        return self.current() == 0;
     }
 }
 ```
 
-So this is not a class method model. It is a type-owned namespace plus call
-syntax sugar. No constructors, destructors, inheritance, or hidden dispatch are
-implied.
+Here `is_empty` calls the private function `current`, which reads the
+private field `value`.
+
+Dot-call syntax implies no constructors, destructors, inheritance, or
+hidden dispatch.
 
 ### 7.3 Initialization
 
@@ -1122,7 +1042,7 @@ struct User {
         };
     }
 
-    pub fn new(name: string): ^User {
+    pub fn allocate(name: string): ^User {
         return new User {
             name: name,
             age: 0,
@@ -1481,30 +1401,23 @@ if user is u {
 }
 ```
 
-When an optional or union pattern captures a payload, the capture follows the
-ownership of the tested source and the captured payload:
+On a successful optional or union match, the capture depends on the source
+expression and the payload's value behavior.
 
-- A reference subject aliases the storage it refers to. This includes an
-  explicit borrow (`&...`) and a reference-returning expression such as a
-  container lookup. The capture is read-only and owns no cleanup.
-- A projected place read aliases an owned payload. Its capture is read-only
-  and owns no cleanup. A projection such as `holder.slot` or `holder.token`
-  already supplies this alias; adding `&` is not required. A plain or shared
-  payload keeps its ordinary copy or shared-value behavior.
-- An owned payload captured from an owned place, temporary, or transferred
-  result moves into the capture. The matching optional or union payload is
-  consumed, the capture owns and cleans up the payload, and duplicate cleanup
-  of the consumed slot is suppressed. A plain or shared payload keeps its
-  ordinary copy or shared-value behavior.
-  Using the moved place is rejected until assignment replaces it or a parent
-  that contains it. A field-based moved state does not block disjoint siblings.
+| Source expression | Owned payload | Plain or shared payload |
+| --- | --- | --- |
+| Reference, such as `&slot` or a lookup that returns a reference | Read-only alias | Read-only alias |
+| Projected read, such as `holder.slot` | Read-only alias | Ordinary copy or share |
+| Owning source, such as an owned local, owning temporary, or transferred result payload | Move into the capture | Ordinary copy or share |
+
+An alias capture depends on the source's lifetime. Cleanup of a moved payload
+belongs to the capture, and cleanup of the consumed slot is suppressed.
+Using a moved place is rejected until assignment replaces it or a parent
+that contains it. Disjoint siblings remain available.
 
 Moved state joins across continuing branches and loop iterations. Assigning to
-the moved path or a parent clears it. When the tested expression is a temporary
-or a transferred result payload, the matching payload transfers to the capture
-and duplicate cleanup is suppressed. Postfix `!` transfers an owned success or
-error payload, and a catch rethrow transfers the failure trace without
-duplicate release.
+the moved path or a parent clears it. See chapter 10 for result propagation
+and catch bindings.
 
 `take` remains ordinary place detachment, independent of capture. It clears
 the selected optional place and returns an owned value; a later capture follows
@@ -1512,6 +1425,24 @@ the rules above. Capture does not implicitly clone an owned payload; use
 `.clone()` when an independent duplicate is required.
 
 A failed test creates no capture binding and leaves the source unchanged.
+
+The following examples use the same optional payload type. `first` consumes
+the payload of its owned parameter on a match. `peek` borrows the payload
+through the projected field `holder.slot`.
+
+```cyna
+struct Holder { slot: ?List<i32>; }
+
+fn first(slot: ?List<i32>): i32 {
+    if slot is items { return items[0]; }
+    return 0;
+}
+
+fn peek(holder: &const Holder): i32 {
+    if holder.slot is items { return items[0]; }
+    return 0;
+}
+```
 
 For type unions, checked projection uses `as`:
 
@@ -1598,10 +1529,6 @@ cleanup responsibility from the owner that still contains the resource.
 The explicit owned-duplicate form is `root.field.clone()` when the type
 implements `Clone`; it duplicates according to that type's contract without
 detaching ownership from the projected subplace.
-
-A broader projected-borrow model would need a source-level rule that remains
-explicit about whether the program asks for an alias, a view, a copy, or a
-detached value. Plain projected ownership handoff is not part of safe v1.
 
 ### 9.4 Raw C Unions
 
@@ -1711,7 +1638,7 @@ after the block. Its scalar and copied string reads can outlive the catch:
   `failure.site_file(index)` returns
   `?string` for the same site. Negative and out-of-range indices return `none`.
   A present path may be empty when source path data is unavailable.
-- `failure.message` returns a separate owned string. It is empty when no message
+- `failure.message` returns a string that can outlive the failure view. It is empty when no message
   was supplied or its bytes cannot be copied. Source paths refer to emitted
   module constants and remain valid after the catch.
 
@@ -1727,9 +1654,11 @@ unavailable notice. A successful result prints no failure trace and exits with
 status zero; an unhandled error exits with status one.
 
 ```cyna
+import std.parse;
+
 fn main(): i32 {
-    const value = parse_i32("") catch (code) {
-        if code == ParseStatus.invalid { yield 0; }
+    const value = parse.parse<i32>("") catch (code) {
+        if code == ParseError.invalid { yield 0; }
         yield 1;
     };
     return value;
@@ -2147,8 +2076,10 @@ Optional absence does not have a propagation operator in v1. A function that
 returns `?T` propagates absence with an explicit test and `return none`:
 
 ```cyna
+import std.path as path_util;
+
 fn extension_length(path: string): ?usize {
-    const extension = std.path.extension(path);
+    const extension = path_util.extension(path);
     if extension is none {
         return none;
     }
@@ -2165,12 +2096,6 @@ error case of `T!E`. In particular:
   ownership and cleanup rules
 - returning `none` does not acquire, detach, or suppress cleanup of another
   value
-
-The current standard-library and example corpus contains too few repeated
-optional-returning call chains to justify a second propagation form. Any
-postfix or keyword proposal must demonstrate a material reduction in real
-code, remain visually distinct from typed-error propagation, and specify
-resource-payload cleanup before it can change this rule.
 
 ### 11.3 Owned Pointers
 
@@ -2358,18 +2283,18 @@ Allowed only in `unchecked`:
 1. raw pointer dereference
 2. pointer arithmetic
 3. integer-to-pointer casts
-4. transmute/manual layout tricks
-5. reading C union fields
-6. uninitialized memory operations
-7. inline assembly
-8. calling functions declared as requiring `unchecked`
+4. reading C union fields
+5. inline assembly
+6. calling functions declared as requiring `unchecked`
 
-In the current implementation, `p + n` advances a raw `*T` pointer by `n`
+Section 20.1.2 defines the permitted representation conversions.
+
+`p + n` advances a raw `*T` pointer by `n`
 elements of `T` inside `unchecked`. `n` has type `usize`, and `T` must be
 sized. The caller must prove that the resulting pointer remains within the
-allocation (or one element past it) before dereferencing. `p[n]` syntax is
-not yet supported. An explicit address conversion remains available when a
-byte offset is needed:
+allocation before dereferencing. Pointer arithmetic may also form a pointer
+one element past the allocation. Use explicit address conversion for a byte
+offset:
 
 ```cyna
 unchecked {
@@ -2393,7 +2318,8 @@ fn read_raw(p: *i32): i32 {
 
 Rule:
 
-> Safe Cyna has no undefined behavior. `unchecked` code may have C-like danger.
+> Code using `unchecked` must uphold the requirements of the operations it
+> performs, including the validity and alignment of dereferenced pointers.
 
 ### 12.1 Volatile Dereference And MMIO
 
@@ -2409,21 +2335,11 @@ Rules:
 5. volatile access is about visibility of the access, not ownership, safety,
    or synchronization
 
-Field access through `*volatile packed struct` should inherit volatile access
-behavior from the pointer.
-
-Rules:
-
-1. `(*regs).sr` should be a volatile field read
-2. `(*regs).dr = value` should be a volatile field write
-3. whole-field register reads and writes are the intended common case
-4. volatile packed bitfield reads may be allowed
-5. volatile packed bitfield writes are a separate hazard because they usually
-   require read-modify-write
-6. volatile packed bitfield writes may require a volatile
-   load-plus-rebuild-plus-volatile-store sequence
-7. write-sensitive registers should prefer whole-register integer fields plus
-   helper APIs instead of bitfield mutation
+Access through a volatile pointer to a packed struct preserves volatility.
+Reading a packed field loads the containing storage and extracts the field.
+Writing a field can read the containing storage, replace the field's bits, and
+write the rebuilt value back. The read and write are volatile. Code using
+memory-mapped registers must account for the device's read and write effects.
 
 Example:
 
@@ -2811,7 +2727,8 @@ fn head(text: string): u8 {
 
 ```cyna
 fn invalid_local_string_bytes_return(): []const u8 {
-    const s = fs.read<string>("data.txt")!;
+    const value: i32 = 42;
+    const s = $"value={value}";
     return s.bytes(); // error: returns a view tied to local string storage
 }
 ```
@@ -3053,19 +2970,11 @@ a temporary string. It decodes UTF-8 without allocating per element. Because
 every `string` is valid UTF-8, `chars()` does not substitute replacement
 characters for malformed input.
 
-### 14.12 Performance Intent
+### 14.12 Storage
 
-String operations must be optimized because `string` is an everyday type:
-
-1. string literals use static storage
-2. assignment and argument passing are cheap and share immutable storage
-3. substring may share backing storage while keeping it alive
-4. interpolation may allocate, but implementations should fold literals and
-   avoid unnecessary intermediate strings where evaluation order permits
-5. repeated construction should use an explicit builder/buffer API in
-   allocation-sensitive code
-6. interning is permitted as an optimization, but not required by
-   semantics
+String literals use static storage. Assignment and argument passing share
+immutable backing. A substring may retain and share that backing.
+Interpolation may allocate.
 
 ### 14.13 Borrowed C Strings
 
@@ -3180,14 +3089,13 @@ View contract:
 2. a view is indexable
 3. `[]T` supports indexed mutation such as `xs[i] = value`
 4. `[]const T` is read-only and does not support indexed mutation
-5. a view remains a sequence surface, so once slice-range syntax is
-   available it may itself be sliced again
+5. a view may be sliced again with slice-range syntax
 
 Unchecked indexing is explicit:
 
 ```cyna
 unchecked {
-    const x = xs.ptr[i];
+    const x = *(xs.ptr + i); // i: usize, within the backing allocation
 }
 ```
 
@@ -3195,7 +3103,7 @@ Slice fields are intentionally simple:
 
 ```cyna
 xs.ptr // raw pointer to first element
-xs.len // number of elements
+xs.len() // number of elements
 ```
 
 Access to `ptr` is allowed, but dereferencing it follows raw pointer rules.
@@ -3288,7 +3196,9 @@ impl User: Default {
     }
 }
 
-var users: [2]User = [];
+fn default_users(): [2]User {
+    return [];
+}
 ```
 
 The `default()` call is what builds each element. Struct field defaults are not
@@ -3507,7 +3417,7 @@ io.println(users[0].name);
 Expected core operations:
 
 ```text
-users.len
+users.len()
 users.capacity
 users[i]
 users.push(x)
@@ -3570,31 +3480,20 @@ compiler's normal descriptor-driven storage operation. Growth, clearing,
 literal construction, duplicate Set insertion, and Map replacement transfer
 each stored resource exactly once.
 
-The current prelude also ships `SlotMap<T>` and `SlotMapKey` as an implemented
-container surface. `SlotMap` supports slot-map insertion, generation-checked
-membership, removal, clearing, and capacity management. It is useful to the
-current runtime and synchronization wrappers, but remains a provisional
-library extension rather than a new language-level storage primitive; its
-stable API is not part of the compact v1 container list above.
+The prelude also provides `SlotMap<T>` and `SlotMapKey`. A slot map supports
+insertion, generation-checked membership, removal, clearing, and capacity
+management. See the [standard-library reference](std/API.md) for its API.
 
-V1 language hooks still return collection items by value. Consequently:
+The Set and Map index hooks return read-only aliases. A use that would move
+an owned element out through one of those aliases is rejected. `Map.keys()`
+and `Map.values()` create snapshots. The selected key or value must be
+copyable for the corresponding snapshot operation.
 
-- direct Set indexing and Set iteration reject ownership-bearing elements
-- Map indexing rejects ownership-bearing values
-- `Map.keys()` rejects ownership-bearing keys, and `Map.values()` rejects
-  ownership-bearing values, because these methods create selected-value
-  snapshots from projected sparse entries
-
-These cases fail semantically at the user operation. They must not reach
-lowering or native-code invariants. Copyable key/value snapshots remain
-supported, including `values()` when only the Map key is ownership-bearing.
+Copyable key/value snapshots are supported, including `values()` when only
+the map key is ownership-bearing.
 
 The implementation may store metadata and backing storage however it chooses.
 Programs should not depend on representation.
-
-General language-level shared ownership, such as `ref<T>`, is not part of v1.
-Standard containers should not require hidden runtime ownership
-mechanisms in order to justify their source-level semantics.
 
 ### 15.8 Construction and Literals
 
@@ -3793,10 +3692,9 @@ The right-hand side is evaluated before replacement. If that evaluation fails,
 the field is unchanged and the capture is not created. On success, the old
 field value moves into the new local, the replacement fills the field, and
 ordinary cleanup belongs to the capture. `const` and `var` control the new
-binding. The root must be writable, the binding name must be new in the active
-scope, and borrowed-value captures are not yet supported. Capture currently
-applies to named field paths; indexed and library-defined places remain future
-extensions.
+binding. This form requires a writable named struct-field path, a fresh
+binding name in the active scope, and a displaced value without a borrow
+dependency.
 
 Packed fields remain non-addressable in safe code. Union payload aliases remain
 conservative in v1 because field syntax alone does not prove the active case.
@@ -3833,7 +3731,7 @@ fn take_users(users: List<User>): void {
 }
 
 take_users(users);
-users.len; // error: users was handed off
+users.len(); // error: users was handed off
 ```
 
 To replace the caller's binding, return the new container and let the caller
@@ -3849,7 +3747,7 @@ Element-mutating APIs should accept `[]T`:
 ```cyna
 fn zero(xs: []i32): void {
     var i: usize = 0;
-    while i < xs.len {
+    while i < xs.len() {
         xs[i] = 0;
         i = i + 1;
     }
@@ -4002,7 +3900,7 @@ provenance does not outlive the destination:
 
 ```cyna
 fn invalid_local_slice_return(): []i32 {
-    var local: [4]i32;
+    var local: [4]i32 = [];
     return local[..]; // error: returns view into local storage
 }
 ```
@@ -4023,9 +3921,13 @@ storage and temporary expression storage also cannot be returned by view.
 
 ```cyna
 fn first_half(xs: []i32): []i32 {
-    return xs[0 .. xs.len / 2]; // valid: derived from parameter view
+    return xs[0 .. xs.len() / 2];
 }
+```
 
+Returning a view into a by-value array parameter is rejected:
+
+```cyna
 fn invalid_value_param(xs: [4]i32): []i32 {
     return xs[..]; // error: by-value parameter storage ends with the call
 }
@@ -4036,59 +3938,11 @@ read may still depend on an owner/root, so it carries provenance and remains
 subject to invalidation and escape checks rather than becoming detached
 ownership.
 
-This remains true even after binding the result to a local name. For example:
-
-```cyna
-const a = xs[i].f.g;
-```
-
-`a` is a local binding name, but that does not by itself make the value an
-owned detached root. In safe v1, if `g` has an owned type, this direct
-projection read is rejected because the binding would be handoff-shaped. Spell
-the intended operation explicitly:
-
-```cyna
-const a = xs[i].f.g.clone(); // owned duplicate, when Clone is implemented
-const a = take xs[i].f.g; // detach, only for detachable place kinds
-use(&xs[i].f.g);          // alias borrow, where aliasing that place is allowed
-use(xs[i].f.g.view());    // ordinary view-producing method, when provided
-```
-
-This keeps the user-facing model explicit: direct projected access to an owned
-value means attempted handoff; `&` asks for alias borrow; `[..]` asks for a
-sequence view borrow.
-
-Projected owned value reads in handoff-shaped positions such as binding,
-assignment, return, and owned-value call arguments are rejected unless the
-program spells an explicit operation such as `.clone()`, `take`, `&`, or `[..]`
-where that operation applies.
-
-Projection is explicit by use:
-
-- `&place.field` requests an alias borrow
-- `place.field[..]` requests a slice/view borrow
-- `place.field.clone()` requests an owned duplicate
-- `take place.field` requests detachment, only where the projected place is
-  detachable
-
-Plain projected owned value reads do not implicitly become borrows. They are
-treated as attempted handoff and rejected in positions that would move cleanup
-responsibility out of an owner without an explicit detach operation.
-
-Conservative sink matrix:
-
-- rejected:
-  plain projected owned value flow into binding, assignment, return, and
-  owned-value call-argument sinks
-- accepted:
-  explicit `.clone()` of the projected owned value into those same sinks when the
-  type implements `Clone`
-- accepted:
-  explicit detachable operations such as `take` where the projected place is
-  detachable
-- not the issue:
-  borrowed/read-only projected use such as observation, container queries, and
-  borrowed container operations that already have dedicated place-first paths
+An admitted local `const` projected binding preserves the original owner and
+the selected path. See [narrowing and projection](#93-narrowing-and-projection)
+for the declaration and capture rules. A use that requires an owned result,
+such as an owned-value argument, cannot move an owned subplace by naming it.
+Use a supported clone or detachment operation as defined in chapter 17.
 
 For stored long-lived data, prefer storing the owner, not the slice:
 
@@ -4245,8 +4099,10 @@ view or address field    copy the view or address
 external handle field    copy the handle token
 ```
 
-If any field handoff occurs, the source struct binding becomes invalid as a
-whole. Cyna does not expose partially-handed-off struct values in safe code.
+Assignment of a whole struct containing an owned field makes the source
+binding unavailable as a whole. Operations that select a subplace have their
+own rules. For example, `take` leaves an optional field empty, and capture
+of an owned payload follows the moved-place rules in section 9.3.
 
 Example:
 
@@ -4422,8 +4278,6 @@ map.remove(key)   // detach a Map entry, release its key, and return ?V
 
 `take map[key]` is not defined. Indexing a Map produces a value place, not an
 optional place, so `take` cannot express keyed removal under the current rules.
-Arbitrary-position `List.remove` and `List.swap_remove` are still API proposals;
-examples must not present them as implemented operations.
 
 The user-facing ownership action vocabulary is:
 
@@ -4442,7 +4296,7 @@ The ownership operation matrix is:
 | owned field | projected handoff rejected | `root.field.clone()` when `Clone` is implemented | `&root.field` or `root.field[..]` when supported | `take root.field` when optional, or `root.field = next @ const old` to replace and capture |
 | dense `[:]T` slot | scalar read or explicit clone; ownership handoff rejected | `dense[i].clone()` when supported | `&dense[i]` | named dense/container operation with an explicit replacement policy |
 | sparse `[;]T` slot | optional-slot read | copy the present payload explicitly | alias the supported present place | `take sparse[i]` or `sparse.take(i)`; slot becomes empty |
-| `List<T>` element | language-hook indexed read; ownership handoff rejected | `list[i].clone()` when supported | `&list[i]` | `list.pop()` for the last element; arbitrary-position removal is not implemented |
+| `List<T>` element | indexed read through an alias; ownership handoff rejected | `list[i].clone()` when supported | `&list[i]` | `list.pop()` for the last element |
 | `SlotMap<T>` entry | optional lookup | copy the present payload explicitly | use the supported lookup/capture surface | `slots.remove(key)`; the generation changes |
 | `Map<K, V>` entry | language-hook indexed read; ownership handoff rejected | copy through the supported lookup surface | alias through the supported lookup surface | `map.remove(key)` releases the key and returns the value as `?V` |
 
@@ -4494,7 +4348,8 @@ cleaned up before the new value becomes the binding's current occupant.
 
 ```cyna
 fn reset_local(xs: List<i32>): void {
-    xs = []; // rebinds local xs only
+    var local = xs;
+    local = [];
 }
 ```
 
@@ -4765,21 +4620,6 @@ Model note:
   If a value must outlive the scoped block, it must be created in a non-scoped
   allocator context or later copied into one explicitly.
 
-This design is grounded in two established ideas:
-
-1. region or arena allocation
-2. allocator-aware container construction
-
-The region side has strong theoretical precedent: many systems model temporary
-allocation with lexical lifetime boundaries and reject values that outlive the
-region they were allocated from. Cyna's `using scoped alloc = ... {}` follows
-that shape directly.
-
-The allocator-aware container side has strong practical precedent: systems
-languages and runtime libraries commonly let containers remember which
-allocator created them, and copies allocate in the current allocator. Cyna uses
-that same rule for lists, maps, sets, strings, and storage-backed values.
-
 What Cyna guarantees:
 
 1. ordinary allocation uses the current allocator context
@@ -4795,44 +4635,11 @@ This also applies when the outward-flowing value is projected from a
 scoped-owned aggregate and the compiler can still see that the projected value
 itself is non-capturing.
 
-What Cyna does not claim yet:
-
-1. full whole-program escape analysis
-2. automatic promotion from scoped to non-scoped allocation
-3. function-signature allocation effects in v1
-4. a finalized standard-library API for explicit allocator promotion or cloning
-
 ## 19. Allocation Behavior
 
-This chapter describes allocation-policy expectations rather than introducing a
-separate ownership model. Ownership and cleanup rules still come from chapters
-11 and 17-18.
-
-Cyna v1 does not require allocation effects in function signatures. There is no
-mandatory `alloc` or `noalloc` marker.
-
-Allocation is controlled by ordinary language and library rules:
-
-1. allocation uses the current allocator context
-2. containers capture their allocator when created
-3. APIs that may allocate should document that behavior
-4. allocation-sensitive code should use preallocated storage and explicit
-   assume-capacity operations
-5. tooling may analyze or report allocations without requiring source-level
-   effect annotations
-
-Example:
-
-```cyna
-scores.reserve(1024);
-
-fn update(scores: &Map<string, i32>): void {
-    scores.set_assume_capacity("alice", 20);
-}
-```
-
-Exact standard library names are provisional. The important rule is that Cyna
-does not need a function-level allocation marker in v1.
+Allocation uses the current allocator context. Containers retain the
+allocator selected at construction. See chapter 18 for allocator scope and
+cleanup rules.
 
 Allocation exposed through ordinary v1 language and container operations is
 infallible at the type level. `new T`, owned storage construction, interpolation,
@@ -4847,10 +4654,6 @@ The current failure contract is:
 4. if the installed allocator returns no storage for a non-zero request,
    execution aborts
 5. reallocating and failing to obtain the requested storage also aborts
-
-Allocator-specific recoverable failure is not part of the v1 language surface.
-Adding it would change the types and control flow of allocation expressions and
-requires a separate language proposal.
 
 # Part IV. Expressions and Execution
 
@@ -5158,7 +4961,7 @@ Conversions rejected at compile time are:
 
 `as~` is the explicit representation reinterpretation operator.
 
-Current allowed `as~` conversions are:
+The permitted `as~` conversions are:
 
 1. `int -> packed struct`
    Rule: the source integer type must have an explicit semantic width, the
@@ -5176,6 +4979,8 @@ Current allowed `as~` conversions are:
 5. `raw pointer -> raw pointer`
    Rule: the address is preserved and only the pointee type changes. Both
    pointer types must be raw pointers.
+6. `int -> float` and `float -> int`
+   Rule: the integer and floating-point types must have the same bit width.
 
 Examples:
 
@@ -5393,30 +5198,8 @@ hashing requirements explicitly and call `.equal(...)` and `.hash(...)`; this
 does not change the separate rule that `==` is compiler-known and not
 protocol-backed in v1.
 
-The compiler retains inferred operations and declared protocol method uses as
-separate structured SIR facts, so the contract is reviewable without forcing an
-instantiation. Running
-`cyna build --emit-sir` emits deterministic entries of this form before the
-lowered declarations:
-
-```text
-requires module::declaration<T>: copy @+source_offset
-requires module::declaration<T>: eq @+source_offset
-requires module::declaration<T>: copy @+source_offset [projection]
-requires module::declaration<T>: hash @+source_offset [declared module::Hash]
-```
-
-Each distinct declaration/parameter/operation/origin-class/authority tuple appears once;
-declared method authority includes the protocol identity. An inferred operator
-`eq` and a declared protocol method `eq` therefore remain separate facts. The offset
-identifies the body operation that introduced it. `[projection]` marks an
-inferred operation on a generic-derived projection rather than on the parameter
-itself; it does not transfer that parameter's declared protocol authority to
-the projected type. Local aliases and resolved generic fields retain their
-symbolic origin in both inferred-operation and declared-method inspection.
-When an instantiation fails,
-the compiler diagnoses the call site, links the generic declaration, and keeps
-the operation-level body diagnostic as the concrete reason.
+A protocol bound applies to its type parameter. Accessing a field of that
+parameter's type does not apply the bound to the field's type.
 
 ### Type-dependent conditions
 
@@ -5630,7 +5413,7 @@ names.
 The formatter writes `::` without surrounding spaces. The older
 `Protocol.method(receiver, ...)` spelling remains available for compatibility,
 but it does not replace the type-subject form. Type-subject protocol calls take
-positional arguments; named arguments are not supported in this form yet.
+positional arguments.
 
 An explicit call selects among accessible protocols by method name and the
 parameter signature after substituting the subject type. Existing argument
@@ -5695,9 +5478,9 @@ fn main(): i32 {
 ```cyna
 import std.parse;
 
-const value = parse.parse<u64>("42") catch (problem) {
-    return problem;
-};
+fn parse_count(text: string): u64 {
+    return parse.parse<u64>(text) catch (problem) => 0;
+}
 ```
 
 The builtin integer implementations parse the whole input as base 10. A leading
@@ -5837,8 +5620,8 @@ allowed:
 
 ```cyna
 struct RawWriter {
-    ctx: *void;
-    write: fn(ctx: *void, bytes: []const u8): IoStatus;
+    ctx: *c_void;
+    write: fn(ctx: *c_void, bytes: []const u8): usize;
 }
 ```
 
@@ -6012,46 +5795,8 @@ The supported alternatives are to keep the lambda as the direct argument to a
 context beside a function pointer. The compiler diagnostic must state both the
 call-local lifetime rule and these alternatives.
 
-Example std-facing use:
-
-```cyna
-import std.io;
-
-type WriterWriteFn = c fn(*c_char, c_llong, ?*c_void): c_llong;
-
-std.io.install_stdout_writer(sink_write, none);
-```
-
-`std.io` currently exposes the callback and context as separate arguments.
-There is no public `Writer` wrapper in v1. User code should install writers
-through this module rather than binding lower-level runtime symbols directly.
-
-Here `ctx` is explicit callback state supplied by the caller. It replaces
-closure capture for low-level callback APIs.
-
-The allocator surface follows the same pattern. User-facing allocator
-installation lives in `std.alloc`:
-
-```cyna
-import std.alloc;
-
-struct RootAllocator {
-    ctx: *c_void;
-    alloc_fn: c fn(*c_void, c_size_t): *c_void;
-    realloc_fn: c fn(*c_void, *c_void, c_size_t): *c_void;
-    free_fn: c fn(*c_void, *c_void): void;
-}
-
-std.alloc.install_root_allocator(RootAllocator {
-    ctx: 0 as~ *c_void,
-    alloc_fn: my_alloc,
-    realloc_fn: my_realloc,
-    free_fn: my_free,
-});
-```
-
-`init_bump_root(heap: []u8)` is the convenience entry point over that same
-root-allocator installation model rather than a separate allocator mechanism.
+The [I/O API](std/IO.md) and [allocator API](std/ALLOC.md) document callbacks
+that receive explicit context from their caller.
 
 ### 22.3 Syntax Attributes
 
@@ -6139,10 +5884,8 @@ does not expand the source-level C boundary.
 
 ### Canonical Declaration Spellings
 
-The semantic keywords `extern`, `export`, `c`, `asm`, and the type spelling
-`c fn(...)` are permanent parts of the v1 language. They are the canonical
-source spellings for the core C/assembly ABI concepts and are not scheduled for
-deprecation.
+The keyword forms use `extern`, `export`, `c`, and `asm`. The
+`c fn(...)` type uses the target's C calling convention.
 
 The accepted declaration-attribute equivalents are:
 
@@ -6247,8 +5990,10 @@ extern {
     c("__bss_end") const __bss_end: *u8;
 }
 
-extern c("errno") var errno_value: c_int;
 ```
+
+The equivalent standalone form for the first declaration is
+`extern c("errno") var errno_value: c_int;`.
 
 Ordinary extern globals import external storage. Raw-pointer extern globals are
 imported as symbol addresses, which makes linker-defined section markers and
@@ -6834,84 +6579,15 @@ fn enable_interrupts(): void {
 }
 ```
 
-## 25. Standard Library Shape
+## 25. Standard Library and Tooling
 
-The standard library is expected to be modular and systems-oriented.
+[Standard Library and Runtime API](STD_RUNTIME_API.md) lists the bundled
+modules and their APIs. [Concurrency](CONCURRENCY.md) defines the hosted
+task, thread, and synchronization contracts.
 
-Core module areas:
-
-```text
-std.io
-std.fs
-std.time
-std.process
-std.thread
-std.sync
-std.slice
-std.json
-std.alloc
-std.string
-std.c
-std.prelude
-```
-
-The library should avoid hidden allocation in APIs that look low-level. APIs
-that allocate should state allocator behavior clearly. The names below are a
-mix of shipped modules and reserved module areas; the availability table is
-the source of truth for the current distribution.
-
-### Hosted concurrency
-
-[CONCURRENCY.md](CONCURRENCY.md) is the authority for the current hosted
-concurrency contract. It separates the task APIs for day-to-day work, the
-low-level `Thread` handle API, and synchronization primitives. The task APIs
-are stable within the owned-input and target limits in that document; see
-`STATUS.md` for availability. The general ownership, alias, cleanup, and `unchecked` rules
-in this specification still apply at concurrency boundaries.
-
-Module availability should be explicit:
-
-```text
-core         available in hosted and freestanding targets
-hosted       requires OS-facing services and is rejected for freestanding targets
-freestanding board/bring-up oriented support for low-level environments
-```
-
-Standard-library availability in the current repository:
-
-| Module | Status | Current target scope |
-| --- | --- | --- |
-| `std.prelude` | Implemented | core targets |
-| `std.alloc` | Implemented, constrained | core targets |
-| `std.fmt` | Implemented, constrained | core targets; generic bounded formatting of supported primitive values into caller-provided buffers |
-| `std.parse` | Implemented, constrained | core targets; generic `FromString` entry point with strict builtin parsing for integers, `bool`, `string`, `char`, `f32`, and `f64` |
-| `std.testing` | Implemented, constrained | core targets; used by `cyna test` |
-| `std.io` | Implemented, constrained | core targets; runtime writer callback plus byte reader/writer protocols and bounded helpers |
-| `std.slice` | Implemented, constrained | core targets; generic search, sorting, and swapping plus byte-slice mutation |
-| `std.json` | Implemented, constrained | core targets; strict RFC 8259 parse/stringify and ordered value tree |
-| `std.encoding` | Implemented, initial surface | hosted macOS arm64, Linux x86-64, and Windows x86-64; UTF-8 diagnostics and strict hex conversion |
-| `std.crypto` | Implemented, initial surface | hosted macOS arm64, Linux x86-64, and Windows x86-64 in the package manifest; native behavior verified on macOS arm64 |
-| `std.fs` | Implemented, constrained | hosted; manifest lists macOS arm64, Linux x86-64, and Windows x86-64; file stream behavior verified on macOS arm64 |
-| `std.path` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
-| `std.time` | Implemented, constrained | hosted; manifest lists macOS arm64, Linux x86-64, and Windows x86-64; native behavior verified on macOS arm64 |
-| `std.process` | Implemented, constrained | hosted; currently shipped for `aarch64-apple-darwin` |
-| `std.thread` | Implemented, constrained | hosted; package manifest admits macOS arm64, Linux arm64 and Linux x86-64; native behavior verified on macOS arm64 |
-| `std.sync` | Implemented, constrained | hosted; package manifest admits macOS arm64, Linux arm64, Linux x86-64 and Windows x86-64; native behavior verified on macOS arm64, with Windows x86-64 ABI checks passing |
-| `std.string` | Reserved / planned | no shipped module yet; `string.chars()` is a built-in type method supplied by the prelude |
-| `std.c` | Reserved / planned | no shipped module yet |
-
-`std.embedded.arch`, `std.embedded.mmio`, and `std.embedded.hal` provide
-shared low-level facilities on their declared targets. SoC and board support
-are separate packages under `packages/hal`, not modules of `std`.
-
-“Core” and “hosted” are intended portability classes, not a promise that
-every target in that class already has a distribution archive. The compiler
-rejects a module when the selected package manifest does not provide it for
-the target.
-
-Core language-adjacent types such as `string`, `[:]T`, `[;]T`, `List<T>`,
-`Map<K,V>`, and `Set<T>` should not force a second parallel family of
-container modules in the standard library.
+A target must be admitted by the module's package manifest before the module
+can be imported. Core modules serve hosted and freestanding targets. Hosted
+modules depend on platform services.
 
 ### 25.1 `std.prelude`
 
@@ -6926,8 +6602,7 @@ pub fn panic(message: string): void
 ```
 
 `panic(message)` writes a minimal panic line through the runtime writer and
-then aborts. Source locations, stack traces, and typed panic payloads are
-outside the v1 surface.
+then aborts.
 
 A direct `panic(message);` statement is terminal for control flow, including
 in a function declared to return a value. A direct `assert(false);` statement
@@ -6939,144 +6614,11 @@ The prelude also provides the language-adjacent `List<T>`, `Map<K,V>`, and
 
 ### 25.2 `std.slice`
 
-`std.slice` contains slice utilities. It is a core module: it does not assume
-files, processes, clocks, environment variables, or other hosted services.
-
-Search operations use `Equal`; natural sorting uses `Order`; alternative
-sorting uses a comparator. Byte mutation remains separate:
-
-```cyna
-pub enum CopyError: i32 {
-    destination_too_small = 0,
-}
-
-pub enum Stability {
-    stable;
-    unstable;
-}
-
-pub fn index_of<T: Equal>(haystack: []const T, needle: []const T): ?usize
-pub fn contains<T: Equal>(haystack: []const T, needle: []const T): bool
-pub fn starts_with<T: Equal>(haystack: []const T, prefix: []const T): bool
-pub fn ends_with<T: Equal>(haystack: []const T, suffix: []const T): bool
-
-pub fn swap<T>(items: []T, left: usize, right: usize): void
-pub fn sort<T: Order>(
-    items: []T,
-    stability: Stability = Stability.stable,
-): void
-pub fn sort_by<T>(
-    items: []T,
-    compare: fn (&const T, &const T): Ordering,
-    stability: Stability = Stability.stable,
-): void
-
-pub fn fill(dest: []u8, value: u8): void
-pub fn zero(dest: []u8): void
-pub fn copy_into(dest: []u8, source: []const u8): void!CopyError
-```
-
-Search functions borrow elements and never allocate. `index_of` returns
-`0` for an empty needle and `none` when the needle is not present.
-
-`swap` exchanges two dense slice elements without cloning or dropping them.
-The function traps when either index is outside the slice. Equal indexes are
-valid and do nothing.
-
-`sort` and `sort_by` mutate the slice in place. Stable sorting is the default
-and preserves the original relative order of equal values. Unstable sorting
-may reorder equal values. Both forms perform `O(n log n)` comparisons and
-exchanges. Stable sorting uses two `n`-element `usize` index lists; unstable
-sorting uses constant auxiliary storage. Neither path clones or drops the
-elements while sorting. Empty and one-element slices require no comparisons
-or exchanges.
-
-Mutation functions operate on `[]u8`. `copy_into` copies `source.len()` bytes
-into the beginning of `dest` and returns `CopyError.destination_too_small` when
-`dest.len() < source.len()`.
-
-`std.slice` does not expose raw pointer copy/move/fill, uninitialized memory,
-alignment helpers, or an overlapping-copy contract in v1. Those operations need
-sharper safety rules before they belong in the safe standard-library surface.
-
-`string` keeps its text-facing methods such as `contains`, `starts_with`,
-`ends_with`, and `find`. Use `std.slice` for slices, including a
-`string.bytes()` view.
+See the [slice API](std/SLICE.md) for search, sorting, and byte operations.
 
 ### 25.3 `std.json`
 
-`std.json` is a core module for strict RFC 8259 JSON parsing and
-serialization. It does not extend the grammar with comments, trailing commas,
-NaN, Infinity, or JSON5 syntax.
-
-Import the namespace for functions and import `Error` explicitly when naming
-the error category:
-
-```cyna
-import std.json;
-import { Error } from std.json;
-```
-
-The public value surface is:
-
-```cyna
-pub enum Error: i32 {
-    unexpected_end = 0,
-    invalid_token,
-    invalid_escape,
-    invalid_unicode,
-    trailing_data,
-    duplicate_key,
-    depth_exceeded,
-    invalid_utf8,
-}
-
-pub union Value {
-    null;
-    bool: bool;
-    number: Number;
-    string: string;
-    array: Array;
-    object: Object;
-}
-
-pub union JSONText = string | []u8 | []const u8;
-
-pub fn parse<T: JSONText>(text: T): Value!Error
-pub fn validate<T: JSONText>(text: T): void!Error
-pub fn stringify(value: &const Value, pretty: bool = true): string
-```
-
-`parse` and `validate` accept a Cyna `string`, `[]u8`, or `[]const u8`. Every
-form validates the input as UTF-8 and returns `Error.invalid_utf8` on malformed
-input. The `T!Error` error category is an integer-backed enum, so callers
-receive a stable error category rather than a rich error payload. A later
-detailed-diagnostic API may add byte positions without changing the ordinary
-`T!Error` contract.
-
-Parsed values own their string, number, array, and member storage. Allocation
-follows the ordinary current-allocator and infallible-at-the-type-level rules
-in chapter 19. `validate` runs the parser and discards the resulting value, so
-validation uses the same allocation behavior as parsing. Object members
-preserve source order, and `Number.spelling` preserves the validated JSON
-number text exactly. This retains negative zero, exponents, and integers
-outside the `i64` range without approximating them.
-
-Object member names are compared by decoded string contents. Duplicate names
-are rejected with `Error.duplicate_key`. Empty and non-empty objects and arrays
-both preserve their order. Nesting is bounded to protect the parser from
-hostile input; exceeding the limit returns `Error.depth_exceeded`. Encoding
-applies the same bound before recursive descent.
-
-`Object.find_index` and `Object.contains` provide non-trapping lookup. Object and
-array index syntax return borrowed `&const Value` and trap when the key or
-position is absent. `stringify` emits deterministic member order and normalizes
-string escapes. It uses a two-space indent by default; pass `pretty = false`
-for compact output.
-
-Typed struct encoding/decoding and incremental streaming are not part of the
-initial module. They require separate design work around reflection or codec
-protocols and a public reader/writer abstraction.
+See the [JSON API](std/JSON.md) for parsing, validation, and serialization.
 
 ### 25.4 Naming Conventions
 
@@ -7133,12 +6675,11 @@ enum IoStatus: i32 {
 Tests are first-class:
 
 ```cyna
-// parser.test.cy
-import { parse_i32 } from .parser;
+// parse.test.cy
+import std.parse;
 
 test "parse integer" {
-    const value = parse_i32("123")!;
-
+    const value = parse.parse<i32>("123") catch (code) => 0;
     assert(value == 123);
 }
 ```
@@ -7154,34 +6695,10 @@ friend visibility changes access only; foo must still be imported explicitly
 test modules cannot be imported and normal builds exclude them
 foo.test.cy may exist without foo.cy
 dots in import syntax always represent directory boundaries
-assert is built in for tests
+assert can check a condition inside a test
 ```
 
-V1 tool commands:
-
-```text
-cyna build
-cyna run
-cyna test
-cyna check
-cyna fmt
-cyna doc
-cyna clean
-cyna install
-cyna package
-cyna lsp
-cyna version
-```
-
-`cyna fmt [paths...] [--check]` formats source and applies conservative syntax
-normalization, including directly repeated simple struct construction types and
-redundant checked integer casts used as a complete index-hook key expression.
-It preserves comments and literal text; `--check` reports differences without
-writing. See `BUILD.md` for traversal, normalization scope, and exit statuses.
-`cyna doc [path] [--output <path>] [--title <text>] [--include-private] [--check]`
-renders source doc comments as Markdown. A package directory with `cyna.toml`
-is documented module by module in manifest order. `--check` verifies that the
-file named by `--output` matches the generated documentation.
+See [Build](BUILD.md) for command options and project layout.
 
 ## 26. Example Program
 
@@ -7221,6 +6738,3 @@ The v1 language surface is:
 11. C ABI import/export, C-layout metadata, exported constants for asm, and
     inline asm inside `unchecked`
 12. hosted `std.thread` and `std.sync` concurrency primitives
-
-Features outside this surface require explicit design before becoming part of
-the language or standard-library contract.

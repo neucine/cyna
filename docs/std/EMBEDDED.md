@@ -25,7 +25,7 @@ separate. `update_raw_bits` and `clear_raw_bits` are for ordinary read/write
 registers; the byte views are for registers whose manuals allow 8-bit access.
 
 Concrete register maps, boards, and drivers live in [hardware
-packages](https://github.com/neucine/cyna/tree/main/packages/hal). For example, the FE310 package
+packages](https://github.com/neucine/cyna/tree/master/packages/hal). For example, the FE310 package
 provides a generated register map, while the QEMU AArch64 virt board package
 provides a PL011 UART implementation. Drivers can use `std.fmt` to prepare
 text in caller storage and then send it through their own device API.
