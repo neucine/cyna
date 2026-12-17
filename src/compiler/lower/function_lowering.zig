@@ -232,6 +232,13 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
                 try self.defineProjectedLocal(local.name, place.ty, place.ptr_value);
                 return;
             }
+            if (local.is_borrowed_capture) {
+                if (local.checked_effect != null) return error.LowerInvariantViolation;
+                const place = try @TypeOf(self.*).lowerAddressableBorrowedProjectionPlacePointer(self, local.init);
+                if (!self.mb.typeIdsEqual(place.ty, ty)) return error.LowerInvariantViolation;
+                try self.defineProjectedLocal(local.name, place.ty, place.ptr_value);
+                return;
+            }
             var slot = try self.defineLocal(local.name, ty);
             if ((try self.mb.canonicalTypeNode(local.type_id)).* == .ref_) try self.setLocalReadThroughAlias(local.name, true);
             if (local.init.* == .from_raw) {

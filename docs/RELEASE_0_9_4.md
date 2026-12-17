@@ -7,14 +7,16 @@ source paths and restores `try` as an ordinary identifier.
 
 ## Pattern captures
 
-- Capturing through a reference, an explicit borrow, or a projected place read
-  aliases the active payload. The capture is read-only, owns no cleanup, and
-  does not need an extra `&` after a projection such as `holder.slot`.
-- Capturing a plain or shared payload from owned storage keeps its ordinary
-  copy or shared-value behavior. The source keeps its value.
-- Capturing an owned payload from owned storage moves the matching optional or
-  union payload into the capture. The source slot is consumed and its duplicate
-  cleanup is suppressed.
+- A reference subject aliases the storage it refers to, including explicit
+  borrows and reference-returning lookups. The capture is read-only and owns
+  no cleanup.
+- A projected place read aliases an owned payload, so a projection such as
+  `holder.slot` does not need an extra `&`. A plain or shared payload keeps its
+  ordinary copy or shared-value behavior.
+- Capturing an owned payload from an owned place, temporary, or transferred
+  result moves the matching optional or union payload into the capture. The
+  source slot is consumed and its duplicate cleanup is suppressed. A plain or
+  shared payload keeps its ordinary copy or shared-value behavior.
 - Moved state is tracked per field and index across branches and loops.
   Disjoint fields remain usable, and assignment to the moved path or a parent
   clears the moved state.
@@ -37,9 +39,8 @@ source paths and restores `try` as an ordinary identifier.
 ## Upgrade notes
 
 - No syntax migration is required from 0.9.2.
-- Code that uses a pattern capture with an owned source may need to test a
-  reference (`&owner.slot`) when it wants a read-only alias that leaves the
-  source available, or use `.clone()` when it needs an independent owner.
+- To read an owned value without moving it, test a reference (`&value`) or a
+  projected place. Use `.clone()` when an independent duplicate is needed.
 - Adjustments that wrapped a capture in `take` only to satisfy 0.9.3's forced
   projection rule can be removed. `take` remains available for deliberate
   place detachment.

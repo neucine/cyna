@@ -476,6 +476,29 @@ test "projected binding blocks overlapping field replacement" {
     try expectSemanticFailedMessage(std.testing.allocator, "projected_field_replacement", source, "overlapping borrow `field` is live");
 }
 
+test "borrowed capture only blocks mutations overlapping its projected field" {
+    const prefix =
+        \\struct Payload { values: List<i32>; }
+        \\struct Owner { slot: ?Payload; sibling: i32; }
+    ;
+    try expectSemanticSuccess(std.testing.allocator, "borrowed_capture_disjoint_field_mutation", prefix ++
+        \\fn update(owner: &Owner): void {
+        \\    if &owner.slot is payload {
+        \\        owner.sibling = payload.values.len() as i32;
+        \\    }
+        \\}
+        \\fn main(): void {}
+    );
+    try expectSemanticFailedMessage(std.testing.allocator, "borrowed_capture_overlapping_field_mutation", prefix ++
+        \\fn update(owner: &Owner): void {
+        \\    if &owner.slot is payload {
+        \\        owner.slot = none;
+        \\    }
+        \\}
+        \\fn main(): void {}
+    , "overlapping borrow `payload` is live");
+}
+
 test "projected binding and writable aliases cannot overlap" {
     const prefix =
         \\struct Inner { items: [:]i32; }

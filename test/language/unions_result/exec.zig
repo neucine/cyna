@@ -2304,6 +2304,108 @@ test "native explicit borrow capture aliases an optional payload place" {
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_optional_explicit_borrow_capture.cy", source, 42);
 }
 
+test "native borrowed capture permits disjoint field mutation" {
+    const source =
+        \\struct Payload { values: List<i32>; }
+        \\struct Holder {
+        \\    slot: ?Payload;
+        \\    sibling: i32;
+        \\}
+        \\
+        \\fn update(holder: &Holder): i32 {
+        \\    if holder.slot is payload {
+        \\        holder.sibling = payload.values.len() as i32;
+        \\        return holder.sibling * 21;
+        \\    }
+        \\    return 0;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var values = list<i32>();
+        \\    values.push(21);
+        \\    values.push(21);
+        \\    var holder = Holder { slot: Payload { values: values }, sibling: 0 };
+        \\    return update(&holder);
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_borrowed_capture_disjoint_field_mutation.cy", source, 42);
+}
+
+test "native plain projected capture permits same-slot replacement" {
+    const source =
+        \\fn accumulate(gradients: &List<?usize>, index: usize, contribution: usize): usize {
+        \\    if gradients[index] is prior {
+        \\        const updated = prior + contribution;
+        \\        gradients[index] = updated;
+        \\        return updated;
+        \\    }
+        \\    gradients[index] = contribution;
+        \\    return contribution;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var gradients: List<?usize> = list<?usize>();
+        \\    gradients.push(12);
+        \\    gradients.push(none);
+        \\    const first = accumulate(&gradients, 0, 4);
+        \\    const second = accumulate(&gradients, 1, 26);
+        \\    return (first + second) as i32;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_plain_projected_capture_replacement.cy", source, 42);
+}
+
+test "native borrowed capture alias owns no independent cleanup" {
+    const source =
+        \\struct Payload { rows: List<usize>; }
+        \\struct Holder { slot: ?Payload; }
+        \\
+        \\fn repeated(holder: &const Holder): usize {
+        \\    if holder.slot is payload {
+        \\        const alias = payload;
+        \\        return alias.rows.len();
+        \\    }
+        \\    return 0;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var rows = list<usize>();
+        \\    rows.push(21);
+        \\    rows.push(21);
+        \\    const holder = Holder { slot: Payload { rows: rows } };
+        \\    return repeated(&holder) as i32;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_borrowed_capture_alias_cleanup.cy", source, 2);
+}
+
+test "native projected local indexes a hooked container field" {
+    const source =
+        \\struct Payload { rows: List<usize>; }
+        \\struct Holder { slot: ?Payload; }
+        \\
+        \\fn first(holder: &const Holder): usize {
+        \\    if holder.slot is payload {
+        \\        const rows = payload.rows;
+        \\        return rows[0];
+        \\    }
+        \\    return 0;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var rows = list<usize>();
+        \\    rows.push(42);
+        \\    const holder = Holder { slot: Payload { rows: rows } };
+        \\    return first(&holder) as i32;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_projected_local_hooked_index.cy", source, 42);
+}
+
 test "native take remains independent of optional payload capture" {
     const source =
         \\struct Holder {
@@ -2354,6 +2456,156 @@ test "native projected union capture borrows the payload place" {
     ;
 
     try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_union_projection_capture_borrow.cy", source, 42);
+}
+
+test "native borrowed switch payload keeps nested capture borrowed" {
+    const source =
+        \\struct Payload {
+        \\    rows: List<usize>;
+        \\}
+        \\
+        \\union Token {
+        \\    payload: ?Payload;
+        \\    empty;
+        \\}
+        \\
+        \\fn count(token: &const Token): usize {
+        \\    switch token {
+        \\    .payload(slot) => {
+        \\        if slot is payload {
+        \\            return payload.rows.len();
+        \\        }
+        \\        return 0;
+        \\    }
+        \\    .empty => {
+        \\        return 0;
+        \\    }
+        \\    }
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var rows = list<usize>();
+        \\    rows.push(21);
+        \\    rows.push(21);
+        \\    const token: Token = .payload(Payload { rows: rows });
+        \\    return (count(&token) * 21) as i32;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_borrowed_switch_nested_capture.cy", source, 42);
+}
+
+test "native borrowed switch payload inside a loop aliases without owning cleanup" {
+    const source =
+        \\struct Payload {
+        \\    values: List<usize>;
+        \\}
+        \\
+        \\union Action {
+        \\    first: Payload;
+        \\    second: Payload;
+        \\}
+        \\
+        \\struct Node {
+        \\    action: Action;
+        \\}
+        \\
+        \\struct Graph {
+        \\    nodes: List<Node>;
+        \\}
+        \\
+        \\fn total(graph: &const Graph): usize {
+        \\    var sum: usize = 0;
+        \\    for node in graph.nodes[..] {
+        \\        switch node.action {
+        \\        .first(payload) => {
+        \\            const alias = payload;
+        \\            sum = sum + alias.values.len();
+        \\        }
+        \\        .second(payload) => {
+        \\            const alias = payload;
+        \\            sum = sum + alias.values[0];
+        \\        }
+        \\        }
+        \\    }
+        \\    return sum;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var first_values = list<usize>();
+        \\    first_values.push(20);
+        \\    first_values.push(21);
+        \\    var second_values = list<usize>();
+        \\    second_values.push(40);
+        \\    var nodes = list<Node>();
+        \\    nodes.push(Node { action: .first(Payload { values: first_values }) });
+        \\    nodes.push(Node { action: .second(Payload { values: second_values }) });
+        \\    const graph = Graph { nodes: nodes };
+        \\    return total(&graph) as i32;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_borrowed_switch_loop_alias.cy", source, 42);
+}
+
+test "native for binding switch keeps its borrowed union source intact" {
+    const source =
+        \\struct Payload {
+        \\    values: List<usize>;
+        \\}
+        \\
+        \\union Item {
+        \\    payload: Payload;
+        \\    number: usize;
+        \\}
+        \\
+        \\fn clone_items(source: &const List<Item>): List<Item> {
+        \\    var out: List<Item> = list<Item>();
+        \\    for item in source[..] {
+        \\        switch item {
+        \\        .payload(payload) => {
+        \\            out.push(.payload(Payload { values: payload.values.clone() }));
+        \\        }
+        \\        .number(number) => {
+        \\            out.push(.number(number));
+        \\        }
+        \\        }
+        \\    }
+        \\    return out;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    var payload = Payload { values: list<usize>() };
+        \\    payload.values.push(21);
+        \\    payload.values.push(21);
+        \\    var source: List<Item> = list<Item>();
+        \\    source.push(.payload(payload));
+        \\    var copied = clone_items(&source);
+        \\    var total: usize = 0;
+        \\    switch source[0] {
+        \\    .payload(original) => {
+        \\        total = total + original.values.len();
+        \\    }
+        \\    .number(number) => {
+        \\        total = total + number;
+        \\    }
+        \\    }
+        \\    switch copied[0] {
+        \\    .payload(copy) => {
+        \\        total = total + copy.values[0];
+        \\    }
+        \\    .number(number) => {
+        \\        total = total + number;
+        \\    }
+        \\    }
+        \\    if total == 23 {
+        \\        return 42;
+        \\    }
+        \\    return 0;
+        \\}
+    ;
+
+    try helpers.expectNativeSourceExitCode(std.testing.allocator, "native_for_binding_switch_source_intact.cy", source, 42);
 }
 
 test "native type union capture moves an owned payload until replacement" {

@@ -2662,7 +2662,10 @@ pub fn Owner(comptime host: anytype) type {
                         if (resolvePlace(context, program, current_module, globals, locals.items, source)) |place| {
                             if (place.roots.hasAny()) {
                                 binding.borrowed_place.roots = place.roots;
-                                binding.borrowed_place.projection = ownership_owner.PlaceProjectionPath.conservativeRoot();
+                                binding.borrowed_place.projection = if (place.projection.has_root)
+                                    place.projection
+                                else
+                                    ownership_owner.PlaceProjectionPath.conservativeRoot();
                                 binding.borrowed_place.mode = .alias;
                             }
                         }
@@ -2809,8 +2812,25 @@ pub fn Owner(comptime host: anytype) type {
                 var local = try localBinding(context, name, payload_type orelse unreachable, false, false);
                 local.generic_shape = payload_shape;
                 local.generic_origin = subject_origin;
+                local.capture_mode = payload_mode;
+                local.is_borrowed_capture = payload_mode == .borrow;
                 local.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, payload_provenance);
                 local.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, local.provenance);
+                if (local.is_borrowed_capture) {
+                    const source = if (subject_expr) |expr| if (expr.* == .address_of) expr.address_of.expr else expr else null;
+                    if (source) |expr| {
+                        if (resolvePlace(context, program, current_module, globals, locals.items, expr)) |place| {
+                            if (place.roots.hasAny()) {
+                                local.borrowed_place.roots = place.roots;
+                                local.borrowed_place.projection = if (place.projection.has_root)
+                                    place.projection
+                                else
+                                    ownership_owner.PlaceProjectionPath.conservativeRoot();
+                                local.borrowed_place.mode = .alias;
+                            }
+                        }
+                    }
+                }
                 local.projection_origin = subject_expr;
                 binding = local;
             }
@@ -3767,6 +3787,7 @@ pub fn Owner(comptime host: anytype) type {
             subject_expr: ?*ast.Expr,
             payload_shape: *const generic_shapes.Shape,
             subject_origin: ?GenericReceiverOrigin,
+            capture_mode: sir.CaptureMode,
             entry_len: usize,
         ) SemaError!struct { body: []const sir.Stmt, state: []LocalBinding, payload_binding_id: ?identity.BindingId } {
             std.debug.assert(locals.items.len == entry_len);
@@ -3780,8 +3801,25 @@ pub fn Owner(comptime host: anytype) type {
                 payload_binding_id = binding.binding_id;
                 binding.generic_shape = payload_shape;
                 binding.generic_origin = subject_origin;
+                binding.capture_mode = capture_mode;
+                binding.is_borrowed_capture = capture_mode == .borrow;
                 binding.provenance = try switchPayloadCaptureProvenance(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, payload_provenance);
                 binding.borrowed_place = try borrowedPlaceDependencyForStoredValue(context, path, program, current_module, globals, locals.items, subject_expr, payload_type orelse unreachable, binding.provenance);
+                if (binding.is_borrowed_capture) {
+                    const source = if (subject_expr) |expr| if (expr.* == .address_of) expr.address_of.expr else expr else null;
+                    if (source) |expr| {
+                        if (resolvePlace(context, program, current_module, globals, locals.items, expr)) |place| {
+                            if (place.roots.hasAny()) {
+                                binding.borrowed_place.roots = place.roots;
+                                binding.borrowed_place.projection = if (place.projection.has_root)
+                                    place.projection
+                                else
+                                    ownership_owner.PlaceProjectionPath.conservativeRoot();
+                                binding.borrowed_place.mode = .alias;
+                            }
+                        }
+                    }
+                }
                 binding.projection_origin = subject_expr;
                 try locals.append(allocator, binding);
                 added_payload_binding = true;
@@ -3840,6 +3878,7 @@ pub fn Owner(comptime host: anytype) type {
                 subject_expr,
                 payload_shape,
                 subject_origin,
+                capture_mode,
                 entry_snapshot.len,
             );
             errdefer {
@@ -3926,6 +3965,41 @@ pub fn Owner(comptime host: anytype) type {
             if (source_local.binding_mode == .owning and source_local.binding_id != owner.binding_id) return null;
             if (!try projectedPathIsStable(context, path, program, owner.type_id, place.projections.?)) return null;
             return .{ .root = place.root, .projections = place.projections, .non_owning = true };
+        }
+
+        fn borrowedAliasDependency(
+            context: *SemaContext,
+            path: []const u8,
+            program: ast.Program,
+            locals: []const LocalBinding,
+            metadata: sir.ExprMetadata,
+            value_type: semantic_types.TypeId,
+        ) SemaError!?ownership_owner.BorrowedPlaceDependency {
+            if (!try canonicalTypeIsOwnedValue(context, path, program, value_type)) return null;
+            const place = metadata.checkedPlacePath() orelse return null;
+            const root_binding = switch (place.root) {
+                .binding => |binding_id| binding_id,
+                .global => return null,
+            };
+            const owner = for (locals) |local| {
+                if (local.binding_id == root_binding) break local;
+            } else return null;
+            if (!owner.is_borrowed_capture or !owner.borrowed_place.hasBorrow()) return null;
+
+            var projection = owner.borrowed_place.projection;
+            if (place.projections) |steps| {
+                for (steps) |step| switch (step.step) {
+                    .field => |field| projection.appendField(field.name),
+                    .union_payload => |field| projection.appendField(field.name),
+                    .index => |index| projection.appendIndex(if (index == .fixed) index.fixed else null),
+                    .range => projection.appendContainer(),
+                };
+            }
+            return .{
+                .roots = owner.borrowed_place.roots,
+                .projection = projection,
+                .mode = owner.borrowed_place.mode,
+            };
         }
 
         fn projectedSourceRootLocal(locals: []const LocalBinding, source: *ast.Expr) ?LocalBinding {
@@ -4152,15 +4226,19 @@ pub fn Owner(comptime host: anytype) type {
                         try projectedBindingPlace(context, path, program, locals.items, local.init, final_local_type_id, source_metadata)
                     else
                         null;
+                    const borrowed_alias_dependency = if (!local.is_mutable and projected_place == null)
+                        try borrowedAliasDependency(context, path, program, locals.items, source_metadata, final_local_type_id)
+                    else
+                        null;
                     if (projected_place) |place| {
                         try rejectProjectedBindingWritableAliasConflict(context, path, locals.items, projectedBorrowDependency(context, locals.items, place), local.name_token);
                     }
-                    if (projected_place == null) {
+                    if (projected_place == null and borrowed_alias_dependency == null) {
                         try rejectProjectedOwnedValueHandoff(context, path, program, local.name_token, init, final_local_type_id, "binding");
                         try lowerImplicitHandoff(context, path, program, locals.items, local.init, final_local_type_id, init.expr);
                     }
                     try recordExprSink(context, init.expr, .initialize);
-                    if (projected_place == null)
+                    if (projected_place == null and borrowed_alias_dependency == null)
                         try markCheckedNamedHandoff(context, path, program, locals.items, local.init, init.expr, final_local_type_id);
                     const local_shape = if (local.type_name != null) try shapeFromCanonicalType(context, final_local_type_id, false) else init.generic_shape;
                     // An explicit annotation names the binder the binding stands for, so
@@ -4169,6 +4247,16 @@ pub fn Owner(comptime host: anytype) type {
                     // another binder.
                     const declared_origin = if (local.type_name != null) receiverOriginFromType(context, final_local_type_id) else null;
                     const binding_id = try nextBindingId(context);
+                    const borrowed_place = if (projected_place) |place|
+                        projectedBorrowDependency(context, locals.items, place)
+                    else if (borrowed_alias_dependency) |dependency|
+                        dependency
+                    else
+                        try checkedStoredBorrowDependency(context, path, program, current_module, globals, locals.items, local.init, init.expr, final_local_type_id, init.provenance);
+                    const binding_provenance = if (projected_place) |place|
+                        ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, locals.items, place).roots)
+                    else
+                        init.provenance;
                     try locals.append(allocator, .{
                         .name = local.name,
                         .constant_int_value = if (!local.is_mutable and canonicalTypeKind(context, final_local_type_id) == .int)
@@ -4181,23 +4269,25 @@ pub fn Owner(comptime host: anytype) type {
                         .declaration_token = local.name_token,
                         .generic_shape = local_shape,
                         .generic_origin = declared_origin orelse init.generic_origin,
-                        .borrowed_place = if (projected_place) |place| projectedBorrowDependency(context, locals.items, place) else try checkedStoredBorrowDependency(context, path, program, current_module, globals, locals.items, local.init, init.expr, final_local_type_id, init.provenance),
-                        .provenance = if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, locals.items, place).roots) else init.provenance,
+                        .is_borrowed_capture = borrowed_alias_dependency != null,
+                        .capture_mode = if (borrowed_alias_dependency != null) .borrow else .copy,
+                        .borrowed_place = borrowed_place,
+                        .provenance = binding_provenance,
                         .type_id = final_local_type_id,
                         .is_param = false,
                         .is_mutable = local.is_mutable,
                         .is_for_binding = false,
                         .is_unavailable = false,
                         .projection_origin = local.init,
-                        .is_scoped_alloc_value = context.function_state.scoped_alloc_depth > 0 and try typeMayCaptureAllocator(context, path, program, final_local_type_id) and exprCarriesScopedAlloc(locals.items, local.init),
-                        .scoped_alloc_origin = if (context.function_state.scoped_alloc_depth > 0 and !local.is_mutable and exprCarriesScopedAlloc(locals.items, local.init)) local.init else null,
+                        .is_scoped_alloc_value = borrowed_alias_dependency == null and context.function_state.scoped_alloc_depth > 0 and try typeMayCaptureAllocator(context, path, program, final_local_type_id) and exprCarriesScopedAlloc(locals.items, local.init),
+                        .scoped_alloc_origin = if (borrowed_alias_dependency == null and context.function_state.scoped_alloc_depth > 0 and !local.is_mutable and exprCarriesScopedAlloc(locals.items, local.init)) local.init else null,
                         .scope_depth = context.function_state.block_depth,
                     });
-                    try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, local.name_token, local.name, final_local_type_id, if (projected_place) |place| ownership_owner.Provenance.fromNormalizedBorrowRoots(projectedBorrowDependency(context, locals.items, place).roots) else init.provenance);
+                    try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, local.name_token, local.name, final_local_type_id, binding_provenance);
                     try maybeRecordSemanticSymbol(context, current_module, local.name_token, .{ .binding = binding_id }, true);
 
                     const init_metadata = semanticExprMetadata(context, init.expr) orelse return error.SemanticFailed;
-                    const checked_effect: ?sir.Record = if (projected_place == null and init_metadata.consumption.transfer == .move and
+                    const checked_effect: ?sir.Record = if (projected_place == null and borrowed_alias_dependency == null and init_metadata.consumption.transfer == .move and
                         (init_metadata.semantics.behavior == .owned or init_metadata.semantics.behavior == .shared))
                     blk: {
                         const temporary = init_metadata.temporary_id orelse return error.SemanticFailed;
@@ -4219,6 +4309,7 @@ pub fn Owner(comptime host: anytype) type {
                         .binding_id = binding_id,
                         .binding_mode = if (projected_place != null) .projected else .owning,
                         .projected_place = projected_place,
+                        .is_borrowed_capture = borrowed_alias_dependency != null,
                         .init = init.expr,
                         .checked_effect = checked_effect,
                     } };
@@ -6040,7 +6131,7 @@ pub fn Owner(comptime host: anytype) type {
                 }
                 for (branches, 0..) |branch, index| {
                     const payload_name = if (index < switch_stmt.cases.len) switch_stmt.cases[index].payload_name else null;
-                    const lowered = try lowerSwitchBranchBody(context, allocator, path, program, current_module, globals, return_type, locals, branch, payload_name, value.type_id, value.provenance.derived(), null, payload_shape, projectedOrigin(value.generic_origin), locals.items.len);
+                    const lowered = try lowerSwitchBranchBody(context, allocator, path, program, current_module, globals, return_type, locals, branch, payload_name, value.type_id, value.provenance.derived(), null, payload_shape, projectedOrigin(value.generic_origin), .copy, locals.items.len);
                     errdefer {
                         for (lowered.body) |stmt| stmt.deinit(allocator);
                         allocator.free(lowered.body);
@@ -6618,15 +6709,29 @@ pub fn Owner(comptime host: anytype) type {
             }
             if (expr.* == .name) {
                 if (findLocal(locals, expr.name.text)) |local| {
-                    if (local.binding_mode == .projected)
+                    if (local.binding_mode == .projected or local.is_borrowed_capture) {
                         lowered.value_semantics = .borrowedProjection();
+                    } else if (local.is_for_binding and try canonicalTypeIsOwnedValue(context, path, program, lowered.type_id)) {
+                        lowered.value_semantics = .borrowedProjection();
+                    }
                 }
             }
-            try finalizeAndRecordExprSemantics(context, path, program, current_module, &lowered);
             const source_place = if (lowered.expr.* == .failure_detail)
                 null
             else
                 resolvePlace(context, program, current_module, globals, locals, expr);
+            if (source_place) |place| {
+                if (place.root_binding_id) |binding_id| {
+                    for (locals) |local| {
+                        if (local.binding_id != binding_id or
+                            (local.binding_mode != .projected and !local.is_borrowed_capture and !local.is_for_binding)) continue;
+                        if (try canonicalTypeIsOwnedValue(context, path, program, lowered.type_id))
+                            lowered.value_semantics = .borrowedProjection();
+                        break;
+                    }
+                }
+            }
+            try finalizeAndRecordExprSemantics(context, path, program, current_module, &lowered);
             const borrowed_root = if (source_place) |place| switch (canonicalTypeKind(context, place.root_type_id)) {
                 .ref, .slice => true,
                 else => false,
@@ -6731,22 +6836,27 @@ pub fn Owner(comptime host: anytype) type {
                     if (local.binding_id) |binding_id| metadata.checked_place_root = .{ .binding = binding_id };
                 }
             }
-            if (lowered.expr.* == .ref_field_expr and metadata.checked_place_projections == null) {
-                // A call-produced reference reaches storage through its result, not
-                // through the AST root used to invoke the hook.
+            if ((lowered.expr.* == .ref_field_expr or lowered.expr.* == .ref_load) and
+                metadata.checked_place_projections == null)
+            {
+                // A call-produced reference or the value loaded through it reaches
+                // storage through its result, not through the AST root used to
+                // invoke the hook.
                 metadata.checked_place_root = null;
             }
-            if (projectedRootLocal(locals, expr)) |projected| {
-                const parent = projected.projected_place orelse return error.SemanticFailed;
-                const prefix = parent.projections orelse return error.SemanticFailed;
-                const suffix = metadata.checked_place_projections orelse &.{};
-                const combined = try allocator.alloc(sir.CheckedPlaceProjection, prefix.len + suffix.len);
-                @memcpy(combined[0..prefix.len], prefix);
-                @memcpy(combined[prefix.len..], suffix);
-                if (metadata.checked_place_projections) |old| allocator.free(old);
-                metadata.checked_place_root = parent.root;
-                metadata.checked_place_projections = combined;
-                metadata.non_owning_place_origin = true;
+            if (metadata.checked_place_root != null) {
+                if (projectedRootLocal(locals, expr)) |projected| {
+                    const parent = projected.projected_place orelse return error.SemanticFailed;
+                    const prefix = parent.projections orelse return error.SemanticFailed;
+                    const suffix = metadata.checked_place_projections orelse &.{};
+                    const combined = try allocator.alloc(sir.CheckedPlaceProjection, prefix.len + suffix.len);
+                    @memcpy(combined[0..prefix.len], prefix);
+                    @memcpy(combined[prefix.len..], suffix);
+                    if (metadata.checked_place_projections) |old| allocator.free(old);
+                    metadata.checked_place_root = parent.root;
+                    metadata.checked_place_projections = combined;
+                    metadata.non_owning_place_origin = true;
+                }
             }
             try recordExprMetadata(context, lowered.expr, metadata);
             projections_recorded = true;
@@ -8129,7 +8239,10 @@ pub fn Owner(comptime host: anytype) type {
                     if (resolvePlace(context, program, current_module, globals, locals.items, source)) |place| {
                         if (place.roots.hasAny()) {
                             binding.borrowed_place.roots = place.roots;
-                            binding.borrowed_place.projection = ownership_owner.PlaceProjectionPath.conservativeRoot();
+                            binding.borrowed_place.projection = if (place.projection.has_root)
+                                place.projection
+                            else
+                                ownership_owner.PlaceProjectionPath.conservativeRoot();
                             binding.borrowed_place.mode = .alias;
                         }
                     }

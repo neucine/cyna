@@ -663,6 +663,36 @@ pub const PlaceProjectionPath = struct {
             .steps = undefined,
         };
     }
+
+    pub fn concat(self: PlaceProjectionPath, suffix: PlaceProjectionPath) PlaceProjectionPath {
+        if (!self.has_root) return suffix;
+        if (!suffix.has_root) return self;
+        var out = PlaceProjectionPath{
+            .has_root = true,
+            .truncated = self.truncated or suffix.truncated,
+        };
+        var index: usize = 0;
+        while (index < self.step_count) : (index += 1) {
+            if (out.step_count >= max_steps) {
+                out.truncated = true;
+                break;
+            }
+            out.steps[out.step_count] = self.stepAt(index);
+            out.step_count += 1;
+        }
+        if (!out.truncated) {
+            index = 0;
+            while (index < suffix.step_count) : (index += 1) {
+                if (out.step_count >= max_steps) {
+                    out.truncated = true;
+                    break;
+                }
+                out.steps[out.step_count] = suffix.stepAt(index);
+                out.step_count += 1;
+            }
+        }
+        return out;
+    }
 };
 
 pub fn constIndexValue(expr: *ast.Expr) ?i64 {
@@ -1957,7 +1987,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     else
                         NormalizedBorrowRoots.localValue(root_name.text),
                     .projection = if (local.is_borrowed_capture and local.borrowed_place.hasBorrow())
-                        PlaceProjectionPath.conservativeRoot()
+                        local.borrowed_place.projection.concat(projection)
                     else
                         projection,
                     .addressability = if (projection.step_count == 0) .root else .projected_candidate,

@@ -92,3 +92,12 @@ steps:
     command: /opt/homebrew/bin/python3.13 .buildkite/scripts/collect-candidate.py
     agents:
       queue: macos-local
+
+  - wait: ~
+
+  - label: ":staging: Downstream staging gate"
+    key: downstream-staging
+    if: 'build.tag == null && (build.branch =~ /^release\/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/)'
+    command: /opt/homebrew/bin/python3.13 .buildkite/scripts/run-downstream-staging.py --step-prefix verify
+    agents:
+      queue: macos-local
