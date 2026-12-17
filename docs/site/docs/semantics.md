@@ -103,7 +103,7 @@ storage behind borrows, access restrictions, and cleanup for finite layouts.
 Its scope leaves out compiler correctness and language features such as union
 payload capture, general calls, and concurrency.
 
-Read the [proof overview](https://github.com/neucine/cyna/blob/main/docs/OWNERSHIP_PROOF.md)
+Read the [proof overview](https://github.com/neucine/cyna/blob/master/docs/OWNERSHIP_PROOF.md)
 for the guarantees and assumptions, or browse the
-[Lean ownership model](https://github.com/neucine/cyna/tree/main/proofs/ownership)
+[Lean ownership model](https://github.com/neucine/cyna/tree/master/proofs/ownership)
 for the precise definitions and theorems.
