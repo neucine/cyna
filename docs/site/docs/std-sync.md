@@ -3,7 +3,8 @@
 `std.sync` provides mutexes, condition variables, atomics, and
 mutex-protected containers.
 
-Available on macOS arm64, Linux x86-64, and Windows x86-64.
+The package manifest admits macOS arm64, Linux arm64, Linux x86-64, and
+Windows x86-64.
 
 ```cyna
 import { AtomicI32, MemoryOrder, Mutex, SyncStatus } from std.sync;
