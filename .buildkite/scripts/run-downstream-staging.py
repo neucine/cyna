@@ -23,6 +23,15 @@ def platform_step_suffix(host: str) -> str:
     raise SystemExit(f"downstream staging is not configured for {host}")
 
 
+def find_downloaded_archive(directory: Path, host: str) -> Path:
+    matches = sorted(directory.resolve().rglob(f"{host}.tar.gz"))
+    if len(matches) != 1:
+        raise SystemExit(
+            f"expected one downloaded {host}.tar.gz under {directory}, found {len(matches)}"
+        )
+    return matches[0]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--step-prefix", default="verify", help="candidate verification step prefix")
@@ -52,6 +61,7 @@ def main() -> int:
             cwd=ROOT,
             check=True,
         )
+        archive = find_downloaded_archive(directory, host)
         command = [
             sys.executable,
             str(ROOT / "scripts/verify_downstream.py"),
@@ -60,7 +70,7 @@ def main() -> int:
             "--host",
             host,
             "--archive",
-            str(directory / f"{host}.tar.gz"),
+            str(archive),
             "--repos-root",
             str(ROOT.parent),
         ]
