@@ -4,15 +4,71 @@ Use these names throughout Cyna documentation, diagnostics, and explanatory
 code comments. [The spec](spec.md) defines behavior; this glossary fixes the
 names. [Semantics](semantics.md) gives the checker model.
 
-## How to read this glossary
+## The mental model
 
-The headings group different questions about the *same expression*; they are
-not categories of Cyna syntax or names for compiler IR nodes. Code in backticks
-shows source spelling when there is one. Terms such as **value behavior**,
-**borrow**, **place**, and **projection** describe the language's semantics and
-the rules the compiler checks. You do not write those words as operators.
-An operation may have a source spelling (`&`, `take`, `.clone()`), while its
-semantic name covers more than that one spelling.
+Can a subplace hold an owned value? **Yes.** In this example, `box.items`
+holds an owned buffer. Cyna releases that buffer when it cleans up `box`.
+
+```cyna
+struct Box { items: [:]i32; }
+var box = Box { items: [40, 2] };
+```
+
+### Follow the path
+
+A **binding** gives you a name to start from. Here, `box` names the **root
+place**. Follow the branches to find a **subplace**. Each branch is a
+**projection step**.
+
+```text
+box                        whole Box
+└─ .items                  owned buffer
+   ├─ [0]                  integer 40
+   └─ [1]                  integer 2
+```
+
+Stop at the root for `box`, follow one step for `box.items`, or follow two
+steps for `box.items[0]`. Each expression identifies a **place**, a location
+that holds a value.
+
+### Choose what to do there
+
+Each row starts with a fresh `box` as shown above.
+
+| Code | What happens |
+| --- | --- |
+| `var n = box.items[0];` | Copies the integer into `n`. |
+| `const ref = &box.items;` | Binds an alias to the buffer field. Cleanup stays with `box`. |
+| `var items = box.items;` | Rejected. This would move an owned field out of `box`. |
+| `var other = box;` | Hands off the whole `Box`, including buffer cleanup. `box` becomes unavailable. |
+
+In the borrow example, `ref` names its own local place. That place holds an
+alias that points back to the existing buffer field.
+
+```text
+box ── .items ──> buffer field
+                       ^
+ref ── alias ──────────┘
+```
+
+Use `.clone()` when the type supports it and you want a separate value. To
+move a value out of a writable optional field, use `take`. It leaves the
+field empty so the enclosing value can still be used.
+
+### Where the bytes live
+
+The tree shows how you reach each place in Cyna. In memory, the buffer's
+bookkeeping lives in the `items` field and its elements can live in a separate
+heap allocation.
+
+```text
+Box value                     heap allocation
+[ items bookkeeping ] ──────> [ 40 ][ 2 ]
+```
+
+The path `box.items[0]` still reaches the first element. Handing off `box`
+passes along the buffer and its cleanup responsibility without copying the
+elements.
 
 ## Value behavior
 
@@ -38,6 +94,12 @@ The same rules apply through nested structs.
 Use **plain value** for the class; “copy value” can describe an operation but
 should not name a competing class. Avoid “resource value” as another name for
 the owned class; *resource* remains an ordinary word for external resources.
+
+**Owned** describes how a value behaves. It does not mean that the value must
+live in a root place or stand alone. A field can hold an owned value while it
+remains part of its containing owner. See
+[Places and projections](#places-and-projections) for how a subplace is reached
+and when an operation produces a separate owned value.
 
 `@ownership.owned` is a trusted std/core declaration attribute that assigns
 owned behavior to a struct. `@ownership.shared` marks a non-generic,
@@ -67,6 +129,11 @@ keyword. **Borrowed** describes an alias or view's dependency on its source
 storage; it is not a fourth value behavior class. Copying an alias or view
 copies the carrier, not its source.
 
+A **borrowed projection value** refers back to the storage selected by a
+projection. For example, `&box.items` borrows the field, and `box.items[..]`
+borrows a range of elements. Cyna tracks those dependencies and can reject
+operations that would invalidate a borrow still in use.
+
 ## Operations
 
 | Operation | Meaning |
@@ -91,23 +158,21 @@ These terms distinguish data from the storage an expression accesses. A
 binding is a source-level name; its root place is the storage named by that
 binding. A projection is a semantic path through a field, index, payload, or
 view-producing step. Source syntax such as `.field`, `[i]`, and `[..]` can
-express those steps. Choosing a path alone does not borrow or detach a value.
+express those steps. Choosing a path alone does not borrow, copy, or detach a
+value.
 
 | Term | Meaning |
 | --- | --- |
 | binding | A name attached to a value, such as `x` in `var x = ...`. |
 | value | The data an expression produces or a place holds; it may refer to heap storage. A value is not the location holding it. |
 | place | A semantic storage location that an expression identifies, such as the location denoted by `x`, `x.field`, or `xs[i]`. Whether it can be written depends on access and context. |
+| root place | The whole storage location from which a projection starts, such as `user` in `var user = ...`. Handing off a root place moves cleanup responsibility for the value stored there. |
 | projection | A semantic step from a base place or value to a subplace or derived view, expressed by syntax such as `.field`, `[i]`, or `[..]`. |
+| projected subplace | A location reached by a projection, such as `box.items` or `box.items[i]`. |
 
-For `var xs = ...`, `xs` is the binding and its root place. In `xs[i].field`,
-`[i].field` is the projection and `xs[i].field` is the projected place.
-`&xs[i].field` borrows that place. `xs[..]` instead produces a borrowed view;
-the result is not an owned subplace. A projected read may also supply a
-non-owning binding under the rules in the spec, without spelling `&`. Using
-an owned projected value in a handoff position is rejected unless the program
-spells a supported operation such as `.clone()` or `take` on a detachable
-place.
+Some local `const` declarations and patterns can bind a read-only projection
+without spelling `&`. The binding still depends on the original owner. See
+[Narrowing and projection](spec.md#93-narrowing-and-projection).
 
 ## Storage forms
 
