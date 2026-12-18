@@ -1404,6 +1404,13 @@ if user is u {
 On a successful optional or union match, the capture depends on the source
 expression and the payload's value behavior.
 
+For an owned payload, `if slot is items` moves the payload into `items`
+when `slot` is an owned root. Use `if &slot is items` to borrow it instead.
+
+In `if holder.slot is items`, the projection `holder.slot` selects the
+field. The `is` capture binds `items` as a read-only alias to the owned
+payload. This keeps `holder` intact without an implicit partial move.
+
 | Source expression | Owned payload | Plain or shared payload |
 | --- | --- | --- |
 | Reference, such as `&slot` or a lookup that returns a reference | Read-only alias | Read-only alias |

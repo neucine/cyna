@@ -2,7 +2,7 @@ const std = @import("std");
 const helpers = @import("../helpers.zig");
 
 test "type aliases cannot shadow built-in types" {
-    for ([_][]const u8{ "char", "bool", "u16", "c_int", "string" }) |name| {
+    for ([_][]const u8{ "char", "bool", "u16", "c_int", "string", "mask" }) |name| {
         const source = try std.fmt.allocPrint(std.testing.allocator, "type {s} = u16;\n", .{name});
         defer std.testing.allocator.free(source);
         const expected = try std.fmt.allocPrint(std.testing.allocator, "type alias `{s}` conflicts with a built-in type", .{name});

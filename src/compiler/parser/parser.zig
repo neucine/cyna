@@ -5974,5 +5974,7 @@ fn isFixedWidthIntegerName(name: []const u8) bool {
 
 fn typeAcceptsArgs(name: []const u8) bool {
     return std.mem.eql(u8, name, language_contracts.result_type_name) or
+        std.mem.eql(u8, name, "vector") or
+        std.mem.eql(u8, name, "mask") or
         isTypeLikeName(name);
 }

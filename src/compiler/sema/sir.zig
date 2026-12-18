@@ -795,6 +795,8 @@ pub const VerifyError =
 pub const Type = enum {
     int,
     float,
+    vector,
+    mask,
     rune,
     string,
     bool,
@@ -4623,6 +4625,7 @@ pub const Assign = struct {
 };
 
 pub const IndexAssign = struct {
+    lane: ?usize = null,
     object: *Expr,
     index: *Expr,
     value: *Expr,
@@ -5416,6 +5419,7 @@ pub const SequenceReserve = struct {
 };
 
 pub const Index = struct {
+    lane: ?usize = null,
     object: *Expr,
     index: *Expr,
 };
@@ -5514,6 +5518,7 @@ pub const FromRaw = struct {
 
 pub const Call = struct {
     intrinsic_id: ?IntrinsicId = null,
+    shuffle_indices: ?[16]u8 = null,
     decl_id: ?identity.DeclId = null,
     checked_method_use: ?CheckedMethodUse = null,
     module_name: []const u8,
@@ -5883,6 +5888,12 @@ fn dumpCanonicalType(writer: anytype, module: Module, types: *const semantic_typ
         .primitive => |primitive| try writer.writeAll(@tagName(primitive)),
         .generic_parameter => |parameter| try writer.writeAll(parameter.name),
         .inferred_integer => try writer.writeAll("int"),
+        .vector => |value| {
+            try writer.writeAll("vector<");
+            try dumpCanonicalType(writer, module, types, value.item);
+            try writer.print(", {}>", .{value.len});
+        },
+        .mask => |lanes| try writer.print("mask<{}>", .{lanes}),
         .inferred_float => try writer.writeAll("float"),
         .integer => |integer| switch (integer.domain) {
             .fixed => try writer.print("{c}{d}", .{ if (integer.signed) @as(u8, 'i') else @as(u8, 'u'), integer.bits }),

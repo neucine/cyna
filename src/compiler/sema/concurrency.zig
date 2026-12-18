@@ -359,7 +359,7 @@ pub fn Walker(comptime host: anytype) type {
             require_shareable: bool,
         ) SemaError!bool {
             return switch (canonicalTypeNode(context, type_id).*) {
-                .primitive, .inferred_integer, .inferred_float, .integer, .float => true,
+                .primitive, .inferred_integer, .inferred_float, .integer, .float, .vector, .mask => true,
                 .optional => |child| canonicalTypeSatisfiesThreadCapability(context, path, program, child, visited, require_shareable),
                 .array => |array| canonicalTypeSatisfiesThreadCapability(context, path, program, array.item, visited, require_shareable),
                 .tuple => |members| blk: {
@@ -478,7 +478,7 @@ pub fn Walker(comptime host: anytype) type {
             visited: *std.ArrayListUnmanaged(semantic_types.TypeId),
         ) SemaError!?[]const u8 {
             return switch (canonicalTypeNode(context, type_id).*) {
-                .primitive, .inferred_integer, .inferred_float, .integer, .float => null,
+                .primitive, .inferred_integer, .inferred_float, .integer, .float, .vector, .mask => null,
                 // A definition-site binder names no concrete resource of its own.
                 .generic_parameter => null,
                 .optional => |child| canonicalFirstNonTransferableTypePath(context, allocator, path, program, child, prefix, visited),

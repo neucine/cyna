@@ -275,22 +275,33 @@ pub fn lowerBinary(self: anytype, bin: sir.Binary) LowerError!lir.ValueId {
     if (bin.op == .eq or bin.op == .ne) {
         if (try @TypeOf(self.*).lowerSequenceCompare(self, bin, lhs, rhs, lhs_ty, rhs_ty)) |value| return @TypeOf(self.*).finishBinaryResult(self, value, cleanup_start);
     }
-    if (self.mb.types.items[lhs_ty] == .float or self.mb.types.items[rhs_ty] == .float) {
-        const target_ty = if (self.mb.types.items[lhs_ty] == .float) lhs_ty else rhs_ty;
-        const float_lhs = if (self.mb.types.items[lhs_ty] == .float) lhs else try self.emit(.{ .int_to_float = lhs }, target_ty);
-        const float_rhs = if (self.mb.types.items[rhs_ty] == .float) rhs else try self.emit(.{ .int_to_float = rhs }, target_ty);
+    const vector = self.mb.types.items[lhs_ty] == .vector;
+    const float_vector = vector and self.mb.types.items[lhs_ty].vector.signed == null;
+    const lhs_float = float_vector or self.mb.types.items[lhs_ty] == .float;
+    const rhs_float = float_vector or self.mb.types.items[rhs_ty] == .float;
+    if (lhs_float or rhs_float) {
+        const target_ty = if (lhs_float) lhs_ty else rhs_ty;
+        const float_lhs = if (lhs_float) lhs else try self.emit(.{ .int_to_float = lhs }, target_ty);
+        const float_rhs = if (rhs_float) rhs else try self.emit(.{ .int_to_float = rhs }, target_ty);
         const result = switch (bin.op) {
             .add => self.emit(.{ .float_binop = .{ .op = .add, .lhs = float_lhs, .rhs = float_rhs } }, target_ty),
             .sub => self.emit(.{ .float_binop = .{ .op = .sub, .lhs = float_lhs, .rhs = float_rhs } }, target_ty),
             .mul => self.emit(.{ .float_binop = .{ .op = .mul, .lhs = float_lhs, .rhs = float_rhs } }, target_ty),
             .div => self.emit(.{ .float_binop = .{ .op = .div, .lhs = float_lhs, .rhs = float_rhs } }, target_ty),
             .mod => error.LowerInvariantViolation,
-            .eq => self.emit(.{ .float_cmp = .{ .op = .eq, .lhs = float_lhs, .rhs = float_rhs } }, self.mb.bool_type),
-            .ne => self.emit(.{ .float_cmp = .{ .op = .ne, .lhs = float_lhs, .rhs = float_rhs } }, self.mb.bool_type),
-            .lt => self.emit(.{ .float_cmp = .{ .op = .lt, .lhs = float_lhs, .rhs = float_rhs } }, self.mb.bool_type),
-            .le => self.emit(.{ .float_cmp = .{ .op = .le, .lhs = float_lhs, .rhs = float_rhs } }, self.mb.bool_type),
-            .gt => self.emit(.{ .float_cmp = .{ .op = .gt, .lhs = float_lhs, .rhs = float_rhs } }, self.mb.bool_type),
-            .ge => self.emit(.{ .float_cmp = .{ .op = .ge, .lhs = float_lhs, .rhs = float_rhs } }, self.mb.bool_type),
+            .eq, .ne, .lt, .le, .gt, .ge => self.emit(.{ .float_cmp = .{
+                .op = switch (bin.op) {
+                    .eq => .eq,
+                    .ne => .ne,
+                    .lt => .lt,
+                    .le => .le,
+                    .gt => .gt,
+                    .ge => .ge,
+                    else => unreachable,
+                },
+                .lhs = float_lhs,
+                .rhs = float_rhs,
+            } }, if (vector) try self.mb.appendType(.{ .mask = self.mb.types.items[lhs_ty].vector.lanes }) else self.mb.bool_type),
             else => error.LowerInvariantViolation,
         };
         return @TypeOf(self.*).finishBinaryResult(self, try result, cleanup_start);
@@ -318,12 +329,19 @@ pub fn lowerBinary(self: anytype, bin: sir.Binary) LowerError!lir.ValueId {
         .bit_and => self.emit(.{ .int_binop = .{ .op = .bit_and, .lhs = lhs, .rhs = rhs } }, lhs_ty),
         .bit_or => self.emit(.{ .int_binop = .{ .op = .bit_or, .lhs = lhs, .rhs = rhs } }, lhs_ty),
         .bit_xor => self.emit(.{ .int_binop = .{ .op = .bit_xor, .lhs = lhs, .rhs = rhs } }, lhs_ty),
-        .eq => self.emit(.{ .int_cmp = .{ .op = .eq, .lhs = lhs, .rhs = rhs } }, self.mb.bool_type),
-        .ne => self.emit(.{ .int_cmp = .{ .op = .ne, .lhs = lhs, .rhs = rhs } }, self.mb.bool_type),
-        .lt => self.emit(.{ .int_cmp = .{ .op = .lt, .lhs = lhs, .rhs = rhs } }, self.mb.bool_type),
-        .le => self.emit(.{ .int_cmp = .{ .op = .le, .lhs = lhs, .rhs = rhs } }, self.mb.bool_type),
-        .gt => self.emit(.{ .int_cmp = .{ .op = .gt, .lhs = lhs, .rhs = rhs } }, self.mb.bool_type),
-        .ge => self.emit(.{ .int_cmp = .{ .op = .ge, .lhs = lhs, .rhs = rhs } }, self.mb.bool_type),
+        .eq, .ne, .lt, .le, .gt, .ge => self.emit(.{ .int_cmp = .{
+            .op = switch (bin.op) {
+                .eq => .eq,
+                .ne => .ne,
+                .lt => .lt,
+                .le => .le,
+                .gt => .gt,
+                .ge => .ge,
+                else => unreachable,
+            },
+            .lhs = lhs,
+            .rhs = rhs,
+        } }, if (vector) try self.mb.appendType(.{ .mask = self.mb.types.items[lhs_ty].vector.lanes }) else self.mb.bool_type),
         else => error.LowerInvariantViolation,
     };
     return @TypeOf(self.*).finishBinaryResult(self, try result, cleanup_start);
@@ -467,6 +485,78 @@ pub fn lowerContainsBinary(
     } }, self.mb.bool_type);
 }
 
+fn vectorFloatConstant(self: anytype, ty: lir.TypeId, value: f64) LowerError!lir.ValueId {
+    const scalar = try @import("place_lowering.zig").laneType(self, ty);
+    const lane = try self.emit(.{ .const_float = value }, scalar);
+    return self.emit(.{ .simd_splat = lane }, ty);
+}
+
+fn vectorFloatRange(self: anytype, value: lir.ValueId, ty: lir.TypeId, mask: lir.TypeId, minimum: f64, upper: f64, inclusive: bool) LowerError!lir.ValueId {
+    const low = try vectorFloatConstant(self, ty, minimum);
+    const high = try vectorFloatConstant(self, ty, upper);
+    const above = try self.emit(.{ .float_cmp = .{ .op = .ge, .lhs = value, .rhs = low } }, mask);
+    const below = try self.emit(.{ .float_cmp = .{ .op = if (inclusive) .le else .lt, .lhs = value, .rhs = high } }, mask);
+    return self.emit(.{ .int_binop = .{ .op = .bit_and, .lhs = above, .rhs = below } }, mask);
+}
+
+fn checkedVectorFloatToInt(self: anytype, value: lir.ValueId, float_ty: lir.TypeId, int_ty: lir.TypeId, mask: lir.TypeId) LowerError!struct { converted: lir.ValueId, valid: lir.ValueId } {
+    const shape = self.mb.types.items[int_ty].vector;
+    const bounds = intCastBoundsForInfo(.{ .signed = shape.signed.?, .bits = @intCast(shape.bits) });
+    const valid = try vectorFloatRange(self, value, float_ty, mask, bounds.min_float, bounds.upper_exclusive_float, false);
+    const zero = try vectorFloatConstant(self, float_ty, 0);
+    const safe = try self.emit(.{ .simd_select = .{ .a = valid, .b = value, .c = zero } }, float_ty);
+    return .{ .converted = try self.emit(.{ .float_to_int = safe }, int_ty), .valid = valid };
+}
+
+fn lowerVectorCast(self: anytype, cast: sir.CastExpr, source_ty: lir.TypeId, target_ty: lir.TypeId) LowerError!lir.ValueId {
+    const source = self.mb.types.items[source_ty].vector;
+    const target = self.mb.types.items[target_ty].vector;
+    const value = try self.lowerExpr(cast.subject);
+    const mask = try self.mb.appendType(.{ .mask = source.lanes });
+    var converted: lir.ValueId = undefined;
+    var valid: ?lir.ValueId = null;
+    if (source.signed) |signed| {
+        if (target.signed) |target_signed| {
+            converted = if (signed == target_signed and source.bits == target.bits) value else try self.emit(.{ .int_to_int = value }, target_ty);
+            if (source.bits > target.bits) {
+                const back = try self.emit(.{ .int_to_int = converted }, source_ty);
+                valid = try self.emit(.{ .int_cmp = .{ .op = .eq, .lhs = value, .rhs = back } }, mask);
+            }
+            if (signed != target_signed and (signed or source.bits >= target.bits)) {
+                const zero = try integerConstant(self, if (signed) source_ty else target_ty, 0);
+                const nonnegative = try self.emit(.{ .int_cmp = .{ .op = .ge, .lhs = if (signed) value else converted, .rhs = zero } }, mask);
+                valid = if (valid) |fits| try self.emit(.{ .int_binop = .{ .op = .bit_and, .lhs = fits, .rhs = nonnegative } }, mask) else nonnegative;
+            }
+        } else {
+            converted = try self.emit(.{ .int_to_float = value }, target_ty);
+            if (source.bits > (if (target.bits == 32) @as(usize, 24) else 53)) {
+                const back = try checkedVectorFloatToInt(self, converted, target_ty, source_ty, mask);
+                const exact = try self.emit(.{ .int_cmp = .{ .op = .eq, .lhs = value, .rhs = back.converted } }, mask);
+                valid = try self.emit(.{ .int_binop = .{ .op = .bit_and, .lhs = back.valid, .rhs = exact } }, mask);
+            }
+        }
+    } else if (target.signed != null) {
+        const checked = try checkedVectorFloatToInt(self, value, source_ty, target_ty, mask);
+        converted = checked.converted;
+        valid = checked.valid;
+    } else {
+        const bounds = try floatFiniteBounds(@intCast(@min(source.bits, target.bits)));
+        valid = try vectorFloatRange(self, value, source_ty, mask, bounds.min_float, bounds.max_float, true);
+        converted = if (source.bits == target.bits) value else try self.emit(.{ .float_to_float = value }, target_ty);
+        if (source.bits > target.bits) {
+            const back = try self.emit(.{ .float_to_float = converted }, source_ty);
+            const exact = try self.emit(.{ .float_cmp = .{ .op = .eq, .lhs = value, .rhs = back } }, mask);
+            valid = try self.emit(.{ .int_binop = .{ .op = .bit_and, .lhs = valid.?, .rhs = exact } }, mask);
+        }
+    }
+    if (valid) |lanes| {
+        const all = try self.emit(.{ .simd_reduce = .{ .op = .all, .value = lanes } }, self.mb.bool_type);
+        return @TypeOf(self.*).finishCheckedCast(self, all, converted, cast.fallible);
+    }
+    if (!cast.fallible) return converted;
+    return self.emit(.{ .make_some = converted }, try self.mb.appendType(.{ .optional = target_ty }));
+}
+
 pub fn lowerCastExpr(self: anytype, cast: sir.CastExpr) LowerError!lir.ValueId {
     const target_ty = try @TypeOf(self.*).lowerCastTargetType(self, cast);
     const target_node = try self.mb.canonicalTypeNode(cast.target_type_id);
@@ -504,6 +594,9 @@ pub fn lowerCastExpr(self: anytype, cast: sir.CastExpr) LowerError!lir.ValueId {
     }
 
     const subject_ty = try @TypeOf(self.*).lowerExprType(self, cast.subject);
+    if (self.mb.types.items[subject_ty] == .vector and self.mb.types.items[target_ty] == .vector) {
+        return lowerVectorCast(self, cast, subject_ty, target_ty);
+    }
     if (self.mb.types.items[subject_ty] == .optional) {
         return @TypeOf(self.*).lowerOptionalPayloadCast(self, cast);
     }
@@ -1440,7 +1533,11 @@ pub fn lowerExprType(self: anytype, expr: *sir.Expr) LowerError!lir.TypeId {
         },
         .unary => |unary| try @TypeOf(self.*).lowerUnaryType(self, unary),
         .binary => |bin| switch (bin.op) {
-            .eq, .ne, .lt, .le, .gt, .ge, .in => self.mb.bool_type,
+            .eq, .ne, .lt, .le, .gt, .ge => blk: {
+                const left_ty = try @TypeOf(self.*).lowerExprType(self, bin.left);
+                break :blk if (self.mb.types.items[left_ty] == .vector) try self.mb.appendType(.{ .mask = self.mb.types.items[left_ty].vector.lanes }) else self.mb.bool_type;
+            },
+            .in => self.mb.bool_type,
             else => blk: {
                 const left_ty = try @TypeOf(self.*).lowerExprType(self, bin.left);
                 const right_ty = try @TypeOf(self.*).lowerExprType(self, bin.right);
@@ -1645,6 +1742,12 @@ pub fn lowerUnary(self: anytype, unary: sir.Unary) LowerError!lir.ValueId {
     return switch (unary.op) {
         .not => blk: {
             const value = try self.lowerExpr(unary.expr);
+            const value_ty = try @TypeOf(self.*).lowerExprType(self, unary.expr);
+            if (self.mb.types.items[value_ty] == .mask) {
+                const one = try self.emit(.{ .const_bool = true }, self.mb.bool_type);
+                const ones = try self.emit(.{ .simd_splat = one }, value_ty);
+                break :blk try self.emit(.{ .int_binop = .{ .op = .bit_xor, .lhs = value, .rhs = ones } }, value_ty);
+            }
             const false_value = try self.emit(.{ .const_bool = false }, self.mb.bool_type);
             break :blk try self.emit(.{ .int_cmp = .{
                 .op = .eq,
@@ -1655,15 +1758,15 @@ pub fn lowerUnary(self: anytype, unary: sir.Unary) LowerError!lir.ValueId {
         .bit_not => blk: {
             const value = try self.lowerExpr(unary.expr);
             const value_ty = try @TypeOf(self.*).lowerExprType(self, unary.expr);
-            const all_ones = try self.emit(.{ .const_int = -1 }, value_ty);
+            const all_ones = try integerConstant(self, value_ty, -1);
             break :blk try self.emit(.{ .int_binop = .{ .op = .bit_xor, .lhs = value, .rhs = all_ones } }, value_ty);
         },
         .negate => blk: {
             const value = try self.lowerExpr(unary.expr);
             const value_ty = try @TypeOf(self.*).lowerExprType(self, unary.expr);
             switch (self.mb.types.items[value_ty]) {
-                .int => {
-                    const zero = try self.emit(.{ .const_int = 0 }, value_ty);
+                .int, .vector => {
+                    const zero = try integerConstant(self, value_ty, 0);
                     break :blk try self.emit(.{ .int_binop = .{ .op = .sub, .lhs = zero, .rhs = value } }, value_ty);
                 },
                 .float => {
@@ -1690,10 +1793,16 @@ pub fn lowerUnary(self: anytype, unary: sir.Unary) LowerError!lir.ValueId {
     };
 }
 
+fn integerConstant(self: anytype, ty: lir.TypeId, value: i64) LowerError!lir.ValueId {
+    if (self.mb.types.items[ty] != .vector) return self.emit(.{ .const_int = value }, ty);
+    const scalar = try @import("place_lowering.zig").laneType(self, ty);
+    const lane = try self.emit(.{ .const_int = value }, scalar);
+    return self.emit(.{ .simd_splat = lane }, ty);
+}
+
 pub fn lowerUnaryType(self: anytype, unary: sir.Unary) LowerError!lir.TypeId {
     return switch (unary.op) {
-        .not => self.mb.bool_type,
-        .bit_not => @TypeOf(self.*).lowerExprType(self, unary.expr),
+        .not, .bit_not => @TypeOf(self.*).lowerExprType(self, unary.expr),
         .negate => @TypeOf(self.*).lowerExprType(self, unary.expr),
         .copy_list => @TypeOf(self.*).lowerExprType(self, unary.expr),
     };

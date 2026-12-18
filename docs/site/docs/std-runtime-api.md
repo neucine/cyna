@@ -28,6 +28,7 @@ know the module, open it from the API Reference sidebar.
 | Use shared embedded hardware contracts or MMIO | [std.embedded](std-embedded.md) |
 | Write test assertions | [std.testing](std-testing.md) |
 | Search, sort, or mutate slices | [std.slice](std-slice.md) |
+| Work with fixed-width vectors | [std.simd](std-simd.md) |
 | Convert fixed-width integers to or from bytes | [std.binary](std-binary.md) |
 | Read or write a byte stream | [std.io](std-io.md) |
 | Parse or write JSON | [std.json](std-json.md) |

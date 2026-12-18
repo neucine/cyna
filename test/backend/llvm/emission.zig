@@ -441,6 +441,121 @@ test "LLVM leaves floating-point loops to normal vectorizer checks" {
     try std.testing.expect(std.mem.indexOf(u8, vectorized, "llvm.loop.vectorize.enable") == null);
 }
 
+test "LLVM assumes SIMD loop bounds only when the guard proves them" {
+    const guarded =
+        \\import std.simd;
+        \\fn copy(items: []f32): void {
+        \\    var index: usize = 0;
+        \\    while items.len() - index >= 4 {
+        \\        simd.store(items, index, simd.load<f32, 4>(items, index));
+        \\        index = index +% 4;
+        \\    }
+        \\}
+        \\fn main(): i32 {
+        \\    var data: [4]f32 = [1.0, 2.0, 3.0, 4.0];
+        \\    copy(data[..]);
+        \\    return 0;
+        \\}
+    ;
+    const guarded_ir = try lowerLlvmText(std.testing.allocator, "llvm_simd_bounds_proof.cy", guarded);
+    defer std.testing.allocator.free(guarded_ir);
+    try std.testing.expect(std.mem.indexOf(u8, guarded_ir, "call void @llvm.assume(i1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, guarded_ir, "call void @cyna_rt_bounds_fail") == null);
+
+    const insufficient_guard =
+        \\import std.simd;
+        \\fn copy(items: []f32): void {
+        \\    var index: usize = 0;
+        \\    while items.len() - index >= 3 {
+        \\        simd.store(items, index, simd.load<f32, 4>(items, index));
+        \\        index = index +% 4;
+        \\    }
+        \\}
+        \\fn main(): i32 {
+        \\    var data: [4]f32 = [1.0, 2.0, 3.0, 4.0];
+        \\    copy(data[..]);
+        \\    return 0;
+        \\}
+    ;
+    const insufficient_ir = try lowerLlvmText(std.testing.allocator, "llvm_simd_short_guard.cy", insufficient_guard);
+    defer std.testing.allocator.free(insufficient_ir);
+    try std.testing.expect(std.mem.indexOf(u8, insufficient_ir, "call void @llvm.assume(i1") == null);
+    try std.testing.expect(std.mem.indexOf(u8, insufficient_ir, "call void @cyna_rt_bounds_fail") != null);
+
+    const changed_index =
+        \\import std.simd;
+        \\fn copy(items: []f32): void {
+        \\    var index: usize = 0;
+        \\    while items.len() - index >= 4 {
+        \\        index = index +% 1;
+        \\        simd.store(items, index, simd.load<f32, 4>(items, index));
+        \\        index = index +% 3;
+        \\    }
+        \\}
+        \\fn main(): i32 {
+        \\    var data: [4]f32 = [1.0, 2.0, 3.0, 4.0];
+        \\    copy(data[..]);
+        \\    return 0;
+        \\}
+    ;
+    const changed_ir = try lowerLlvmText(std.testing.allocator, "llvm_simd_changed_index.cy", changed_index);
+    defer std.testing.allocator.free(changed_ir);
+    try std.testing.expect(std.mem.indexOf(u8, changed_ir, "call void @llvm.assume(i1") == null);
+    try std.testing.expect(std.mem.indexOf(u8, changed_ir, "call void @cyna_rt_bounds_fail") != null);
+}
+
+test "LLVM recognizes checked addition SIMD loop guards" {
+    const guards = [_][]const u8{
+        "index + 4 <= items.len()",
+        "items.len() >= index + 4",
+        "index + 3 < items.len()",
+        "items.len() > index + 3",
+    };
+    for (guards) |guard| {
+        const source = try std.fmt.allocPrint(std.testing.allocator,
+            \\import std.simd;
+            \\fn copy(items: []f32): void {{
+            \\    var index: usize = 0;
+            \\    while {s} {{
+            \\        const values: vector<f32, 4> = simd.load(items, index);
+            \\        simd.store(items, index, values);
+            \\        index = index +% 4;
+            \\    }}
+            \\}}
+            \\fn main(): i32 {{
+            \\    var data: [4]f32 = [1.0, 2.0, 3.0, 4.0];
+            \\    copy(data[..]);
+            \\    return 0;
+            \\}}
+        , .{guard});
+        defer std.testing.allocator.free(source);
+        const text = try lowerLlvmText(std.testing.allocator, "llvm_simd_addition_guard.cy", source);
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.indexOf(u8, text, "call void @llvm.assume(i1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, "call void @cyna_rt_bounds_fail") == null);
+    }
+
+    const wrapping =
+        \\import std.simd;
+        \\fn copy(items: []f32): void {
+        \\    var index: usize = 0;
+        \\    while index +% 4 <= items.len() {
+        \\        simd.store(items, index, simd.load<f32, 4>(items, index));
+        \\        index = index +% 4;
+        \\    }
+        \\}
+        \\fn main(): i32 {
+        \\    var data: [4]f32 = [1.0, 2.0, 3.0, 4.0];
+        \\    copy(data[..]);
+        \\    return 0;
+        \\}
+    ;
+    const wrapping_ir = try lowerLlvmText(std.testing.allocator, "llvm_simd_wrapping_guard.cy", wrapping);
+    defer std.testing.allocator.free(wrapping_ir);
+    try std.testing.expect(std.mem.indexOf(u8, wrapping_ir, "call void @llvm.assume(i1") == null);
+    try std.testing.expect(std.mem.indexOf(u8, wrapping_ir, "call void @cyna_rt_bounds_fail") != null);
+}
+
 test "LLVM marks tracked allocations noalias and sized" {
     const source =
         \\fn main(): i32 {

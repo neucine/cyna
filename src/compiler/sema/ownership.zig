@@ -4223,7 +4223,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
             const ty = canonicalTypeNode(context, type_id);
             return switch (ty.*) {
                 .primitive => |primitive| primitive == .c_str,
-                .inferred_integer, .inferred_float, .integer, .float, .callable, .raw => false,
+                .inferred_integer, .inferred_float, .integer, .float, .vector, .mask, .callable, .raw => false,
                 .generic_parameter => false,
                 .slice, .ref_ => true,
                 .optional => |child| canonicalTypeMayCarryBorrowedProvenance(context, path, program, current_module, child, visited),
@@ -4514,7 +4514,7 @@ pub fn TypeAnalysis(comptime host: anytype) type {
                     .{ .has_borrowed_view = true }
                 else
                     .{},
-                .inferred_integer, .inferred_float, .integer, .float, .callable, .raw => .{},
+                .inferred_integer, .inferred_float, .integer, .float, .vector, .mask, .callable, .raw => .{},
                 // A definition-site binder carries no concrete resource until it is
                 // substituted; the substituted type is settled when it is instantiated.
                 .generic_parameter => .{},

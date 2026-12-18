@@ -159,7 +159,7 @@ pub fn typeNeedsDrop(self: anytype, ty: lir.TypeId) LowerError!bool {
 
 pub fn emitDropValue(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerError!void {
     switch (self.mb.types.items[ty]) {
-        .void, .bool, .int, .float, .pointer, .slice => return,
+        .void, .bool, .int, .float, .vector, .mask, .pointer, .slice => return,
         .string => {
             const value_ptr = try self.emit(.{ .stack_alloc = ty }, ty);
             try self.emitVoid(.{ .store = .{ .ptr = value_ptr, .value = value } });

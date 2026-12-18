@@ -104,6 +104,7 @@ test "compiler intrinsic declarations are bodyless and unique" {
     const source =
         \\import std.fmt;
         \\import std.own;
+        \\import std.simd;
         \\import std.slice;
         \\import std.sync;
         \\import std.thread;

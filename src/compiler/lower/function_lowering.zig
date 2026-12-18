@@ -795,6 +795,10 @@ pub fn lowerWhileStmt(self: anytype, while_stmt: sir.While) LowerError!void {
         } });
     }
 
+    const loop_bounds_count = self.loop_bounds_guards.items.len;
+    try self.pushLoopBoundsGuard(cond, body_blk);
+    defer self.truncateLoopBoundsGuards(loop_bounds_count);
+
     self.current_block = body_blk;
     try self.loop_stack.append(self.mb.allocator, .{
         .continue_block = cond_blk,

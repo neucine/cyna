@@ -519,7 +519,7 @@ pub fn isFixedWidthIntegerName(name: []const u8) bool {
 }
 
 pub fn isBuiltinTypeName(name: []const u8) bool {
-    for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "isize", "usize", "f32", "f64" }) |builtin_name| {
+    for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "isize", "usize", "f32", "f64", "vector", "mask" }) |builtin_name| {
         if (std.mem.eql(u8, name, builtin_name)) return true;
     }
     return isFixedWidthIntegerName(name) or isCAbiScalarTypeName(name);
@@ -563,7 +563,7 @@ pub fn containsDefinitionSiteBinder(interner: *const semantic_types.TypeInterner
     switch (type_node) {
         .generic_parameter => return true,
         .optional => |item| return containsDefinitionSiteBinder(interner, item),
-        .array => |array_value| return containsDefinitionSiteBinder(interner, array_value.item),
+        .array, .vector => |array_value| return containsDefinitionSiteBinder(interner, array_value.item),
         .dense_array => |item| return containsDefinitionSiteBinder(interner, item),
         .sparse_array => |item| return containsDefinitionSiteBinder(interner, item),
         .slice => |slice_value| return containsDefinitionSiteBinder(interner, slice_value.item),
@@ -738,6 +738,12 @@ pub fn appendDisplay(
         .inferred_integer => try buf.appendSlice(allocator, "int"),
         .inferred_float => try buf.appendSlice(allocator, "float"),
         .integer => |integer_value| try buf.appendSlice(allocator, try integerDisplayName(context.types, integer_value)),
+        .vector => |value| {
+            try buf.appendSlice(allocator, "vector<");
+            try appendDisplay(context, buf, value.item, mode);
+            try buf.print(allocator, ", {}>", .{value.len});
+        },
+        .mask => |lanes| try buf.print(allocator, "mask<{}>", .{lanes}),
         .float => |float_value| try buf.appendSlice(allocator, switch (float_value.domain) {
             .fixed => if (float_value.bits == 32) "f32" else "f64",
             .c_float => "c_float",
@@ -1206,6 +1212,8 @@ pub fn typeKind(context: Context, type_id: semantic_types.TypeId) sir.Type {
         },
         .inferred_integer, .integer => .int,
         .inferred_float, .float => .float,
+        .vector => .vector,
+        .mask => .mask,
         // An uninstantiated binder has no representation of its own: it is an
         // opaque place whose concrete kind is decided by the substitution.
         .generic_parameter => .raw,
@@ -1534,6 +1542,15 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
                 }
                 return;
             }
+            if (type_name.module_name == null and std.mem.eql(u8, type_name.name, "vector")) {
+                try expectBuiltinTypeArgCount(sourceContext(context), path, type_name, 2, "vector");
+                if (generics.isArrayLenParamName(generic_params, type_name.args[1].name)) return;
+                if (generics.isTypeParamName(generic_params, type_name.args[0].name) and type_name.args[1].const_value != null) return;
+            }
+            if (type_name.module_name == null and std.mem.eql(u8, type_name.name, "mask")) {
+                try expectBuiltinTypeArgCount(sourceContext(context), path, type_name, 1, "mask");
+                if (generics.isArrayLenParamName(generic_params, type_name.args[0].name)) return;
+            }
             if (generics.typeNameContainsParam(type_name, generic_params)) {
                 if (std.mem.eql(u8, type_name.name, "[:]") or
                     std.mem.eql(u8, type_name.name, "[;]"))
@@ -1768,6 +1785,41 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
             else
                 null;
             const generic_payload: ?semantic_types.TypeId = if (type_name.args.len != 0) blk: {
+                if (type_name.module_name == null and std.mem.eql(u8, type_name.name, "vector")) {
+                    try expectBuiltinTypeArgCount(sourceContext(context), path, type_name, 2, type_name.name);
+                    const count = type_name.args[1];
+                    const lanes = count.const_value orelse generics.arrayLenForName(generic_params, generic_args, count.name) orelse 0;
+                    if (lanes < 2 or lanes > 16 or !std.math.isPowerOfTwo(lanes)) {
+                        try context.diagnostic_context.emitToken(path, count.token, "vector lane count must be 2, 4, 8 or 16, got {d} for `{s}`", .{ lanes, count.name });
+                        return Error.SemanticFailed;
+                    }
+                    const elem = try parseTypeDepth(context, path, program, current_module, type_name.args[0], self_type, generic_params, generic_args, depth + 1);
+                    const elem_node = node(typeContext(context), elem);
+                    if (elem_node.* == .primitive and elem_node.primitive == .bool) break :blk try intern(typeContext(context), .{ .mask = lanes });
+                    const integer_lane = elem_node.* == .integer and elem_node.integer.domain == .fixed and switch (elem_node.integer.bits) {
+                        8, 16, 32, 64 => true,
+                        else => false,
+                    };
+                    if (!integer_lane and elem_node.* != .generic_parameter and (elem_node.* != .float or elem_node.float.domain != .fixed)) {
+                        try context.diagnostic_context.emitToken(path, type_name.args[0].token, "vector lanes must be fixed-width integers, f32, f64 or bool", .{});
+                        return Error.SemanticFailed;
+                    }
+                    if ((elem_node.* == .float and lanes * elem_node.float.bits > 512) or (integer_lane and lanes * elem_node.integer.bits > 512)) {
+                        try context.diagnostic_context.emitToken(path, count.token, "vector width exceeds 512 bits", .{});
+                        return Error.SemanticFailed;
+                    }
+                    break :blk try intern(typeContext(context), .{ .vector = .{ .item = elem, .len = lanes } });
+                }
+                if (type_name.module_name == null and std.mem.eql(u8, type_name.name, "mask")) {
+                    try expectBuiltinTypeArgCount(sourceContext(context), path, type_name, 1, type_name.name);
+                    const count = type_name.args[0];
+                    const lanes = count.const_value orelse generics.arrayLenForName(generic_params, generic_args, count.name) orelse 0;
+                    if (lanes < 2 or lanes > 16 or !std.math.isPowerOfTwo(lanes)) {
+                        try context.diagnostic_context.emitToken(path, count.token, "mask lane count must be 2, 4, 8 or 16, got {d} for `{s}`", .{ lanes, count.name });
+                        return Error.SemanticFailed;
+                    }
+                    break :blk try intern(typeContext(context), .{ .mask = lanes });
+                }
                 switch (resolveStructInTypeScope(sourceContext(context), program, current_module, lookup_module, type_name.name)) {
                     .found => |resolved| {
                         const decl = resolved.decl;
@@ -2293,9 +2345,18 @@ pub fn typeSliceViewItemType(context: Context, type_id: semantic_types.TypeId) ?
 
 pub fn typeIndexedAssignmentRoot(context: Context, type_id: semantic_types.TypeId) bool {
     return switch (node(context, type_id).*) {
-        .array, .dense_array, .sparse_array => true,
+        .array, .dense_array, .sparse_array, .vector, .mask => true,
         else => false,
     };
+}
+
+pub fn typeValueIndexRole(context: Context, type_id: semantic_types.TypeId) Error!?TypeIndexAccessRole {
+    const item = switch (node(context, type_id).*) {
+        .vector => |value| value.item,
+        .mask => try primitive(context, .bool),
+        else => return typeIndexAccessRole(context, type_id),
+    };
+    return .{ .key_type_id = try inferredInteger(context), .value_type_id = item };
 }
 
 pub fn typeIndexAccessRole(context: Context, type_id: semantic_types.TypeId) Error!?TypeIndexAccessRole {

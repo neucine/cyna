@@ -2173,7 +2173,10 @@ pub fn Owner(comptime host: anytype) type {
             try maybeRecordSemanticHoverFact(context, allocator, path, program, function.module_name, function.name_token, function_hover_name, return_type, .none());
 
             const decl_id = maybeRegisteredDeclId(context, function.module_name, lowered_owner, lowered_name, .function);
-            const callable = callableForDecl(context, decl_id);
+            const callable = if (function.intrinsic_name != null and function.type_params.len != 0)
+                callableForDecl(context, maybeRegisteredDeclId(context, function.module_name, function.owner, function.name, .function))
+            else
+                callableForDecl(context, decl_id);
             return .{
                 .callable = callable,
                 .syntax_role = function.syntax_role,
@@ -4732,7 +4735,7 @@ pub fn Owner(comptime host: anytype) type {
                             }
                         }
                     }
-                    const index_role = (try type_resolution.typeIndexAccessRole(typeConstructionContext(context), object.type_id)) orelse {
+                    const index_role = (try type_resolution.typeValueIndexRole(typeConstructionContext(context), object.type_id)) orelse {
                         if (selectSyntaxMethod(context, program, current_module, object.type_id, .index_set)) |method| {
                             try rejectLiveBorrowPlaceMutationConflict(context, path, program, current_module, globals, locals.items, assign.object, .{ .index = constIndexValue(assign.index) }, "indexed place", assign.token, "index-mutate");
                             const out = try allocator.create(sir.Expr);
@@ -4766,6 +4769,7 @@ pub fn Owner(comptime host: anytype) type {
                     const index = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals.items, assign.index, index_role.key_type_id);
                     errdefer index.expr.destroy(allocator);
                     try expectType(context, path, firstExprToken(assign.index), index_type, index.type_id);
+                    const lane = try checkedVectorLane(context, path, globals, current_module, locals.items, object.type_id, assign.index, index.expr);
                     try rejectLiveBorrowPlaceMutationConflict(context, path, program, current_module, globals, locals.items, assign.object, .{ .index = constIndexValue(assign.index) }, "indexed place", assign.token, "index-mutate");
                     const value = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals.items, assign.value, index_role.value_type_id);
                     errdefer value.expr.destroy(allocator);
@@ -4830,6 +4834,7 @@ pub fn Owner(comptime host: anytype) type {
                         }
                     }
                     var lowered_assign: sir.IndexAssign = .{
+                        .lane = lane,
                         .object = object.expr,
                         .index = index.expr,
                         .value = value.expr,
@@ -7507,7 +7512,7 @@ pub fn Owner(comptime host: anytype) type {
                 .unary => |unary| return lowerUnary(context, allocator, path, program, current_module, globals, locals, out, unary),
                 .binary => |binary| return lowerBinary(context, allocator, path, program, current_module, globals, locals, out, binary),
                 .call => |call| return lowerCall(context, allocator, path, program, current_module, globals, locals, out, call, expected_type_id),
-                .method_call => |call| return lowerMethodCall(context, allocator, path, program, current_module, globals, locals, out, call),
+                .method_call => |call| return lowerMethodCallWithReceiver(context, allocator, path, program, current_module, globals, locals, out, call, null, null, expected_type_id),
                 .new_array => |new_array| return lowerNewArray(context, allocator, path, program, current_module, globals, locals, out, new_array),
                 .new_sparse => |new_sparse| return lowerNewSparse(context, allocator, path, program, current_module, globals, locals, out, new_sparse),
                 .array_literal => |literal| return if (literal.token.tag == .l_paren)
@@ -7955,7 +7960,12 @@ pub fn Owner(comptime host: anytype) type {
                 );
             }
 
-            if (subject.kind(context) == .int and target_kind == .int) {
+            const vector_cast = subject.kind(context) == .vector and target_kind == .vector;
+            if (vector_cast and canonicalTypeNode(context, subject.type_id).vector.len != target_node.vector.len) {
+                try context.diagnostic_context.emitToken(path, cast.token, "vector casts must preserve the lane count", .{});
+                return SemaError.SemanticFailed;
+            }
+            if (vector_cast or (subject.kind(context) == .int and target_kind == .int)) {
                 out.* = .{ .cast = .{
                     .subject = subject.expr,
                     .target_type_id = target,
@@ -8478,16 +8488,17 @@ pub fn Owner(comptime host: anytype) type {
             var owns_expr = true;
             errdefer if (owns_expr) expr.expr.destroy(allocator);
             try recordLoweredOperationUse(context, @tagName(unary.op), firstExprToken(unary.expr), expr);
+            const integer_vector = expr.kind(context) == .vector and canonicalTypeNode(context, canonicalTypeNode(context, expr.type_id).vector.item).* == .integer;
             switch (unary.op) {
-                .not => try expectType(context, path, firstExprToken(unary.expr), try canonicalPrimitiveTypeId(context, .bool), expr.type_id),
+                .not => if (expr.kind(context) != .mask) try expectType(context, path, firstExprToken(unary.expr), try canonicalPrimitiveTypeId(context, .bool), expr.type_id),
                 .bit_not => {
-                    if (expr.kind(context) != .int and !isFlagsType(context, program, expr.type_id)) {
+                    if (!integer_vector and expr.kind(context) != .int and !isFlagsType(context, program, expr.type_id)) {
                         try context.diagnostic_context.emitToken(path, firstExprToken(unary.expr), "bitwise complement requires an int or flags value", .{});
                         return SemaError.SemanticFailed;
                     }
                 },
                 .negate => {
-                    if (expr.kind(context) != .int and expr.kind(context) != .float) {
+                    if (!integer_vector and expr.kind(context) != .int and expr.kind(context) != .float) {
                         try context.diagnostic_context.emitToken(path, firstExprToken(unary.expr), "unary negation requires an integer or float operand", .{});
                         return SemaError.SemanticFailed;
                     }
@@ -8510,8 +8521,7 @@ pub fn Owner(comptime host: anytype) type {
                 .expr = expr.expr,
             } };
             const result_type_id = switch (unary.op) {
-                .not => try canonicalPrimitiveTypeId(context, .bool),
-                .bit_not => expr.type_id,
+                .not, .bit_not => expr.type_id,
                 .negate => expr.type_id,
                 .take => unreachable,
             };
@@ -8577,7 +8587,7 @@ pub fn Owner(comptime host: anytype) type {
                 .rune => if (left.kind(context) == .int) left.type_id else null,
                 else => null,
             };
-            const right_expected_type_id: ?semantic_types.TypeId = switch (binary.op) {
+            const right_expected_type_id: ?semantic_types.TypeId = if (left.kind(context) == .vector) left.type_id else switch (binary.op) {
                 .wrap_add, .wrap_sub, .wrap_mul, .mod, .bit_and, .bit_or, .bit_xor => left.type_id,
                 .eq, .ne => if (left.kind(context) == .@"enum") left.type_id else right_literal_expected_type_id,
                 .add => if (canonicalTypeNode(context, left.type_id).* == .raw) try canonicalIntegerTypeId(context, "usize") else right_literal_expected_type_id,
@@ -8597,7 +8607,21 @@ pub fn Owner(comptime host: anytype) type {
             }
 
             const bool_type_id = try canonicalPrimitiveTypeId(context, .bool);
-            const result_type_id: semantic_types.TypeId = switch (binary.op) {
+            const result_type_id: semantic_types.TypeId = if (left.kind(context) == .vector or right.kind(context) == .vector) vector: {
+                try expectType(context, path, firstExprToken(binary.right), left.type_id, right.type_id);
+                if (canonicalTypeNode(context, canonicalTypeNode(context, left.type_id).vector.item).* == .integer) switch (binary.op) {
+                    .wrap_add, .wrap_sub, .wrap_mul, .mod, .bit_and, .bit_or, .bit_xor, .shl, .shr => break :vector left.type_id,
+                    else => {},
+                };
+                break :vector switch (binary.op) {
+                    .add, .sub, .mul, .div => left.type_id,
+                    .eq, .ne, .lt, .le, .gt, .ge => try internCanonicalNode(canonicalTypeInterner(context), .{ .mask = canonicalTypeNode(context, left.type_id).vector.len }),
+                    else => {
+                        try context.diagnostic_context.emitToken(path, firstExprToken(binary.left), "unsupported SIMD operator", .{});
+                        return SemaError.SemanticFailed;
+                    },
+                };
+            } else switch (binary.op) {
                 .add, .sub, .mul, .div => blk: {
                     if (binary.op == .add and canonicalTypeNode(context, left.type_id).* == .raw) {
                         if (context.function_state.unchecked_depth == 0) {
@@ -8648,10 +8672,10 @@ pub fn Owner(comptime host: anytype) type {
                 },
                 .bit_and, .bit_or, .bit_xor => blk: {
                     try expectType(context, path, firstExprToken(binary.right), left.type_id, right.type_id);
-                    if (left.kind(context) == .int) break :blk left.type_id;
+                    if (left.kind(context) == .int or left.kind(context) == .mask) break :blk left.type_id;
                     if (isFlagsType(context, program, left.type_id)) break :blk left.type_id;
                     if (isDefinitionSiteBinder(context, left.type_id)) break :blk left.type_id;
-                    try context.diagnostic_context.emitToken(path, firstExprToken(binary.left), "bitwise operators require ints or flags values", .{});
+                    try context.diagnostic_context.emitToken(path, firstExprToken(binary.left), "bitwise operators require integers, flags or Boolean vectors", .{});
                     return SemaError.SemanticFailed;
                 },
                 .in => blk: {
@@ -9526,6 +9550,46 @@ pub fn Owner(comptime host: anytype) type {
             return SemaError.SemanticFailed;
         }
 
+        fn simdBroadcastNeedsContext(
+            context: *SemaContext,
+            program: ast.Program,
+            current_module: []const u8,
+            locals: []const LocalBinding,
+            expr: *ast.Expr,
+        ) SemaError!bool {
+            const call = switch (expr.*) {
+                .method_call => |value| value,
+                else => return false,
+            };
+            if (call.type_args.len != 0 or call.object.* != .name) return false;
+            if (findLocal(locals, call.object.name.text) != null) return false;
+            const module_name = findImportedModulePath(program, current_module, call.object.name.text) orelse return false;
+            const resolved = (try resolveAstFunction(context, program, current_module, module_name, call.method)) orelse return false;
+            return intrinsicForDecl(context, resolved.id) == .simd_splat;
+        }
+
+        fn callArgNeedsContext(
+            context: *SemaContext,
+            program: ast.Program,
+            current_module: []const u8,
+            locals: []const LocalBinding,
+            expr: *ast.Expr,
+        ) SemaError!bool {
+            return switch (expr.*) {
+                .array_literal => |literal| literal.token.tag != .l_paren,
+                .keyed_literal, .none, .union_case => true,
+                .function_expr => |function| blk: {
+                    if (function.return_type == null) break :blk true;
+                    for (function.params) |param| if (param.type_name == null) {
+                        break :blk true;
+                    };
+                    break :blk false;
+                },
+                .method_call => try simdBroadcastNeedsContext(context, program, current_module, locals, expr),
+                else => false,
+            };
+        }
+
         pub fn lowerCall(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -9887,18 +9951,9 @@ pub fn Owner(comptime host: anytype) type {
             }
             var has_contextual_arg = false;
             for (call.args) |arg| {
-                switch (arg.value.*) {
-                    .array_literal => |literal| {
-                        if (literal.token.tag != .l_paren) has_contextual_arg = true;
-                    },
-                    .keyed_literal, .none, .union_case => has_contextual_arg = true,
-                    .function_expr => |function| {
-                        if (function.return_type == null) has_contextual_arg = true;
-                        for (function.params) |param| if (param.type_name == null) {
-                            has_contextual_arg = true;
-                        };
-                    },
-                    else => {},
+                if (try callArgNeedsContext(context, program, current_module, locals, arg.value)) {
+                    has_contextual_arg = true;
+                    break;
                 }
             }
             const resolved_args = if (has_contextual_arg) blk: {
@@ -9914,16 +9969,7 @@ pub fn Owner(comptime host: anytype) type {
                     const arg = call.args[parameter_index];
                     const param = callee.params[parameter_index];
                     const slot = &staged[parameter_index];
-                    const needs_context = switch (arg.value.*) {
-                        .array_literal => |literal| literal.token.tag != .l_paren,
-                        .keyed_literal, .none, .union_case => true,
-                        .function_expr => |function| blk_context: {
-                            if (function.return_type == null) break :blk_context true;
-                            for (function.params) |parameter| if (parameter.type_name == null) break :blk_context true;
-                            break :blk_context false;
-                        },
-                        else => false,
-                    };
+                    const needs_context = try callArgNeedsContext(context, program, current_module, locals, arg.value);
                     if (needs_context) continue;
                     slot.* = try lowerMethodInferenceArg(context, allocator, path, program, current_module, globals, locals, arg.value, param.type_name);
                 }
@@ -9980,7 +10026,21 @@ pub fn Owner(comptime host: anytype) type {
                     const parameter_index = evaluationParameterIndex(evaluation_order, evaluation_cursor);
                     const arg = call.args[parameter_index];
                     const param = callee.params[parameter_index];
-                    lowered_slots[parameter_index] = try lowerMethodInferenceArg(context, allocator, path, program, current_module, globals, locals, arg.value, param.type_name);
+                    const intrinsic = intrinsicForDecl(context, resolved_callee.id);
+                    const literal = if (arg.value.* == .unary and arg.value.unary.op == .negate) arg.value.unary.expr else arg.value;
+                    if (intrinsic == .simd_splat and literal.* == .int) {
+                        const expected = if (expected_type_id) |ty| canonicalTypeNode(context, ty).* else null;
+                        const lane = if (expected != null and expected.? == .vector) expected.?.vector.item else try canonicalIntegerTypeId(context, "i32");
+                        lowered_slots[parameter_index] = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, arg.value, lane);
+                    } else if (intrinsic == .simd_splat and literal.* == .float) {
+                        const expected = if (expected_type_id) |ty| canonicalTypeNode(context, ty).* else null;
+                        const lane = if (expected != null and expected.? == .vector) expected.?.vector.item else try internCanonicalNode(canonicalTypeInterner(context), .{ .float = .{ .bits = 32 } });
+                        lowered_slots[parameter_index] = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, arg.value, lane);
+                    } else if (intrinsic == .simd_tail_mask or ((intrinsic == .simd_load or intrinsic == .simd_store or intrinsic == .simd_masked_load or intrinsic == .simd_masked_store) and parameter_index == 1)) {
+                        lowered_slots[parameter_index] = try lowerExprInContext(context, allocator, path, program, current_module, globals, locals, arg.value, try canonicalIntegerTypeId(context, "usize"));
+                    } else {
+                        lowered_slots[parameter_index] = try lowerMethodInferenceArg(context, allocator, path, program, current_module, globals, locals, arg.value, param.type_name);
+                    }
                 }
                 try lowered_args.ensureUnusedCapacity(allocator, lowered_slots.len);
                 for (lowered_slots) |*slot| {
@@ -9990,6 +10050,49 @@ pub fn Owner(comptime host: anytype) type {
                 break :blk try inferGenericArgsFromCall(context, path, program, current_module, callee, lowered_args.items, expected_type_id);
             };
             defer context.allocator.free(resolved_args);
+            var shuffle_indices: ?[16]u8 = null;
+            if (intrinsicForDecl(context, resolved_callee.id)) |intrinsic| switch (intrinsic) {
+                .simd_permute, .simd_shuffle => {
+                    const inputs: usize = if (intrinsic == .simd_permute) 1 else 2;
+                    const lanes = resolved_args[1].const_usize;
+                    const list = call.args[inputs].value;
+                    const lowered = lowered_args.items[inputs].expr;
+                    if (lanes > 16 or list.* != .array_literal or lowered.* != .array_literal or
+                        list.array_literal.items.len != lanes or lowered.array_literal.items.len != lanes)
+                    {
+                        try context.diagnostic_context.emitToken(path, firstExprToken(list), "expected a literal list of {d} compile-time lane indices", .{lanes});
+                        return SemaError.SemanticFailed;
+                    }
+                    var indices: [16]u8 = @splat(0);
+                    for (list.array_literal.items, lowered.array_literal.items, 0..) |item, value, position| {
+                        indices[position] = @intCast(try checkedConstantLane(context, path, globals, current_module, locals, lanes * inputs, item, value));
+                    }
+                    shuffle_indices = indices;
+                },
+                .simd_reduce_add_wrapping, .simd_reduce_and, .simd_reduce_or, .simd_reduce_xor => {
+                    const lane = canonicalTypeNode(context, resolved_args[0].type);
+                    if (lane.* != .integer or lane.integer.domain != .fixed) {
+                        try context.diagnostic_context.emitToken(path, call.callee_token, "`{s}` requires fixed-width integer lanes", .{callee.name});
+                        return SemaError.SemanticFailed;
+                    }
+                },
+                .simd_sqrt, .simd_mul_add => {
+                    const lane = canonicalTypeNode(context, resolved_args[0].type);
+                    if (lane.* != .float or lane.float.domain != .fixed) {
+                        try context.diagnostic_context.emitToken(path, call.callee_token, "`{s}` requires f32 or f64 lanes", .{callee.name});
+                        return SemaError.SemanticFailed;
+                    }
+                },
+                .simd_abs, .simd_min, .simd_max, .simd_splat, .simd_load, .simd_store, .simd_masked_load, .simd_masked_store, .simd_select, .simd_reduce_add, .simd_reduce_min, .simd_reduce_max => {
+                    const lane = canonicalTypeNode(context, resolved_args[0].type);
+                    const integer = lane.* == .integer and lane.integer.domain == .fixed;
+                    if (!integer and (lane.* != .float or lane.float.domain != .fixed)) {
+                        try context.diagnostic_context.emitToken(path, call.callee_token, "SIMD operations require f32 or f64 lanes or a supported fixed-width integer", .{});
+                        return SemaError.SemanticFailed;
+                    }
+                },
+                else => {},
+            };
             try validateBoundaryCall(context, allocator, path, program, current_module, globals, call, callee, callee.type_params, resolved_args);
             try rejectBorrowedCallStateEscapes(context, path, program, current_module, globals, locals, call.args, callee, callee.type_params, resolved_args);
             if (try lowerHostedSyncSharePrimitive(context, allocator, path, program, current_module, locals, out, call, callee, resolved_args, lowered_args.items)) |result| {
@@ -10028,6 +10131,7 @@ pub fn Owner(comptime host: anytype) type {
             const owned_args = try args.toOwnedSlice(allocator);
             out.* = .{ .call = .{
                 .intrinsic_id = intrinsicForDecl(context, resolved_callee.id),
+                .shuffle_indices = shuffle_indices,
                 .decl_id = maybeRegisteredDeclId(context, concrete.module_name, concrete.owner, concrete.name, .function),
                 .module_name = concrete.module_name,
                 .owner = concrete.owner,
@@ -10861,20 +10965,6 @@ pub fn Owner(comptime host: anytype) type {
             return result;
         }
 
-        pub fn lowerMethodCall(
-            context: *SemaContext,
-            allocator: std.mem.Allocator,
-            path: []const u8,
-            program: ast.Program,
-            current_module: []const u8,
-            globals: []const GlobalBinding,
-            locals: []const LocalBinding,
-            out: *sir.Expr,
-            call: ast.MethodCall,
-        ) SemaError!TypedExpr {
-            return lowerMethodCallInternal(context, allocator, path, program, current_module, globals, locals, out, call, null);
-        }
-
         pub fn lowerMethodCallInternal(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -10887,7 +10977,7 @@ pub fn Owner(comptime host: anytype) type {
             call: ast.MethodCall,
             qualified_protocol: ?identity.DeclId,
         ) SemaError!TypedExpr {
-            return lowerMethodCallWithReceiver(context, allocator, path, program, current_module, globals, locals, out, call, qualified_protocol, null);
+            return lowerMethodCallWithReceiver(context, allocator, path, program, current_module, globals, locals, out, call, qualified_protocol, null, null);
         }
 
         pub fn lowerMethodCallWithReceiver(
@@ -10902,6 +10992,7 @@ pub fn Owner(comptime host: anytype) type {
             input_call: ast.MethodCall,
             qualified_protocol: ?identity.DeclId,
             prelowered_receiver: ?TypedExpr,
+            expected_type_id: ?semantic_types.TypeId,
         ) SemaError!TypedExpr {
             const path = moduleSourcePath(program, current_module, fallback_path);
             var call = input_call;
@@ -10943,7 +11034,7 @@ pub fn Owner(comptime host: anytype) type {
                             .type_args = call.type_args,
                             .args = call.args,
                         };
-                        return lowerCall(context, allocator, path, program, current_module, globals, locals, out, module_call, null);
+                        return lowerCall(context, allocator, path, program, current_module, globals, locals, out, module_call, expected_type_id);
                     }
                 }
             }
@@ -11993,7 +12084,7 @@ pub fn Owner(comptime host: anytype) type {
                     .method_token = slice.token,
                     .type_args = &.{},
                     .args = &.{},
-                }, null, object);
+                }, null, object, null);
                 owns_call_allocation = false;
                 owns_object = true;
                 try finalizeAndRecordExprSemantics(context, path, program, current_module, &object);
@@ -12043,6 +12134,27 @@ pub fn Owner(comptime host: anytype) type {
             );
         }
 
+        fn checkedVectorLane(context: *SemaContext, path: []const u8, globals: []const GlobalBinding, current_module: []const u8, locals: []const LocalBinding, object: semantic_types.TypeId, index: *ast.Expr, lowered: *sir.Expr) SemaError!?usize {
+            const lanes = switch (canonicalTypeNode(context, object).*) {
+                .vector => |value| value.len,
+                .mask => |count| count,
+                else => return null,
+            };
+            return try checkedConstantLane(context, path, globals, current_module, locals, lanes, index, lowered);
+        }
+
+        fn checkedConstantLane(context: *SemaContext, path: []const u8, globals: []const GlobalBinding, current_module: []const u8, locals: []const LocalBinding, lanes: usize, index: *ast.Expr, lowered: *sir.Expr) SemaError!usize {
+            const lane = constantIntegerSir(globals, lowered, 0) orelse constantIntegerAst(globals, current_module, locals, index, 0) orelse {
+                try context.diagnostic_context.emitToken(path, firstExprToken(index), "vector lane index must be a compile-time constant", .{});
+                return SemaError.SemanticFailed;
+            };
+            if (lane < 0 or lane >= lanes) {
+                try context.diagnostic_context.emitToken(path, firstExprToken(index), "lane index {d} is out of bounds for a vector of {d} lanes", .{ lane, lanes });
+                return SemaError.SemanticFailed;
+            }
+            return @intCast(lane);
+        }
+
         pub fn lowerIndex(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -12059,7 +12171,7 @@ pub fn Owner(comptime host: anytype) type {
             errdefer if (owns_object_expr) object.expr.destroy(allocator);
             try recordLoweredOperationUse(context, "index", index.token, object);
             const element_shape = try loweredProjectionShape(context, object.generic_shape, try loweredIndexElementType(context, path, program, current_module, object.type_id), .index);
-            const index_role = (try type_resolution.typeIndexAccessRole(typeConstructionContext(context), object.type_id)) orelse {
+            const index_role = (try type_resolution.typeValueIndexRole(typeConstructionContext(context), object.type_id)) orelse {
                 if (isDefinitionSiteBinder(context, object.type_id)) {
                     // The container layer the body cannot settle still names the element
                     // origins it joined, so the deferred read keeps them.
@@ -12132,6 +12244,7 @@ pub fn Owner(comptime host: anytype) type {
             const index_value = try lowerExpr(context, allocator, path, program, current_module, globals, locals, index.index, index_type);
             errdefer index_value.expr.destroy(allocator);
             try expectType(context, path, firstExprToken(index.index), index_type, index_value.type_id);
+            const lane = try checkedVectorLane(context, path, globals, current_module, locals, object.type_id, index.index, index_value.expr);
             if (object.kind(context) == .sparse_array) {
                 // Sparse lookup materializes an optional result; it does not expose an
                 // addressable element place. Keep its value semantics independent from
@@ -12165,6 +12278,7 @@ pub fn Owner(comptime host: anytype) type {
                 } }
             else
                 .{ .index = .{
+                    .lane = lane,
                     .object = object.expr,
                     .index = index_value.expr,
                 } };
@@ -14849,7 +14963,7 @@ pub fn Owner(comptime host: anytype) type {
             const store = &context.generic.shapes;
             const node = canonicalTypeNode(context, type_id);
             return switch (node.*) {
-                .primitive, .inferred_integer, .inferred_float, .integer, .float => &generic_shapes.known,
+                .primitive, .inferred_integer, .inferred_float, .integer, .float, .vector, .mask => &generic_shapes.known,
                 .generic_parameter => |parameter| blk: {
                     if (parameter.scope == placeholder_generic_scope) {
                         for (context.generic.deferred_shapes.items) |record| {
@@ -14940,7 +15054,7 @@ pub fn Owner(comptime host: anytype) type {
             return try shapeProjectionLayer(context, source, projection);
         }
         pub fn loweredIndexElementType(context: *SemaContext, path: []const u8, program: ast.Program, module_name: []const u8, type_id: semantic_types.TypeId) SemaError!?semantic_types.TypeId {
-            if (try type_resolution.typeIndexAccessRole(typeConstructionContext(context), type_id)) |role| return role.value_type_id;
+            if (try type_resolution.typeValueIndexRole(typeConstructionContext(context), type_id)) |role| return role.value_type_id;
             if (isDefinitionSiteBinder(context, type_id)) return null;
             return try indexHookReturnTypeForType(context, path, program, module_name, type_id);
         }
@@ -17464,6 +17578,22 @@ pub fn Owner(comptime host: anytype) type {
                     else => return,
                 }
             }
+            if (std.mem.eql(u8, pattern.name, "vector") and pattern.args.len == 2) {
+                const shape = switch (canonicalTypeNode(context, actual).*) {
+                    .vector => |value| value,
+                    .mask => |lanes| semantic_types.Array{ .item = try canonicalPrimitiveTypeId(context, .bool), .len = lanes },
+                    else => return,
+                };
+                try unifyGenericBinding(context, path, program, current_module, pattern.args[0], shape.item, generic_params, inferred);
+                return unifyGenericArgumentBinding(context, path, program, current_module, pattern.args[1], .{ .const_usize = shape.len }, generic_params, inferred);
+            }
+            if (std.mem.eql(u8, pattern.name, "mask") and pattern.args.len == 1) {
+                const lanes = switch (canonicalTypeNode(context, actual).*) {
+                    .mask => |value| value,
+                    else => return,
+                };
+                return unifyGenericArgumentBinding(context, path, program, current_module, pattern.args[0], .{ .const_usize = lanes }, generic_params, inferred);
+            }
             if (std.mem.eql(u8, pattern.name, "[:]") and pattern.args.len == 1) {
                 switch (canonicalTypeNode(context, actual).*) {
                     .dense_array => |item| return unifyGenericBinding(context, path, program, current_module, pattern.args[0], item, generic_params, inferred),
@@ -18551,8 +18681,7 @@ pub fn Owner(comptime host: anytype) type {
                 .float => try canonicalFloatTypeId(context, "f64"),
                 .name => try inferredNameType(context, path, program, function, params, args, locals, expr.name),
                 .unary => |unary| switch (unary.op) {
-                    .not => try canonicalPrimitiveTypeId(context, .bool),
-                    .bit_not, .negate, .take => try inferredExprType(context, path, program, function, params, args, locals, unary.expr),
+                    .not, .bit_not, .negate, .take => try inferredExprType(context, path, program, function, params, args, locals, unary.expr),
                 },
                 .deref => |deref| blk: {
                     const operand_type = (try inferredExprType(context, path, program, function, params, args, locals, deref.expr)) orelse break :blk null;
@@ -18593,7 +18722,7 @@ pub fn Owner(comptime host: anytype) type {
                     const object_type = (try inferredExprType(context, path, program, function, params, args, locals, index.object)) orelse break :blk null;
                     const item_type = if (canonicalTypeKind(context, object_type) == .slice)
                         canonicalTypeNode(context, object_type).slice.item
-                    else if (try type_resolution.typeIndexAccessRole(typeConstructionContext(context), object_type)) |role|
+                    else if (try type_resolution.typeValueIndexRole(typeConstructionContext(context), object_type)) |role|
                         role.value_type_id
                     else
                         break :blk null;

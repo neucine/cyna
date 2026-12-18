@@ -76,6 +76,10 @@ pub fn lowerBorrowedUnionFieldExpr(self: anytype, field: sir.UnionFieldAccess) L
 
 pub fn lowerIndexExpr(self: anytype, index: sir.Index) LowerError!lir.ValueId {
     const object_ty = try @TypeOf(self.*).lowerExprType(self, index.object);
+    if (index.lane) |lane| {
+        const value = try self.lowerExpr(index.object);
+        return self.emit(.{ .lane_extract = .{ .vector = value, .lane = lane } }, try laneType(self, object_ty));
+    }
     if (self.mb.types.items[object_ty] == .dense_array) {
         return @TypeOf(self.*).lowerListIndexExpr(self, index.object, index.index);
     }
@@ -234,11 +238,15 @@ pub fn lowerIndexFromPointerValue(self: anytype, ptr_value: lir.ValueId, contain
 /// Guard a user-visible array or slice index. Internal element walks whose
 /// bounds are already established by their loop use `index_ptr` directly and
 /// do not pass through this helper.
-fn emitIndexBoundsCheck(
+pub fn emitIndexBoundsCheck(
     self: anytype,
     index_value: lir.ValueId,
     len_value: lir.ValueId,
 ) LowerError!void {
+    return emitAccessBoundsCheck(self, index_value, len_value, null);
+}
+
+pub fn emitAccessBoundsCheck(self: anytype, index_value: lir.ValueId, len_value: lir.ValueId, invalid_lanes: ?lir.ValueId) LowerError!void {
     const zero = try self.emit(.{ .const_int = 0 }, self.mb.i64_type);
     const negative = try self.emit(.{ .int_cmp = .{
         .op = .lt,
@@ -246,12 +254,16 @@ fn emitIndexBoundsCheck(
         .rhs = zero,
     } }, self.mb.bool_type);
     const too_high = try self.emit(.{ .int_cmp = .{
-        .op = .ge,
+        .op = if (invalid_lanes != null) .gt else .ge,
         .lhs = index_value,
         .rhs = len_value,
     } }, self.mb.bool_type);
-    const out_of_bounds = try @TypeOf(self.*).emitBoolOr(self, negative, too_high);
+    const invalid_index = try @TypeOf(self.*).emitBoolOr(self, negative, too_high);
+    const out_of_bounds = if (invalid_lanes) |invalid| try @TypeOf(self.*).emitBoolOr(self, invalid_index, invalid) else invalid_index;
+    try emitPrecomputedBoundsCheck(self, out_of_bounds, index_value, len_value);
+}
 
+pub fn emitPrecomputedBoundsCheck(self: anytype, out_of_bounds: lir.ValueId, index_value: lir.ValueId, len_value: lir.ValueId) LowerError!void {
     const fail_block = try self.beginBlock("index_bounds_fail");
     const ok_block = try self.beginBlock("index_bounds_ok");
     try self.endBlock(.{ .cond_br = .{
@@ -270,6 +282,52 @@ fn emitIndexBoundsCheck(
     try self.endBlock(.{ .@"unreachable" = {} });
 
     self.current_block = ok_block;
+}
+
+pub fn emitSimdAccessBoundsCheck(self: anytype, index_value: lir.ValueId, len_value: lir.ValueId, lanes: usize, index_ty: lir.TypeId) LowerError!void {
+    const too_high = try self.emit(.{ .int_cmp = .{
+        .op = .gt,
+        .lhs = index_value,
+        .rhs = len_value,
+    } }, self.mb.bool_type);
+    const remaining = try self.emit(.{ .int_binop = .{
+        .op = .wrap_sub,
+        .lhs = len_value,
+        .rhs = index_value,
+    } }, index_ty);
+    const lanes_value = try self.emit(.{ .const_int = @intCast(lanes) }, index_ty);
+    const too_short = try self.emit(.{ .int_cmp = .{
+        .op = .lt,
+        .lhs = remaining,
+        .rhs = lanes_value,
+    } }, self.mb.bool_type);
+    const invalid = try @TypeOf(self.*).emitBoolOr(self, too_high, too_short);
+    try emitPrecomputedBoundsCheck(self, invalid, index_value, len_value);
+}
+
+pub fn emitSimdAccessProof(self: anytype, index_value: lir.ValueId, len_value: lir.ValueId, lanes: usize, index_ty: lir.TypeId) LowerError!void {
+    const within_length = try self.emit(.{ .int_cmp = .{
+        .op = .le,
+        .lhs = index_value,
+        .rhs = len_value,
+    } }, self.mb.bool_type);
+    const remaining = try self.emit(.{ .int_binop = .{
+        .op = .wrap_sub,
+        .lhs = len_value,
+        .rhs = index_value,
+    } }, index_ty);
+    const lanes_value = try self.emit(.{ .const_int = @intCast(lanes) }, index_ty);
+    const enough_remaining = try self.emit(.{ .int_cmp = .{
+        .op = .ge,
+        .lhs = remaining,
+        .rhs = lanes_value,
+    } }, self.mb.bool_type);
+    const proven = try self.emit(.{ .int_binop = .{
+        .op = .bit_and,
+        .lhs = within_length,
+        .rhs = enough_remaining,
+    } }, self.mb.bool_type);
+    _ = try self.emit(.{ .assume = proven }, self.mb.void_type);
 }
 
 pub fn lowerSparseIndexFromPointer(
@@ -802,8 +860,17 @@ pub fn lowerRefPathLocal(self: anytype, take_path: sir.TakePathLocal) LowerError
     return place.ptr_value;
 }
 
+pub fn laneType(self: anytype, object_ty: lir.TypeId) LowerError!lir.TypeId {
+    return switch (self.mb.types.items[object_ty]) {
+        .vector => |shape| if (shape.signed) |signed| self.mb.appendType(.{ .int = .{ .bits = @intCast(shape.bits), .signed = signed } }) else if (shape.bits == 32) self.mb.f32_type else self.mb.f64_type,
+        .mask => self.mb.bool_type,
+        else => error.LowerInvariantViolation,
+    };
+}
+
 pub fn lowerIndexType(self: anytype, index: sir.Index) LowerError!lir.TypeId {
     const object_ty = try @TypeOf(self.*).lowerExprType(self, index.object);
+    if (index.lane != null) return laneType(self, object_ty);
     return switch (self.mb.types.items[object_ty]) {
         .array => |array_ty| array_ty.elem,
         .slice => |item_ty| item_ty,
@@ -826,6 +893,13 @@ pub fn lowerSliceTypeFromObject(self: anytype, object: *sir.Expr) LowerError!lir
 // Assignment and mutation place interface.
 pub fn lowerIndexAssignStmt(self: anytype, assign: sir.IndexAssign) LowerError!void {
     const object_ty = try @TypeOf(self.*).lowerExprType(self, assign.object);
+    if (assign.lane) |lane| {
+        const place = try @TypeOf(self.*).lowerAddressablePlacePointer(self, assign.object);
+        const item = try @TypeOf(self.*).lowerExprForTarget(self, assign.value, try laneType(self, object_ty));
+        const original = try self.emit(.{ .load = place.ptr_value }, object_ty);
+        const updated = try self.emit(.{ .lane_insert = .{ .vector = original, .lane = lane, .item = item } }, object_ty);
+        return self.emitVoid(.{ .store = .{ .ptr = place.ptr_value, .value = updated } });
+    }
     switch (self.mb.types.items[object_ty]) {
         .dense_array => {
             const item_ty = try @TypeOf(self.*).sequenceItemType(self, object_ty);

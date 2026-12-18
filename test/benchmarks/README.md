@@ -233,3 +233,52 @@ To measure a compiler built from this checkout, pass its absolute path:
 ```sh
 python3 test/benchmarks/run.py --cyna "$PWD/zig-out/bin/cyna" --case integer_parse
 ```
+
+## SIMD and auto-vectorization comparison
+
+The SIMD runner compares three builds of the same Cyna kernels:
+
+- `scalar_novec` compiles scalar source with `-O3 -fno-vectorize
+  -fno-slp-vectorize`.
+- `scalar_auto` compiles the same scalar source with `-O3 -fvectorize
+  -fslp-vectorize`.
+- `vector` compiles explicit `std.simd` source with the same `-O3
+  -fvectorize -fslp-vectorize` settings.
+
+Build the compiler and runtime from this checkout, then run:
+
+```sh
+zig build
+python3 test/benchmarks/run_simd.py
+```
+
+The runner emits LLVM IR from `test/benchmarks/simd/main.cy`, wraps the
+kernels for an independent C timing driver, and compiles each variant with
+the bundled Clang. It uses `-ffp-contract=off` and `-fno-fast-math` for all
+variants so floating-point results and operation order stay comparable. The C
+driver is compiled once without vectorization and is linked to each kernel
+object separately, so only the Cyna kernel flags change.
+
+The kernels cover an in-place `f32` scale, an in-place cubic `f32`
+polynomial, and an in-place wrapping `u32` recurrence. The default length is
+`1048573`, which is not a multiple of four, so the explicit SIMD kernels also
+exercise their masked tail. Before timing, each variant must match an
+independent scalar C reference bit for bit at lengths `0`, `1`, `3`, `4`, `5`,
+`7`, `8`, `33`, `1027`, and the benchmark length. A 16-element guard before
+and after the slice catches writes outside the slice.
+
+Timing uses the monotonic clock and rotates the variant order each round. The
+reported value is the median nanoseconds per element across rounds; buffer
+setup and reset are outside the clock. The JSON report keeps every sample,
+the compiler flags, tool versions, host details, and a count of vector
+arithmetic instructions in each generated kernel. That instruction count
+shows whether the automatic vectorizer actually transformed the scalar loop.
+A low or zero count is reported rather than treated as a success. The runner
+also checks that each explicit SIMD kernel produced vector arithmetic.
+
+Results are written to `test/benchmarks/build/simd/results.json`, which is
+ignored by Git. Use `--length`, `--repeats`, `--rounds`, and `--warmups` to
+change the workload, and `--output` to save the report elsewhere. Pass
+`--cyna`, `--clang`, or `--runtime` when the tools are not in their default
+checkout paths. Compare measurements made on the same idle host; a short
+batch or a different compiler version changes the result.

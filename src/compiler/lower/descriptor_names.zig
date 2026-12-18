@@ -54,7 +54,7 @@ pub fn descriptorHelperNeedsGeneration(module: lir.Module, ty: lir.TypeId) bool 
     if (descriptorNeedsGeneration(module, ty)) return true;
     return switch (module.types[ty]) {
         .dense_array, .sparse_array => true,
-        .bool, .int, .string, .@"struct" => false,
+        .vector, .mask, .bool, .int, .string, .@"struct" => false,
         .float, .pointer, .array, .slice, .optional, .result, .@"union", .void => false,
     };
 }
@@ -80,6 +80,8 @@ fn appendDescriptorTypeKey(
 ) Error!void {
     switch (module.types[ty]) {
         .void => try out.appendSlice(allocator, "void"),
+        .vector => |value| try out.print(allocator, "vector_{s}{}x{}", .{ if (value.signed) |signed| (if (signed) "i" else "u") else "f", value.bits, value.lanes }),
+        .mask => |lanes| try out.print(allocator, "mask{}", .{lanes}),
         .bool => try out.appendSlice(allocator, "bool"),
         .int => |int_ty| {
             const text = try std.fmt.allocPrint(allocator, "i{}_{}", .{ int_ty.bits, @intFromBool(int_ty.signed) });

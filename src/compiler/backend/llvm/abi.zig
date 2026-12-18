@@ -334,6 +334,11 @@ pub fn typeSizeAlign(module: lir.Module, ty: lir.TypeId) Error!SizeAlign {
     return switch (module.types[ty]) {
         .void => .{ .size = 0, .abi_align = 1 },
         .bool => .{ .size = 1, .abi_align = 1 },
+        .vector => |value| blk: {
+            const bytes = value.bits * value.lanes / 8;
+            break :blk .{ .size = bytes, .abi_align = @min(16, bytes) };
+        },
+        .mask => |lanes| .{ .size = @max(1, lanes / 8), .abi_align = @max(1, lanes / 8) },
         .int => |int_ty| blk: {
             const bytes = @max(@as(usize, 1), @as(usize, @intCast(int_ty.bits / 8)));
             break :blk .{ .size = bytes, .abi_align = bytes };
