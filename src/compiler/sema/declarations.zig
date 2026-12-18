@@ -519,6 +519,18 @@ fn isVoidTypeName(type_name: ast.TypeName) bool {
         std.mem.eql(u8, type_name.name, "void");
 }
 
+fn hasVectorParams(function: ast.Function) bool {
+    return hasGenericParams(function, &.{ "T", "N" }) and !function.type_params[0].is_const_value and function.type_params[1].is_const_value;
+}
+
+fn isSimdVector(ty: ast.TypeName) bool {
+    return isNominalWithArgs(ty, "vector", &.{ "T", "N" });
+}
+
+fn isSimdMask(ty: ast.TypeName) bool {
+    return isNominalWithArgs(ty, "mask", &.{"N"}) or isNominalWithArgs(ty, "vector", &.{ "bool", "N" });
+}
+
 fn intrinsicSignatureMatches(function: ast.Function, intrinsic: intrinsics.Id) bool {
     if (function.is_extern or function.is_export or function.calling_convention != .cyna) return false;
     return switch (intrinsic) {
@@ -557,6 +569,52 @@ fn intrinsicSignatureMatches(function: ast.Function, intrinsic: intrinsics.Id) b
             if (!isPlainTypeName(function.params[0].type_name, "T")) break :blk false;
             break :blk isNominalWithArgs(function.return_type.?, "Arc", &.{"T"});
         },
+        .simd_abs, .simd_min, .simd_max, .simd_sqrt, .simd_mul_add => blk: {
+            const count: usize = switch (intrinsic) {
+                .simd_abs, .simd_sqrt => 1,
+                .simd_min, .simd_max => 2,
+                .simd_mul_add => 3,
+                else => unreachable,
+            };
+            if (!hasVectorParams(function) or function.params.len != count or !isSimdVector(function.return_type orelse return false)) break :blk false;
+            for (function.params) |param| if (!isSimdVector(param.type_name)) break :blk false;
+            break :blk true;
+        },
+        .simd_permute, .simd_shuffle => blk: {
+            if (!hasVectorParams(function) or !isSimdVector(function.return_type orelse return false)) break :blk false;
+            const inputs: usize = if (intrinsic == .simd_permute) 1 else 2;
+            if (function.params.len != inputs + 1) break :blk false;
+            for (function.params[0..inputs]) |param| if (!isSimdVector(param.type_name)) break :blk false;
+            var indices = function.params[inputs].type_name;
+            if (!std.mem.eql(u8, indices.array_len_name orelse return false, "N")) break :blk false;
+            indices.array_len_name = null;
+            break :blk isPlainTypeName(indices, "usize");
+        },
+        .simd_any, .simd_all => hasGenericParams(function, &.{"N"}) and function.type_params[0].is_const_value and
+            function.params.len == 1 and isSimdMask(function.params[0].type_name) and
+            isPlainTypeName(function.return_type orelse return false, "bool"),
+        .simd_reduce_add, .simd_reduce_min, .simd_reduce_max, .simd_reduce_add_wrapping, .simd_reduce_and, .simd_reduce_or, .simd_reduce_xor => hasVectorParams(function) and function.params.len == 1 and
+            isSimdVector(function.params[0].type_name) and isPlainTypeName(function.return_type orelse return false, "T"),
+        .simd_splat => hasVectorParams(function) and function.params.len == 1 and
+            isPlainTypeName(function.params[0].type_name, "T") and isSimdVector(function.return_type orelse return false),
+        .simd_tail_mask => hasGenericParams(function, &.{"N"}) and function.type_params[0].is_const_value and
+            function.params.len == 1 and isPlainTypeName(function.params[0].type_name, "usize") and
+            isSimdMask(function.return_type orelse return false),
+        .simd_masked_load, .simd_masked_store => hasVectorParams(function) and function.params.len == 4 and
+            isSliceTypeName(function.params[0].type_name, "T", intrinsic == .simd_masked_load) and
+            isPlainTypeName(function.params[1].type_name, "usize") and
+            isSimdMask(function.params[2].type_name) and
+            isSimdVector(function.params[3].type_name) and
+            (if (intrinsic == .simd_masked_load) isSimdVector(function.return_type orelse return false) else isVoidReturn(function)),
+        .simd_load => hasVectorParams(function) and function.params.len == 2 and
+            isSliceTypeName(function.params[0].type_name, "T", true) and isPlainTypeName(function.params[1].type_name, "usize") and
+            isSimdVector(function.return_type orelse return false),
+        .simd_store => hasVectorParams(function) and function.params.len == 3 and
+            isSliceTypeName(function.params[0].type_name, "T", false) and isPlainTypeName(function.params[1].type_name, "usize") and
+            isSimdVector(function.params[2].type_name) and isVoidReturn(function),
+        .simd_select => hasVectorParams(function) and function.params.len == 3 and
+            isSimdMask(function.params[0].type_name) and isSimdVector(function.params[1].type_name) and
+            isSimdVector(function.params[2].type_name) and isSimdVector(function.return_type orelse return false),
         .slice_swap => blk: {
             if (!hasGenericParams(function, &.{"T"}) or function.params.len != 3) break :blk false;
             if (!isSliceTypeName(function.params[0].type_name, "T", false)) break :blk false;
@@ -2662,6 +2720,7 @@ pub const lowering = struct {
                         null
                     else
                         .{ .non_packed_struct = type_id },
+                    .vector, .mask => null,
                     .bool => .bool_field,
                     .float => .{ .float_field = type_id },
                     .array => .fixed_array,

@@ -881,6 +881,7 @@ const FunctionLowerer = struct {
     ownership: ownership_lowering.State = .{},
     scope_restores: std.ArrayListUnmanaged(ScopeRestore) = .empty,
     loop_stack: std.ArrayListUnmanaged(LoopContext) = .empty,
+    loop_bounds_guards: std.ArrayListUnmanaged(LoopBoundsGuard) = .empty,
     switch_stack: std.ArrayListUnmanaged(SwitchContext) = .empty,
     catch_stack: std.ArrayListUnmanaged(CatchScope) = .empty,
     current_block: lir.BlockId = 0,
@@ -902,6 +903,7 @@ const FunctionLowerer = struct {
         self.ownership.deinit(self.mb.allocator);
         self.scope_restores.deinit(self.mb.allocator);
         self.loop_stack.deinit(self.mb.allocator);
+        self.loop_bounds_guards.deinit(self.mb.allocator);
         self.switch_stack.deinit(self.mb.allocator);
         self.catch_stack.deinit(self.mb.allocator);
     }
@@ -1404,6 +1406,178 @@ const FunctionLowerer = struct {
         self.currentBlock().terminator = term;
     }
 
+    fn instructionById(self: *FunctionLowerer, value: lir.ValueId) ?lir.Inst {
+        for (self.blocks.items) |block| {
+            for (block.instructions) |inst| {
+                if (inst.id) |inst_id| {
+                    if (inst_id == value) return inst;
+                }
+            }
+        }
+        return null;
+    }
+
+    fn constantIntValue(self: *FunctionLowerer, value: lir.ValueId) ?i64 {
+        var current = value;
+        while (true) {
+            const inst = self.instructionById(current) orelse return null;
+            switch (inst.data) {
+                .const_int => |constant| return constant,
+                .int_to_int => |inner| current = inner,
+                else => return null,
+            }
+        }
+    }
+
+    fn loadedStackSlot(self: *FunctionLowerer, value: lir.ValueId) ?lir.ValueId {
+        var current = value;
+        while (true) {
+            const inst = self.instructionById(current) orelse return null;
+            switch (inst.data) {
+                .int_to_int => |inner| current = inner,
+                .load => |ptr| {
+                    const ptr_inst = self.instructionById(ptr) orelse return null;
+                    return if (ptr_inst.data == .stack_alloc) ptr else null;
+                },
+                else => return null,
+            }
+        }
+    }
+
+    fn sliceLengthSlot(self: *FunctionLowerer, value: lir.ValueId) ?lir.ValueId {
+        var current = value;
+        while (true) {
+            const inst = self.instructionById(current) orelse return null;
+            switch (inst.data) {
+                .int_to_int => |inner| current = inner,
+                .extract_slice_len => |slice| return self.loadedStackSlot(slice),
+                else => return null,
+            }
+        }
+    }
+
+    fn valueIsUnsignedInt(self: *FunctionLowerer, value: lir.ValueId) bool {
+        const inst = self.instructionById(value) orelse return false;
+        const ty = inst.ty orelse return false;
+        return switch (self.mb.types.items[ty]) {
+            .int => |int_ty| !int_ty.signed,
+            else => false,
+        };
+    }
+
+    pub fn pushLoopBoundsGuard(self: *FunctionLowerer, condition: lir.ValueId, body_block: lir.BlockId) LowerError!void {
+        const condition_inst = self.instructionById(condition) orelse return;
+        if (condition_inst.data != .int_cmp) return;
+        const comparison = condition_inst.data.int_cmp;
+        const remaining = switch (comparison.op) {
+            .ge, .gt => comparison.lhs,
+            .le, .lt => comparison.rhs,
+            else => return,
+        };
+        const threshold_value = if (comparison.op == .ge or comparison.op == .gt) comparison.rhs else comparison.lhs;
+        const inclusive = comparison.op == .ge or comparison.op == .le;
+        if (!self.valueIsUnsignedInt(remaining)) return;
+
+        if (self.constantIntValue(threshold_value)) |threshold| {
+            const remaining_inst = self.instructionById(remaining) orelse return;
+            if (remaining_inst.data != .int_binop) return;
+            const subtraction = remaining_inst.data.int_binop;
+            if (subtraction.op != .sub) return;
+            const minimum = if (inclusive)
+                threshold
+            else if (threshold == std.math.maxInt(i64))
+                return
+            else
+                threshold + 1;
+            if (minimum < 1) return;
+            const slice_slot = self.sliceLengthSlot(subtraction.lhs) orelse return;
+            const index_slot = self.loadedStackSlot(subtraction.rhs) orelse return;
+            try self.appendLoopBoundsGuard(slice_slot, index_slot, @intCast(minimum), body_block);
+            return;
+        }
+
+        const slice_slot = self.sliceLengthSlot(remaining) orelse return;
+        if (!self.valueIsUnsignedInt(threshold_value)) return;
+        var threshold_inst = self.instructionById(threshold_value) orelse return;
+        while (threshold_inst.data == .int_to_int) {
+            threshold_inst = self.instructionById(threshold_inst.data.int_to_int) orelse return;
+        }
+        if (threshold_inst.data != .int_binop) return;
+        const addition = threshold_inst.data.int_binop;
+        if (addition.op != .add) return;
+        const addend = self.constantIntValue(addition.lhs) orelse self.constantIntValue(addition.rhs) orelse return;
+        const index_value = if (self.constantIntValue(addition.lhs) != null) addition.rhs else addition.lhs;
+        const minimum = if (inclusive)
+            addend
+        else if (addend == std.math.maxInt(i64))
+            return
+        else
+            addend + 1;
+        if (minimum < 1) return;
+        const index_slot = self.loadedStackSlot(index_value) orelse return;
+        try self.appendLoopBoundsGuard(slice_slot, index_slot, @intCast(minimum), body_block);
+    }
+
+    fn appendLoopBoundsGuard(
+        self: *FunctionLowerer,
+        slice_slot: lir.ValueId,
+        index_slot: lir.ValueId,
+        minimum_remaining: usize,
+        body_block: lir.BlockId,
+    ) LowerError!void {
+        try self.loop_bounds_guards.append(self.mb.allocator, .{
+            .slice_slot = slice_slot,
+            .index_slot = index_slot,
+            .minimum_remaining = minimum_remaining,
+            .body_block = body_block,
+            .start_instruction = self.blocks.items[body_block].instructions.len,
+        });
+    }
+
+    pub fn truncateLoopBoundsGuards(self: *FunctionLowerer, count: usize) void {
+        self.loop_bounds_guards.shrinkRetainingCapacity(count);
+    }
+
+    pub fn simdAccessProvenSafe(self: *FunctionLowerer, slice_value: lir.ValueId, index_value: lir.ValueId, lanes: usize) bool {
+        const slice_slot = self.loadedStackSlot(slice_value) orelse return false;
+        const index_slot = self.loadedStackSlot(index_value) orelse return false;
+        if (self.current_block >= self.blocks.items.len) return false;
+        var guard_index = self.loop_bounds_guards.items.len;
+        while (guard_index > 0) {
+            guard_index -= 1;
+            const guard = self.loop_bounds_guards.items[guard_index];
+            if (guard.slice_slot != slice_slot or guard.index_slot != index_slot) continue;
+            if (guard.minimum_remaining < lanes) continue;
+            if (guard.body_block != self.current_block) continue;
+            const block_instructions = self.blocks.items[guard.body_block].instructions;
+            if (guard.start_instruction > block_instructions.len) continue;
+            var unchanged = true;
+            for (block_instructions[guard.start_instruction..]) |inst| {
+                switch (inst.data) {
+                    .store, .volatile_store => |store| {
+                        if (self.storeMayAliasGuard(store.ptr, guard.slice_slot, guard.index_slot)) {
+                            unchanged = false;
+                            break;
+                        }
+                    },
+                    .call, .indirect_call, .inline_asm => {
+                        unchanged = false;
+                        break;
+                    },
+                    else => {},
+                }
+            }
+            if (unchanged) return true;
+        }
+        return false;
+    }
+
+    fn storeMayAliasGuard(self: *FunctionLowerer, ptr: lir.ValueId, slice_slot: lir.ValueId, index_slot: lir.ValueId) bool {
+        const ptr_inst = self.instructionById(ptr) orelse return true;
+        if (ptr_inst.data != .stack_alloc) return true;
+        return ptr == slice_slot or ptr == index_slot;
+    }
+
     pub fn markCleanupInactive(self: *FunctionLowerer, local: LocalState) void {
         if (local.cleanup_index) |index| self.ownership.setCleanupActive(index, false);
     }
@@ -1470,6 +1644,14 @@ const LoopContext = struct {
     continue_block: lir.BlockId,
     defer_start: usize,
     cleanup_start: usize,
+};
+
+const LoopBoundsGuard = struct {
+    slice_slot: lir.ValueId,
+    index_slot: lir.ValueId,
+    minimum_remaining: usize,
+    body_block: lir.BlockId,
+    start_instruction: usize,
 };
 
 const SwitchContext = struct {

@@ -70,6 +70,13 @@ pub fn lowerCanonicalType(context: *Context, maybe_type_id: ?sir.TypeId) errors.
         },
         .inferred_integer => context.builtins.i64_type,
         .inferred_float => context.builtins.f64_type,
+        .vector => |value| blk: {
+            const item = try canonicalTypeNode(context, value.item);
+            if (item.* == .integer) break :blk appendType(context, .{ .vector = .{ .bits = item.integer.bits, .lanes = value.len, .signed = item.integer.signed } });
+            if (item.* != .float) return error.LowerInvariantViolation;
+            break :blk appendType(context, .{ .vector = .{ .bits = item.float.bits, .lanes = value.len } });
+        },
+        .mask => |lanes| appendType(context, .{ .mask = lanes }),
         .integer => |integer| appendType(context, .{ .int = .{ .bits = integer.bits, .signed = integer.signed } }),
         .float => |float| appendType(context, .{ .float = .{ .bits = float.bits } }),
         // A generic binder never reaches lowering: only instantiated bodies,

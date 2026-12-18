@@ -40,6 +40,48 @@ fn findFunctionByAbiName(module: lir.Module, name: []const u8) ?lir.Function {
     return null;
 }
 
+fn emitPairwiseSum(writer: anytype, module: lir.Module, info: []const common.ValueInfo, input: lir.ValueId, result: lir.ValueId, scalar: []const u8, next_temp_id: *u32) Error!void {
+    const shape = module.types[info[input].ty orelse return error.BackendInvariantViolation].vector;
+    const lanes = shape.lanes;
+    var overflow: ?u32 = null;
+    var width = lanes;
+    while (width > 1) : (width /= 2) {
+        const half = width / 2;
+        for (0..2) |offset| {
+            try writer.print("  %v{}_part{}_{} = shufflevector <{} x {s}> ", .{ result, width, offset, width, scalar });
+            if (width == lanes) {
+                try common.writeValueRef(writer, module, info, input);
+            } else {
+                try writer.print("%v{}_sum{}", .{ result, width });
+            }
+            try writer.print(", <{} x {s}> poison, <{} x i32> <", .{ width, scalar, half });
+            for (0..half) |lane| {
+                if (lane != 0) try writer.writeAll(", ");
+                try writer.print("i32 {}", .{2 * lane + offset});
+            }
+            try writer.writeAll(">\n");
+        }
+        if (shape.signed) |signed| {
+            const pair = nextTempId(next_temp_id);
+            const flags = nextTempId(next_temp_id);
+            try writer.print("  %v{} = call {{ <{} x {s}>, <{} x i1> }} @llvm.{s}add.with.overflow.v{}{s}", .{ pair, half, scalar, half, if (signed) "s" else "u", half, scalar });
+            try writer.print("(<{} x {s}> %v{}_part{}_0, <{} x {s}> %v{}_part{}_1)\n", .{ half, scalar, result, width, half, scalar, result, width });
+            try writer.print("  %v{}_sum{} = extractvalue {{ <{} x {s}>, <{} x i1> }} %v{}, 0\n", .{ result, half, half, scalar, half, pair });
+            try writer.print("  %v{} = extractvalue {{ <{} x {s}>, <{} x i1> }} %v{}, 1\n", .{ flags, half, scalar, half, pair });
+            const failed = try anyFailure(writer, next_temp_id, half, flags);
+            if (overflow) |previous| {
+                const combined = nextTempId(next_temp_id);
+                try writer.print("  %v{} = or i1 %v{}, %v{}\n", .{ combined, previous, failed });
+                overflow = combined;
+            } else overflow = failed;
+        } else {
+            try writer.print("  %v{}_sum{} = fadd <{} x {s}> %v{}_part{}_0, %v{}_part{}_1\n", .{ result, half, half, scalar, result, width, result, width });
+        }
+    }
+    if (overflow) |condition| try emitArithmeticTrap(writer, result, condition, "overflow", runtime_symbols.overflow_fail_symbol);
+    try writer.print("  %v{} = extractelement <1 x {s}> %v{}_sum1, i32 0\n", .{ result, scalar, result });
+}
+
 fn nextTempId(next_temp_id: *u32) u32 {
     const id = next_temp_id.*;
     next_temp_id.* += 1;
@@ -325,6 +367,29 @@ fn emitSparsePayloadPtr(writer: anytype, allocator: std.mem.Allocator, module: l
     try writer.print("  %v{} = getelementptr inbounds {s}, ptr %v{}_data, i64 ", .{ result_id, elem_ty, result_id });
     try common.writeValueRef(writer, module, info, value.rhs);
     try writer.writeByte('\n');
+}
+
+fn integerOperand(ty: lir.TypeDecl) ?lir.IntType {
+    return switch (ty) {
+        .int => |value| value,
+        .vector => |shape| .{ .bits = @intCast(shape.bits), .signed = shape.signed orelse return null },
+        else => null,
+    };
+}
+
+fn anyFailure(writer: anytype, next_temp_id: *u32, lanes: ?usize, condition: u32) Error!u32 {
+    const count = lanes orelse return condition;
+    const result = nextTempId(next_temp_id);
+    try writer.print("  %v{} = call i1 @llvm.vector.reduce.or.v{}i1(<{} x i1> %v{})\n", .{ result, count, count, condition });
+    return result;
+}
+
+fn writeIntegerOperand(writer: anytype, lanes: ?usize, bits: u16, value: i128) Error!void {
+    if (lanes != null) {
+        try writer.print(", splat (i{} {})\n", .{ bits, value });
+    } else {
+        try writer.print(", {}\n", .{value});
+    }
 }
 
 fn emitArithmeticTrap(writer: anytype, inst_id: u32, condition: u32, suffix: []const u8, fail_symbol: []const u8) Error!void {
@@ -1787,6 +1852,11 @@ pub fn emitInstruction(
             try emitTypeAlignment(writer, module, pointee);
             try writer.writeByte('\n');
         },
+        .assume => |condition| {
+            try writer.writeAll("  call void @llvm.assume(i1 ");
+            try common.writeValueRef(writer, module, info, condition);
+            try writer.writeAll(")\n");
+        },
         .volatile_load => |ptr| {
             const pointee_ty = try types.llvmPointeeType(allocator, module, info, ptr);
             defer allocator.free(pointee_ty);
@@ -1851,10 +1921,16 @@ pub fn emitInstruction(
         .int_binop => |bin| {
             const inst_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
             defer allocator.free(inst_ty);
-            const int_ty: ?lir.IntType = switch (module.types[inst.ty.?]) {
-                .int => |value| value,
-                else => null,
-            };
+            const operand = module.types[inst.ty.?];
+            const int_ty = integerOperand(operand);
+            const lanes: ?usize = if (operand == .vector) operand.vector.lanes else null;
+            if (lanes != null and (bin.op == .shl or bin.op == .shr)) {
+                const invalid = nextTempId(next_temp_id);
+                try writer.print("  %v{} = icmp uge {s} ", .{ invalid, inst_ty });
+                try common.writeValueRef(writer, module, info, bin.rhs);
+                try writeIntegerOperand(writer, lanes, int_ty.?.bits, int_ty.?.bits);
+                try emitArithmeticTrap(writer, inst.id.?, try anyFailure(writer, next_temp_id, lanes, invalid), "shift", runtime_symbols.overflow_fail_symbol);
+            }
             const plain_op: ?[]const u8 = switch (bin.op) {
                 .add, .sub, .mul => blk: {
                     const int_value = int_ty orelse return error.BackendInvariantViolation;
@@ -1864,17 +1940,12 @@ pub fn emitInstruction(
                         else => "mul",
                     };
                     const sign_prefix = if (int_value.signed) "s" else "u";
-                    const pair_ty = try std.fmt.allocPrint(allocator, "{{ {s}, i1 }}", .{inst_ty});
+                    const pair_ty = if (lanes) |count| try std.fmt.allocPrint(allocator, "{{ {s}, <{} x i1> }}", .{ inst_ty, count }) else try std.fmt.allocPrint(allocator, "{{ {s}, i1 }}", .{inst_ty});
                     defer allocator.free(pair_ty);
                     const pair_id = nextTempId(next_temp_id);
-                    try writer.print("  %v{} = call {s} @llvm.{s}{s}.with.overflow.i{d}({s} ", .{
-                        pair_id,
-                        pair_ty,
-                        sign_prefix,
-                        base,
-                        int_value.bits,
-                        inst_ty,
-                    });
+                    try writer.print("  %v{} = call {s} @llvm.{s}{s}.with.overflow.", .{ pair_id, pair_ty, sign_prefix, base });
+                    if (lanes) |count| try writer.print("v{}", .{count});
+                    try writer.print("i{}({s} ", .{ int_value.bits, inst_ty });
                     try common.writeValueRef(writer, module, info, bin.lhs);
                     try writer.print(", {s} ", .{inst_ty});
                     try common.writeValueRef(writer, module, info, bin.rhs);
@@ -1882,7 +1953,7 @@ pub fn emitInstruction(
                     try writer.print("  %v{} = extractvalue {s} %v{}, 0\n", .{ inst.id.?, pair_ty, pair_id });
                     const overflow_id = nextTempId(next_temp_id);
                     try writer.print("  %v{} = extractvalue {s} %v{}, 1\n", .{ overflow_id, pair_ty, pair_id });
-                    try emitArithmeticTrap(writer, inst.id.?, overflow_id, "overflow", runtime_symbols.overflow_fail_symbol);
+                    try emitArithmeticTrap(writer, inst.id.?, try anyFailure(writer, next_temp_id, lanes, overflow_id), "overflow", runtime_symbols.overflow_fail_symbol);
                     break :blk null;
                 },
                 .div, .mod => blk: {
@@ -1890,21 +1961,23 @@ pub fn emitInstruction(
                     const zero_id = nextTempId(next_temp_id);
                     try writer.print("  %v{} = icmp eq {s} ", .{ zero_id, inst_ty });
                     try common.writeValueRef(writer, module, info, bin.rhs);
-                    try writer.writeAll(", 0\n");
-                    try emitArithmeticTrap(writer, inst.id.?, zero_id, "divide", runtime_symbols.division_by_zero_fail_symbol);
+                    try writeIntegerOperand(writer, lanes, int_value.bits, 0);
+                    try emitArithmeticTrap(writer, inst.id.?, try anyFailure(writer, next_temp_id, lanes, zero_id), "divide", runtime_symbols.division_by_zero_fail_symbol);
                     if (int_value.signed) {
                         const min_id = nextTempId(next_temp_id);
                         const minus_one_id = nextTempId(next_temp_id);
                         try writer.print("  %v{} = icmp eq {s} ", .{ min_id, inst_ty });
                         try common.writeValueRef(writer, module, info, bin.lhs);
                         const min_value: i128 = -(@as(i128, 1) << @intCast(int_value.bits - 1));
-                        try writer.print(", {}\n", .{min_value});
+                        try writeIntegerOperand(writer, lanes, int_value.bits, min_value);
                         try writer.print("  %v{} = icmp eq {s} ", .{ minus_one_id, inst_ty });
                         try common.writeValueRef(writer, module, info, bin.rhs);
-                        try writer.writeAll(", -1\n");
+                        try writeIntegerOperand(writer, lanes, int_value.bits, -1);
                         const overflow_id = nextTempId(next_temp_id);
-                        try writer.print("  %v{} = and i1 %v{}, %v{}\n", .{ overflow_id, min_id, minus_one_id });
-                        try emitArithmeticTrap(writer, inst.id.?, overflow_id, "overflow", runtime_symbols.overflow_fail_symbol);
+                        try writer.print("  %v{} = and ", .{overflow_id});
+                        if (lanes) |count| try writer.print("<{} x i1>", .{count}) else try writer.writeAll("i1");
+                        try writer.print(" %v{}, %v{}\n", .{ min_id, minus_one_id });
+                        try emitArithmeticTrap(writer, inst.id.?, try anyFailure(writer, next_temp_id, lanes, overflow_id), "overflow", runtime_symbols.overflow_fail_symbol);
                     }
                     break :blk if (bin.op == .div)
                         (if (int_value.signed) "sdiv" else "udiv")
@@ -1940,10 +2013,7 @@ pub fn emitInstruction(
                 .ne => "ne",
                 .lt, .le, .gt, .ge => blk: {
                     const operand_value_ty = info[cmp.lhs].ty orelse return error.BackendInvariantViolation;
-                    const int_ty = switch (module.types[operand_value_ty]) {
-                        .int => |int_ty| int_ty,
-                        else => return error.BackendInvariantViolation,
-                    };
+                    const int_ty = integerOperand(module.types[operand_value_ty]) orelse return error.BackendInvariantViolation;
                     break :blk switch (cmp.op) {
                         .lt => if (int_ty.signed) "slt" else "ult",
                         .le => if (int_ty.signed) "sle" else "ule",
@@ -1970,14 +2040,8 @@ pub fn emitInstruction(
             defer allocator.free(src_ty);
             const dst_ty = try types.llvmScalarType(allocator, module, dst_value_ty);
             defer allocator.free(dst_ty);
-            const src_int = switch (module.types[src_value_ty]) {
-                .int => |int_ty| int_ty,
-                else => return error.BackendInvariantViolation,
-            };
-            const dst_int = switch (module.types[dst_value_ty]) {
-                .int => |int_ty| int_ty,
-                else => return error.BackendInvariantViolation,
-            };
+            const src_int = integerOperand(module.types[src_value_ty]) orelse return error.BackendInvariantViolation;
+            const dst_int = integerOperand(module.types[dst_value_ty]) orelse return error.BackendInvariantViolation;
             const op: ?[]const u8 = if (src_int.bits > dst_int.bits)
                 "trunc"
             else if (src_int.bits < dst_int.bits and src_int.signed)
@@ -1993,7 +2057,7 @@ pub fn emitInstruction(
             } else {
                 try writer.print("  %v{} = or {s} ", .{ inst.id.?, src_ty });
                 try common.writeValueRef(writer, module, info, value);
-                try writer.writeAll(", 0\n");
+                try writer.writeAll(if (module.types[src_value_ty] == .vector) ", zeroinitializer\n" else ", 0\n");
             }
         },
         .int_to_ptr => |value| {
@@ -2088,10 +2152,7 @@ pub fn emitInstruction(
             const dst_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
             defer allocator.free(dst_ty);
             const src_value_ty = info[value].ty orelse return error.BackendInvariantViolation;
-            const src_int = switch (module.types[src_value_ty]) {
-                .int => |int_ty| int_ty,
-                else => return error.BackendInvariantViolation,
-            };
+            const src_int = integerOperand(module.types[src_value_ty]) orelse return error.BackendInvariantViolation;
             try writer.print("  %v{} = {s} {s} ", .{ inst.id.?, if (src_int.signed) "sitofp" else "uitofp", src_ty });
             try common.writeValueRef(writer, module, info, value);
             try writer.print(" to {s}\n", .{dst_ty});
@@ -2102,10 +2163,7 @@ pub fn emitInstruction(
             const dst_ty = try types.llvmScalarType(allocator, module, inst.ty.?);
             defer allocator.free(dst_ty);
             const dst_value_ty = inst.ty.?;
-            const dst_int = switch (module.types[dst_value_ty]) {
-                .int => |int_ty| int_ty,
-                else => return error.BackendInvariantViolation,
-            };
+            const dst_int = integerOperand(module.types[dst_value_ty]) orelse return error.BackendInvariantViolation;
             try writer.print("  %v{} = {s} {s} ", .{ inst.id.?, if (dst_int.signed) "fptosi" else "fptoui", src_ty });
             try common.writeValueRef(writer, module, info, value);
             try writer.print(" to {s}\n", .{dst_ty});
@@ -2119,16 +2177,173 @@ pub fn emitInstruction(
             defer allocator.free(dst_ty);
             const src_bits = switch (module.types[src_value_ty]) {
                 .float => |float_ty| float_ty.bits,
+                .vector => |shape| shape.bits,
                 else => return error.BackendInvariantViolation,
             };
             const dst_bits = switch (module.types[dst_value_ty]) {
                 .float => |float_ty| float_ty.bits,
+                .vector => |shape| shape.bits,
                 else => return error.BackendInvariantViolation,
             };
             const op = if (src_bits < dst_bits) "fpext" else if (src_bits > dst_bits) "fptrunc" else return error.BackendInvariantViolation;
             try writer.print("  %v{} = {s} {s} ", .{ inst.id.?, op, src_ty });
             try common.writeValueRef(writer, module, info, value);
             try writer.print(" to {s}\n", .{dst_ty});
+        },
+        .lane_extract, .lane_insert => |value| {
+            const ty = try types.llvmValueType(allocator, module, info, value.vector);
+            defer allocator.free(ty);
+            try writer.print("  %v{} = {s} {s} ", .{ inst.id.?, if (value.item == null) "extractelement" else "insertelement", ty });
+            try common.writeValueRef(writer, module, info, value.vector);
+            if (value.item) |item| {
+                const scalar = try types.llvmValueType(allocator, module, info, item);
+                defer allocator.free(scalar);
+                try writer.print(", {s} ", .{scalar});
+                try common.writeValueRef(writer, module, info, item);
+            }
+            try writer.print(", i32 {}\n", .{value.lane});
+        },
+        .simd_shuffle => |shuffle| {
+            const ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(ty);
+            try writer.print("  %v{} = shufflevector {s} ", .{ inst.id.?, ty });
+            try common.writeValueRef(writer, module, info, shuffle.left);
+            try writer.print(", {s} ", .{ty});
+            if (shuffle.right) |right| try common.writeValueRef(writer, module, info, right) else try writer.writeAll("poison");
+            try writer.print(", <{} x i32> <", .{shuffle.lanes});
+            for (shuffle.indices[0..shuffle.lanes], 0..) |index, position| {
+                if (position != 0) try writer.writeAll(", ");
+                try writer.print("i32 {}", .{index});
+            }
+            try writer.writeAll(">\n");
+        },
+        .simd_math => |math| {
+            const shape = module.types[inst.ty.?].vector;
+            const ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(ty);
+            if (math.op == .abs and shape.signed == false) {
+                try writer.print("  %v{} = or {s} ", .{ inst.id.?, ty });
+                try common.writeValueRef(writer, module, info, math.args[0]);
+                try writer.writeAll(", zeroinitializer\n");
+                return;
+            }
+            const name = switch (math.op) {
+                .abs => if (shape.signed == null) "fabs" else "abs",
+                .min => if (shape.signed) |signed| (if (signed) "smin" else "umin") else "minimum",
+                .max => if (shape.signed) |signed| (if (signed) "smax" else "umax") else "maximum",
+                .sqrt => "sqrt",
+                .mul_add => "fma",
+            };
+            try writer.print("  %v{} = call {s} @llvm.{s}.v{}{s}{}(", .{ inst.id.?, ty, name, shape.lanes, if (shape.signed == null) "f" else "i", shape.bits });
+            for (math.operands(), 0..) |arg, position| {
+                if (position != 0) try writer.writeAll(", ");
+                try writer.print("{s} ", .{ty});
+                try common.writeValueRef(writer, module, info, arg);
+            }
+            const checked_abs = math.op == .abs and shape.signed == true;
+            if (checked_abs) try writer.writeAll(", i1 false");
+            try writer.writeAll(")\n");
+            if (checked_abs) {
+                const invalid = nextTempId(next_temp_id);
+                try writer.print("  %v{} = icmp slt {s} %v{}, zeroinitializer\n", .{ invalid, ty, inst.id.? });
+                try emitArithmeticTrap(writer, inst.id.?, try anyFailure(writer, next_temp_id, shape.lanes, invalid), "overflow", runtime_symbols.overflow_fail_symbol);
+            }
+        },
+        .simd_reduce => |reduce| {
+            const input = module.types[info[reduce.value].ty orelse return error.BackendInvariantViolation];
+            const scalar = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(scalar);
+            if (reduce.op == .add) {
+                try emitPairwiseSum(writer, module, info, reduce.value, inst.id.?, scalar, next_temp_id);
+            } else {
+                const operation = switch (reduce.op) {
+                    .any, .bit_or => "or",
+                    .all, .bit_and => "and",
+                    .bit_xor => "xor",
+                    .wrap_add => "add",
+                    .min => if (input.vector.signed) |signed| (if (signed) "smin" else "umin") else "fminimum",
+                    .max => if (input.vector.signed) |signed| (if (signed) "smax" else "umax") else "fmaximum",
+                    .add => unreachable,
+                };
+                const lanes = if (input == .mask) input.mask else input.vector.lanes;
+                try writer.print("  %v{} = call {s} @llvm.vector.reduce.{s}.v{}", .{ inst.id.?, scalar, operation, lanes });
+                if (input == .mask or input.vector.signed != null) try writer.writeAll(scalar) else try writer.print("f{}", .{input.vector.bits});
+                try writer.print("(<{} x {s}> ", .{ lanes, scalar });
+                try common.writeValueRef(writer, module, info, reduce.value);
+                try writer.writeAll(")\n");
+            }
+        },
+        .simd_splat => |value| {
+            const shape = module.types[inst.ty.?];
+            const lanes = if (shape == .mask) shape.mask else shape.vector.lanes;
+            const lane_ty = try types.llvmValueType(allocator, module, info, value);
+            defer allocator.free(lane_ty);
+            const ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(ty);
+            try writer.print("  %v{}_lane = insertelement {s} poison, {s} ", .{ inst.id.?, ty, lane_ty });
+            try common.writeValueRef(writer, module, info, value);
+            try writer.print(", i32 0\n  %v{} = shufflevector {s} %v{}_lane, {s} poison, <{} x i32> zeroinitializer\n", .{ inst.id.?, ty, inst.id.?, ty, lanes });
+        },
+        .simd_select => |value| {
+            const ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(ty);
+            try writer.print("  %v{} = select <{} x i1> ", .{ inst.id.?, module.types[inst.ty.?].vector.lanes });
+            try common.writeValueRef(writer, module, info, value.a);
+            try writer.print(", {s} ", .{ty});
+            try common.writeValueRef(writer, module, info, value.b);
+            try writer.print(", {s} ", .{ty});
+            try common.writeValueRef(writer, module, info, value.c);
+            try writer.writeByte('\n');
+        },
+        .simd_active_mask => |range| {
+            const lanes = module.types[inst.ty.?].mask;
+            try writer.print("  %v{} = call <{} x i1> @llvm.get.active.lane.mask.v{}i1.i64(i64 ", .{ inst.id.?, lanes, lanes });
+            try common.writeValueRef(writer, module, info, range.lhs);
+            try writer.writeAll(", i64 ");
+            try common.writeValueRef(writer, module, info, range.rhs);
+            try writer.writeAll(")\n");
+        },
+        .simd_masked_load, .simd_masked_store => |access| {
+            const loading = inst.data == .simd_masked_load;
+            const shape = module.types[info[access.value].ty.?].vector;
+            const ty = try types.llvmValueType(allocator, module, info, access.value);
+            defer allocator.free(ty);
+            if (loading) {
+                try writer.print("  %v{} = call {s} @llvm.masked.load.", .{ inst.id.?, ty });
+            } else {
+                try writer.writeAll("  call void @llvm.masked.store.");
+            }
+            try writer.print("v{}{s}{}.p0(", .{ shape.lanes, if (shape.signed == null) "f" else "i", shape.bits });
+            if (!loading) {
+                try writer.print("{s} ", .{ty});
+                try common.writeValueRef(writer, module, info, access.value);
+                try writer.writeAll(", ");
+            }
+            try writer.writeAll("ptr ");
+            try common.writeValueRef(writer, module, info, access.ptr);
+            try writer.print(", i32 {}, <{} x i1> ", .{ shape.bits / 8, shape.lanes });
+            try common.writeValueRef(writer, module, info, access.mask);
+            if (loading) {
+                try writer.print(", {s} ", .{ty});
+                try common.writeValueRef(writer, module, info, access.value);
+            }
+            try writer.writeAll(")\n");
+        },
+        .simd_load => |ptr| {
+            const ty = try types.llvmScalarType(allocator, module, inst.ty.?);
+            defer allocator.free(ty);
+            try writer.print("  %v{} = load {s}, ptr ", .{ inst.id.?, ty });
+            try common.writeValueRef(writer, module, info, ptr);
+            try writer.print(", align {}\n", .{module.types[inst.ty.?].vector.bits / 8});
+        },
+        .simd_store => |store| {
+            const ty = try types.llvmValueType(allocator, module, info, store.value);
+            defer allocator.free(ty);
+            try writer.print("  store {s} ", .{ty});
+            try common.writeValueRef(writer, module, info, store.value);
+            try writer.writeAll(", ptr ");
+            try common.writeValueRef(writer, module, info, store.ptr);
+            try writer.print(", align {}\n", .{module.types[info[store.value].ty.?].vector.bits / 8});
         },
         .float_binop => |bin| {
             const inst_ty = try types.llvmScalarType(allocator, module, inst.ty.?);

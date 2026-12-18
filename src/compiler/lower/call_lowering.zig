@@ -27,6 +27,7 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
     while (cursor < call.args.len) : (cursor += 1) {
         const parameter_index: usize = if (has_evaluation_order) call.evaluation_order[cursor] else cursor;
         if (parameter_index >= call.args.len) return LowerError.InvalidIdentity;
+        if (call.shuffle_indices != null and parameter_index == call.args.len - 1) continue;
         const arg = call.args[parameter_index];
         const param = params[parameter_index];
         args[parameter_index] = switch (arg) {
@@ -42,6 +43,94 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
         };
     }
 
+    if (call.shuffle_indices) |indices| {
+        const result_ty = try self.lowerCallReturnType(call);
+        const lanes = switch (self.mb.types.items[result_ty]) {
+            .vector => |shape| shape.lanes,
+            .mask => |count| count,
+            else => return LowerError.InvalidIdentity,
+        };
+        const result = try self.emit(.{ .simd_shuffle = .{
+            .left = args[0],
+            .right = if (call.intrinsic_id == .simd_shuffle) args[1] else null,
+            .indices = indices,
+            .lanes = lanes,
+        } }, result_ty);
+        try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "simd");
+        self.mb.allocator.free(args);
+        return result;
+    }
+    const math: ?lir.VectorMath = if (call.intrinsic_id) |id| switch (id) {
+        .simd_abs => .{ .op = .abs, .args = .{ args[0], 0, 0 } },
+        .simd_sqrt => .{ .op = .sqrt, .args = .{ args[0], 0, 0 } },
+        .simd_min => .{ .op = .min, .args = .{ args[0], args[1], 0 } },
+        .simd_max => .{ .op = .max, .args = .{ args[0], args[1], 0 } },
+        .simd_mul_add => .{ .op = .mul_add, .args = .{ args[0], args[1], args[2] } },
+        else => null,
+    } else null;
+    const reduction: ?lir.Reduction = if (call.intrinsic_id) |id| switch (id) {
+        .simd_any => .any,
+        .simd_all => .all,
+        .simd_reduce_add => .add,
+        .simd_reduce_add_wrapping => .wrap_add,
+        .simd_reduce_and => .bit_and,
+        .simd_reduce_or => .bit_or,
+        .simd_reduce_xor => .bit_xor,
+        .simd_reduce_min => .min,
+        .simd_reduce_max => .max,
+        else => null,
+    } else null;
+    if (math != null or reduction != null or call.intrinsic_id == .simd_splat or call.intrinsic_id == .simd_select or
+        call.intrinsic_id == .simd_load or call.intrinsic_id == .simd_store or call.intrinsic_id == .simd_tail_mask or
+        call.intrinsic_id == .simd_masked_load or call.intrinsic_id == .simd_masked_store)
+    {
+        const result_ty = try self.lowerCallReturnType(call);
+        const operation: lir.InstData = if (math) |value| .{ .simd_math = value } else if (reduction) |op| .{ .simd_reduce = .{ .op = op, .value = args[0] } } else switch (call.intrinsic_id.?) {
+            .simd_splat => .{ .simd_splat = args[0] },
+            .simd_select => .{ .simd_select = .{ .a = args[0], .b = args[1], .c = args[2] } },
+            .simd_tail_mask => .{ .simd_active_mask = .{
+                .lhs = try self.emit(.{ .const_int = 0 }, self.mb.i64_type),
+                .rhs = try @TypeOf(self.*).lowerValueForTargetType(self, args[0], self.mb.i64_type),
+            } },
+            .simd_load, .simd_store, .simd_masked_load, .simd_masked_store => blk: {
+                const item_ty = self.mb.types.items[params[0].ty].slice;
+                const ptr_ty = try self.mb.appendType(.{ .pointer = item_ty });
+                const data = try self.emit(.{ .extract_slice_ptr = args[0] }, ptr_ty);
+                if (call.intrinsic_id == .simd_masked_load or call.intrinsic_id == .simd_masked_store) {
+                    const length = try self.emit(.{ .extract_slice_len = args[0] }, self.mb.i64_type);
+                    const index = try @TypeOf(self.*).lowerValueForTargetType(self, args[1], self.mb.i64_type);
+                    const mask_ty = params[2].ty;
+                    const available = try self.emit(.{ .simd_active_mask = .{ .lhs = index, .rhs = length } }, mask_ty);
+                    const active = try self.emit(.{ .int_binop = .{ .op = .bit_and, .lhs = args[2], .rhs = available } }, mask_ty);
+                    const missing = try self.emit(.{ .int_binop = .{ .op = .bit_xor, .lhs = args[2], .rhs = active } }, mask_ty);
+                    const invalid = try self.emit(.{ .simd_reduce = .{ .op = .any, .value = missing } }, self.mb.bool_type);
+                    try @import("place_lowering.zig").emitAccessBoundsCheck(self, index, length, invalid);
+                    const address = try self.emit(.{ .index_ptr = .{ .ptr = data, .index = index } }, ptr_ty);
+                    const access = lir.MaskedAccess{ .ptr = address, .mask = args[2], .value = args[3] };
+                    if (call.intrinsic_id == .simd_masked_load) break :blk .{ .simd_masked_load = access };
+                    break :blk .{ .simd_masked_store = access };
+                }
+                const index_ty = params[1].ty;
+                const length = try self.emit(.{ .extract_slice_len = args[0] }, index_ty);
+                const index = try @TypeOf(self.*).lowerValueForTargetType(self, args[1], index_ty);
+                const vector_ty = if (call.intrinsic_id == .simd_load) result_ty else params[2].ty;
+                const lanes = self.mb.types.items[vector_ty].vector.lanes;
+                if (self.simdAccessProvenSafe(args[0], args[1], lanes)) {
+                    try @import("place_lowering.zig").emitSimdAccessProof(self, index, length, lanes, index_ty);
+                } else {
+                    try @import("place_lowering.zig").emitSimdAccessBoundsCheck(self, index, length, lanes, index_ty);
+                }
+                const ptr = try self.emit(.{ .index_ptr = .{ .ptr = data, .index = index } }, ptr_ty);
+                if (call.intrinsic_id == .simd_load) break :blk .{ .simd_load = ptr };
+                break :blk .{ .simd_store = .{ .ptr = ptr, .value = args[2] } };
+            },
+            else => unreachable,
+        };
+        const result = try self.emit(operation, result_ty);
+        try @TypeOf(self.*).emitFullExpressionAutoDropsFrom(self, cleanup_start, "simd");
+        self.mb.allocator.free(args);
+        return result;
+    }
     if (call.intrinsic_id == .slice_swap) {
         if (args.len != 3) return LowerError.InvalidIdentity;
         const slice_ty = params[0].ty;

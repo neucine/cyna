@@ -109,6 +109,10 @@
           "link": "/std-slice.html"
         },
         {
+          "text": "std.simd",
+          "link": "/std-simd.html"
+        },
+        {
           "text": "std.binary",
           "link": "/std-binary.html"
         },

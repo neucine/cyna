@@ -6,6 +6,20 @@ pub const TypeId = u32;
 pub const ValueId = u32;
 pub const BlockId = u32;
 pub const LocalId = u32;
+pub const Reduction = enum { any, all, add, wrap_add, min, max, bit_and, bit_or, bit_xor };
+
+pub const VectorMath = struct {
+    op: enum { abs, min, max, sqrt, mul_add },
+    args: [3]ValueId,
+
+    pub fn operands(self: *const VectorMath) []const ValueId {
+        return switch (self.op) {
+            .abs, .sqrt => self.args[0..1],
+            .min, .max => self.args[0..2],
+            .mul_add => &self.args,
+        };
+    }
+};
 
 pub const CallingConvention = enum {
     cyna,
@@ -71,6 +85,8 @@ pub const Module = struct {
     fn verifyTypes(self: Module) VerifyError!void {
         for (self.types) |ty| switch (ty) {
             .void, .bool, .string => {},
+            .vector => |value| if ((value.bits != 32 and value.bits != 64 and !(value.signed != null and (value.bits == 8 or value.bits == 16))) or value.lanes < 2 or value.lanes > 16 or value.lanes > 512 / value.bits or !std.math.isPowerOfTwo(value.lanes)) return error.InvalidTypeDefinition,
+            .mask => |lanes| if (lanes < 2 or lanes > 16 or !std.math.isPowerOfTwo(lanes)) return error.InvalidTypeDefinition,
             .int => |int_ty| if (int_ty.bits == 0) return error.InvalidTypeDefinition,
             .float => |float_ty| if (float_ty.bits == 0) return error.InvalidTypeDefinition,
             .pointer, .slice, .dense_array, .sparse_array, .optional => |child| {
@@ -208,13 +224,98 @@ pub const Module = struct {
             .string_len,
             .extract_slice_ptr,
             .extract_slice_len,
+            .simd_load,
+            .simd_splat,
             .make_some,
+            .assume,
             => |value| try verifyValueRef(value_types, value),
             .store,
             .volatile_store,
+            .simd_store,
             => |value| {
                 try verifyValueRef(value_types, value.ptr);
                 try verifyValueRef(value_types, value.value);
+            },
+            .simd_shuffle => |shuffle| {
+                const result = inst.ty orelse return error.InvalidTypeDefinition;
+                const lanes = switch (self.types[result]) {
+                    .vector => |shape| shape.lanes,
+                    .mask => |count| count,
+                    else => return error.InvalidTypeDefinition,
+                };
+                if (shuffle.lanes != lanes or lanes > shuffle.indices.len) return error.InvalidTypeDefinition;
+                try verifyValueRef(value_types, shuffle.left);
+                if (!typeIdsEqual(self.types, result, value_types[shuffle.left].?)) return error.InvalidTypeDefinition;
+                if (shuffle.right) |right| {
+                    try verifyValueRef(value_types, right);
+                    if (!typeIdsEqual(self.types, result, value_types[right].?)) return error.InvalidTypeDefinition;
+                }
+                const limit = if (shuffle.right != null) lanes * 2 else lanes;
+                for (shuffle.indices[0..lanes]) |index| if (index >= limit) return error.InvalidTypeDefinition;
+            },
+            .simd_active_mask => |range| {
+                try verifyBinaryRefs(value_types, range.lhs, range.rhs);
+                if (self.types[inst.ty orelse return error.InvalidTypeDefinition] != .mask) return error.InvalidTypeDefinition;
+                for ([_]ValueId{ range.lhs, range.rhs }) |arg| {
+                    const ty = self.types[value_types[arg].?];
+                    if (ty != .int or ty.int.bits != 64) return error.InvalidTypeDefinition;
+                }
+            },
+            .simd_masked_load, .simd_masked_store => |access| {
+                try verifyValueRef(value_types, access.ptr);
+                try verifyBinaryRefs(value_types, access.mask, access.value);
+                const ptr = self.types[value_types[access.ptr].?];
+                const mask = self.types[value_types[access.mask].?];
+                const value = self.types[value_types[access.value].?];
+                if (ptr != .pointer or mask != .mask or value != .vector or value.vector.lanes != mask.mask) return error.InvalidTypeDefinition;
+                const item = self.types[ptr.pointer];
+                if (value.vector.signed) |signed| {
+                    if (item != .int or item.int.bits != value.vector.bits or item.int.signed != signed) return error.InvalidTypeDefinition;
+                } else if (item != .float or item.float.bits != value.vector.bits) return error.InvalidTypeDefinition;
+                const result = inst.ty orelse return error.InvalidTypeDefinition;
+                if (inst.data == .simd_masked_load) {
+                    if (!typeIdsEqual(self.types, result, value_types[access.value].?)) return error.InvalidTypeDefinition;
+                } else if (self.types[result] != .void) return error.InvalidTypeDefinition;
+            },
+            .simd_math => |math| {
+                const result = inst.ty orelse return error.InvalidTypeDefinition;
+                const ty = self.types[result];
+                if (ty != .vector) return error.InvalidTypeDefinition;
+                if ((math.op == .sqrt or math.op == .mul_add) and ty.vector.signed != null) return error.InvalidTypeDefinition;
+                for (math.operands()) |arg| {
+                    try verifyValueRef(value_types, arg);
+                    if (!typeIdsEqual(self.types, result, value_types[arg].?)) return error.InvalidTypeDefinition;
+                }
+            },
+            .simd_reduce => |reduce| {
+                try verifyValueRef(value_types, reduce.value);
+                const input = self.types[value_types[reduce.value].?];
+                const result = self.types[inst.ty orelse return error.InvalidTypeDefinition];
+                switch (reduce.op) {
+                    .any, .all => if (input != .mask or result != .bool) return error.InvalidTypeDefinition,
+                    .add, .min, .max, .wrap_add, .bit_and, .bit_or, .bit_xor => {
+                        if (input != .vector) return error.InvalidTypeDefinition;
+                        if (input.vector.signed) |signed| {
+                            if (result != .int or result.int.signed != signed or result.int.bits != input.vector.bits) return error.InvalidTypeDefinition;
+                        } else {
+                            if (reduce.op != .add and reduce.op != .min and reduce.op != .max) return error.InvalidTypeDefinition;
+                            if (result != .float or result.float.bits != input.vector.bits) return error.InvalidTypeDefinition;
+                        }
+                    },
+                }
+            },
+            .lane_extract, .lane_insert => |value| {
+                try verifyValueRef(value_types, value.vector);
+                const vector_ty = value_types[value.vector].?;
+                const lanes = switch (self.types[vector_ty]) {
+                    .vector => |shape| shape.lanes,
+                    .mask => |count| count,
+                    else => return error.InvalidTypeDefinition,
+                };
+                if (value.lane >= lanes) return error.InvalidTypeDefinition;
+                if (inst.data == .lane_insert) {
+                    try verifyValueRef(value_types, value.item orelse return error.InvalidTypeDefinition);
+                } else if (value.item != null) return error.InvalidTypeDefinition;
             },
             .int_binop => |value| try verifyBinaryRefs(value_types, value.lhs, value.rhs),
             .int_cmp => |value| try verifyBinaryRefs(value_types, value.lhs, value.rhs),
@@ -248,7 +349,7 @@ pub const Module = struct {
                 try verifyValueRef(value_types, value.lhs);
                 try verifyValueRef(value_types, value.rhs);
             },
-            .dense_reserve, .dense_at, .dense_push, .dense_push_move, .dense_pop => |value| {
+            .simd_select, .dense_reserve, .dense_at, .dense_push, .dense_push_move, .dense_pop => |value| {
                 try verifyValueRef(value_types, value.a);
                 try verifyValueRef(value_types, value.b);
                 try verifyValueRef(value_types, value.c);
@@ -381,6 +482,8 @@ pub fn typeIdsEqual(types: []const TypeDecl, a: TypeId, b: TypeId) bool {
 
     return switch (left) {
         .void, .bool, .string => true,
+        .vector => |value| std.meta.eql(value, right.vector),
+        .mask => |lanes| lanes == right.mask,
         .int => |lhs| lhs.bits == right.int.bits and lhs.signed == right.int.signed,
         .float => |lhs| lhs.bits == right.float.bits,
         .pointer => |lhs| typeIdsEqual(types, lhs, right.pointer),
@@ -560,6 +663,8 @@ pub const TypeDecl = union(enum) {
     bool,
     int: IntType,
     float: FloatType,
+    vector: struct { bits: usize, lanes: usize, signed: ?bool = null },
+    mask: usize,
     string,
     pointer: TypeId,
     array: ArrayType,
@@ -811,8 +916,21 @@ pub const InstData = union(enum) {
     union_payload_ptr: UnionPayloadPtr,
     load: ValueId,
     volatile_load: ValueId,
+    assume: ValueId,
     store: Store,
     volatile_store: Store,
+    simd_store: Store,
+    simd_load: ValueId,
+    simd_active_mask: BinaryValue,
+    simd_masked_load: MaskedAccess,
+    simd_masked_store: MaskedAccess,
+    simd_splat: ValueId,
+    simd_shuffle: struct { left: ValueId, right: ?ValueId, lanes: usize, indices: [16]u8 },
+    simd_reduce: struct { op: Reduction, value: ValueId },
+    lane_extract: Lane,
+    lane_insert: Lane,
+    simd_select: TernaryValue,
+    simd_math: VectorMath,
 
     int_binop: IntBinOp,
     int_cmp: IntCmp,
@@ -934,6 +1052,24 @@ pub const InstData = union(enum) {
             .load => |ptr| try writer.print("load %{}", .{ptr}),
             .volatile_load => |ptr| try writer.print("volatile_load %{}", .{ptr}),
             .store => |store| try writer.print("store %{}, %{}", .{ store.ptr, store.value }),
+            .simd_store => |store| try writer.print("simd_store %{}, %{}", .{ store.ptr, store.value }),
+            .simd_active_mask => |range| try writer.print("simd_active_mask %{}, %{}", .{ range.lhs, range.rhs }),
+            .simd_masked_load, .simd_masked_store => |access| try writer.print("{s} %{}, %{}, %{}", .{ @tagName(self), access.ptr, access.mask, access.value }),
+            .simd_load => |ptr| try writer.print("simd_load %{}", .{ptr}),
+            .simd_reduce => |reduce| try writer.print("simd_reduce {s} %{}", .{ @tagName(reduce.op), reduce.value }),
+            .simd_shuffle => |shuffle| {
+                try writer.print("simd_shuffle %{}", .{shuffle.left});
+                if (shuffle.right) |right| try writer.print(", %{}", .{right});
+                try writer.print(" {any}", .{shuffle.indices[0..shuffle.lanes]});
+            },
+            .simd_splat => |value| try writer.print("simd_splat %{}", .{value}),
+            .lane_extract => |value| try writer.print("lane_extract %{}, {}", .{ value.vector, value.lane }),
+            .lane_insert => |value| try writer.print("lane_insert %{}, {}, %{}", .{ value.vector, value.lane, value.item.? }),
+            .simd_math => |math| {
+                try writer.print("simd_math {s}", .{@tagName(math.op)});
+                for (math.operands()) |arg| try writer.print(" %{}", .{arg});
+            },
+            .simd_select => |value| try writer.print("simd_select %{}, %{}, %{}", .{ value.a, value.b, value.c }),
             .volatile_store => |store| try writer.print("volatile_store %{}, %{}", .{ store.ptr, store.value }),
             .int_binop => |bin| try writer.print("int_binop {s} %{}, %{}", .{ @tagName(bin.op), bin.lhs, bin.rhs }),
             .int_cmp => |cmp| try writer.print("int_cmp {s} %{}, %{}", .{ @tagName(cmp.op), cmp.lhs, cmp.rhs }),
@@ -1050,6 +1186,7 @@ pub const InstData = union(enum) {
             .make_slice => |slice| try writer.print("make_slice %{}, %{}", .{ slice.ptr, slice.len }),
             .make_some => |value| try writer.print("make_some %{}", .{value}),
             .make_none => try writer.writeAll("make_none"),
+            .assume => |value| try writer.print("assume %{}", .{value}),
             .make_struct => |value| {
                 try writer.writeAll("make_struct(");
                 for (value.fields, 0..) |field, i| {
@@ -1085,6 +1222,12 @@ pub const InstData = union(enum) {
             .trace_detail => |value| try writer.print("trace_detail {s} %{}", .{ @tagName(value.field), value.carrier }),
         }
     }
+};
+
+pub const MaskedAccess = struct {
+    ptr: ValueId,
+    mask: ValueId,
+    value: ValueId,
 };
 
 pub const Store = struct {
@@ -1211,6 +1354,12 @@ pub const SparseCmp = struct {
 
 pub const UnaryValue = struct {
     value: ValueId,
+};
+
+pub const Lane = struct {
+    vector: ValueId,
+    lane: usize,
+    item: ?ValueId = null,
 };
 
 pub const BinaryValue = struct {
@@ -1413,6 +1562,8 @@ pub fn dumpType(writer: anytype, module: Module, ty: TypeId) !void {
                 try writer.print("u{}", .{int_ty.bits});
             }
         },
+        .vector => |value| try writer.print("vector<{s}{}, {}>", .{ if (value.signed) |signed| (if (signed) "i" else "u") else "f", value.bits, value.lanes }),
+        .mask => |lanes| try writer.print("mask<{}>", .{lanes}),
         .float => |float_ty| try writer.print("f{}", .{float_ty.bits}),
         .string => try writer.writeAll("string"),
         .pointer => |child| {

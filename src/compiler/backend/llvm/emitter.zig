@@ -443,6 +443,7 @@ fn emitRuntimeDeclarations(
 ) Error!void {
     try writer.writeAll("declare void @llvm.trap()\n");
     var needs_trace_ops = false;
+    var needs_assume = false;
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i) or function.is_extern) continue;
         if (abi.needsLocalTraceContext(module, function)) needs_trace_ops = true;
@@ -451,9 +452,11 @@ fn emitRuntimeDeclarations(
             for (block.instructions) |inst| {
                 if (inst.data == .make_result and inst.data.make_result.trace != .none) needs_trace_ops = true;
                 if (inst.data == .trace_detail) needs_trace_ops = true;
+                if (inst.data == .assume) needs_assume = true;
             }
         }
     }
+    if (needs_assume) try writer.writeAll("declare void @llvm.assume(i1)\n");
     // Result descriptors can retire a boxed task failure even when no local
     // function creates or catches a trace in this module.
     try writer.writeAll("declare void @cyna_trace_release_abi(ptr, ptr)\n");

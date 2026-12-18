@@ -1667,6 +1667,160 @@ fn sort<T: Order>(items: []T, stability: Stability): void
 fn sort_by<T>(items: []T, compare: fn(&const T, &const T): Ordering, stability: Stability): void
 ```
 
+## `std.simd`
+
+### Functions
+
+##### `abs`
+
+```cyna
+fn abs<T, const N: usize>(value: vector<T, N>): vector<T, N>
+```
+
+##### `min`
+
+```cyna
+fn min<T, const N: usize>(left: vector<T, N>, right: vector<T, N>): vector<T, N>
+```
+
+##### `max`
+
+```cyna
+fn max<T, const N: usize>(left: vector<T, N>, right: vector<T, N>): vector<T, N>
+```
+
+##### `sqrt`
+
+```cyna
+fn sqrt<T, const N: usize>(value: vector<T, N>): vector<T, N>
+```
+
+##### `mul_add`
+
+```cyna
+fn mul_add<T, const N: usize>(a: vector<T, N>, b: vector<T, N>, c: vector<T, N>): vector<T, N>
+```
+
+##### `permute`
+
+```cyna
+fn permute<T, const N: usize>(value: vector<T, N>, indices: [N]usize): vector<T, N>
+```
+
+##### `shuffle`
+
+```cyna
+fn shuffle<T, const N: usize>(left: vector<T, N>, right: vector<T, N>, indices: [N]usize): vector<T, N>
+```
+
+##### `any`
+
+```cyna
+fn any<const N: usize>(value: mask<N>): bool
+```
+
+##### `all`
+
+```cyna
+fn all<const N: usize>(value: mask<N>): bool
+```
+
+##### `reduce_add`
+
+```cyna
+fn reduce_add<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `reduce_add_wrapping`
+
+```cyna
+fn reduce_add_wrapping<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `reduce_and`
+
+```cyna
+fn reduce_and<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `reduce_or`
+
+```cyna
+fn reduce_or<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `reduce_xor`
+
+```cyna
+fn reduce_xor<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `reduce_min`
+
+```cyna
+fn reduce_min<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `reduce_max`
+
+```cyna
+fn reduce_max<T, const N: usize>(value: vector<T, N>): T
+```
+
+##### `splat`
+
+```cyna
+fn splat<T, const N: usize>(value: T): vector<T, N>
+```
+
+##### `tail_mask`
+
+```cyna
+fn tail_mask<const N: usize>(remaining: usize): mask<N>
+```
+
+##### `masked_load`
+
+```cyna
+fn masked_load<T, const N: usize>(items: []const T, index: usize, mask: mask<N>, fallback: vector<T, N>): vector<T, N>
+```
+
+##### `masked_store`
+
+```cyna
+fn masked_store<T, const N: usize>(items: []T, index: usize, mask: mask<N>, value: vector<T, N>): void
+```
+
+##### `load`
+
+```cyna
+fn load<T, const N: usize>(items: []const T, index: usize): vector<T, N>
+```
+
+##### `store`
+
+```cyna
+fn store<T, const N: usize>(items: []T, index: usize, value: vector<T, N>): void
+```
+
+##### `select`
+
+```cyna
+fn select<T, const N: usize>(condition: mask<N>, yes: vector<T, N>, no: vector<T, N>): vector<T, N>
+```
+
+##### `from_array`
+
+```cyna
+fn from_array<T, const N: usize>(items: [N]T): vector<T, N>
+```
+
+##### `to_array`
+
+```cyna
+fn to_array<T, const N: usize>(value: vector<T, N>): [N]T
+```
+
 ## `std.binary`
 
 Endian-aware integer encoding and decoding for byte sequences.

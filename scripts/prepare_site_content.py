@@ -43,6 +43,7 @@ API_PAGES = {
     "EMBEDDED": "std-embedded",
     "TESTING": "std-testing",
     "SLICE": "std-slice",
+    "SIMD": "std-simd",
     "BINARY": "std-binary",
     "IO": "std-io",
     "ENCODING": "std-encoding",

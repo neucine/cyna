@@ -139,6 +139,8 @@ pub const Type = union(enum) {
     inferred_float,
     integer: Integer,
     float: Float,
+    vector: Array,
+    mask: usize,
     generic_parameter: GenericParameterRef,
     nominal: Nominal,
     generic_instance: GenericInstance,
@@ -275,6 +277,7 @@ pub const TypeInterner = struct {
 
     fn validateChildren(self: *const TypeInterner, ty: Type) LookupError!void {
         switch (ty) {
+            .vector => |value| _ = try self.get(value.item),
             .optional, .dense_array, .sparse_array, .owned => |child| _ = try self.get(child),
             .ref_ => |ref_type| _ = try self.get(ref_type.target),
             .nominal => |nominal| {
