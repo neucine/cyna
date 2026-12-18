@@ -1669,6 +1669,8 @@ fn sort_by<T>(items: []T, compare: fn(&const T, &const T): Ordering, stability: 
 
 ## `std.simd`
 
+Portable numeric vectors and Boolean masks.
+
 ### Functions
 
 ##### `abs`
@@ -1677,11 +1679,18 @@ fn sort_by<T>(items: []T, compare: fn(&const T, &const T): Ordering, stability: 
 fn abs<T, const N: usize>(value: vector<T, N>): vector<T, N>
 ```
 
+Computes the absolute value of each numeric lane.
+Traps if a signed integer lane contains the minimum value of its type.
+
 ##### `min`
 
 ```cyna
 fn min<T, const N: usize>(left: vector<T, N>, right: vector<T, N>): vector<T, N>
 ```
+
+Compares corresponding lanes and returns the smaller value.
+For floating-point lanes, a NaN in either input produces NaN, and
+`min(-0.0, 0.0)` returns `-0.0`.
 
 ##### `max`
 
@@ -1689,11 +1698,18 @@ fn min<T, const N: usize>(left: vector<T, N>, right: vector<T, N>): vector<T, N>
 fn max<T, const N: usize>(left: vector<T, N>, right: vector<T, N>): vector<T, N>
 ```
 
+Compares corresponding lanes and returns the larger value.
+For floating-point lanes, a NaN in either input produces NaN, and
+`max(-0.0, 0.0)` returns `0.0`.
+
 ##### `sqrt`
 
 ```cyna
 fn sqrt<T, const N: usize>(value: vector<T, N>): vector<T, N>
 ```
+
+Computes the square root of each `f32` or `f64` lane.
+Negative inputs produce NaN, and signed zero is preserved.
 
 ##### `mul_add`
 
@@ -1701,11 +1717,18 @@ fn sqrt<T, const N: usize>(value: vector<T, N>): vector<T, N>
 fn mul_add<T, const N: usize>(a: vector<T, N>, b: vector<T, N>, c: vector<T, N>): vector<T, N>
 ```
 
+Computes `a * b + c` for each `f32` or `f64` lane with one rounding.
+Writing `a * b + c` instead rounds the product before adding `c`.
+
 ##### `permute`
 
 ```cyna
 fn permute<T, const N: usize>(value: vector<T, N>, indices: [N]usize): vector<T, N>
 ```
+
+Rearranges the lanes of a numeric vector or mask.
+`indices` must be a literal list with one compile-time, in-range index
+for each output lane.
 
 ##### `shuffle`
 
@@ -1713,11 +1736,18 @@ fn permute<T, const N: usize>(value: vector<T, N>, indices: [N]usize): vector<T,
 fn shuffle<T, const N: usize>(left: vector<T, N>, right: vector<T, N>, indices: [N]usize): vector<T, N>
 ```
 
+Combines and rearranges lanes from two numeric vectors or masks.
+Indices `0` through `N - 1` select lanes from `left`; `N` through
+`2 * N - 1` select lanes from `right`. The index list must contain one
+compile-time, in-range index for each output lane.
+
 ##### `any`
 
 ```cyna
 fn any<const N: usize>(value: mask<N>): bool
 ```
+
+Returns `true` when at least one lane of a mask is true.
 
 ##### `all`
 
@@ -1725,11 +1755,16 @@ fn any<const N: usize>(value: mask<N>): bool
 fn all<const N: usize>(value: mask<N>): bool
 ```
 
+Returns `true` when every lane of a mask is true.
+
 ##### `reduce_add`
 
 ```cyna
 fn reduce_add<T, const N: usize>(value: vector<T, N>): T
 ```
+
+Adds all lanes in a pairwise tree and returns the result as one lane.
+Integer overflow traps at any step. Floating-point lanes round pairwise.
 
 ##### `reduce_add_wrapping`
 
@@ -1737,11 +1772,15 @@ fn reduce_add<T, const N: usize>(value: vector<T, N>): T
 fn reduce_add_wrapping<T, const N: usize>(value: vector<T, N>): T
 ```
 
+Adds integer lanes in a pairwise tree, wrapping at the lane width.
+
 ##### `reduce_and`
 
 ```cyna
 fn reduce_and<T, const N: usize>(value: vector<T, N>): T
 ```
+
+Combines every integer lane with bitwise AND.
 
 ##### `reduce_or`
 
@@ -1749,11 +1788,15 @@ fn reduce_and<T, const N: usize>(value: vector<T, N>): T
 fn reduce_or<T, const N: usize>(value: vector<T, N>): T
 ```
 
+Combines every integer lane with bitwise OR.
+
 ##### `reduce_xor`
 
 ```cyna
 fn reduce_xor<T, const N: usize>(value: vector<T, N>): T
 ```
+
+Combines every integer lane with bitwise XOR.
 
 ##### `reduce_min`
 
@@ -1761,11 +1804,19 @@ fn reduce_xor<T, const N: usize>(value: vector<T, N>): T
 fn reduce_min<T, const N: usize>(value: vector<T, N>): T
 ```
 
+Returns the smallest numeric lane.
+For floating-point lanes, any NaN produces NaN, and opposite signed
+zeros return `-0.0`.
+
 ##### `reduce_max`
 
 ```cyna
 fn reduce_max<T, const N: usize>(value: vector<T, N>): T
 ```
+
+Returns the largest numeric lane.
+For floating-point lanes, any NaN produces NaN, and opposite signed
+zeros return `0.0`.
 
 ##### `splat`
 
@@ -1773,11 +1824,21 @@ fn reduce_max<T, const N: usize>(value: vector<T, N>): T
 fn splat<T, const N: usize>(value: T): vector<T, N>
 ```
 
+Repeats `value` in every lane.
+Supply `N` as an explicit generic argument or through an expected vector
+type. A nested `splat` also inherits `N` from sibling vector arguments in
+the enclosing call.
+
 ##### `tail_mask`
 
 ```cyna
 fn tail_mask<const N: usize>(remaining: usize): mask<N>
 ```
+
+Returns a mask whose first `remaining` lanes are enabled, saturating at `N`.
+A count of zero disables every lane; a count of `N` or more enables every
+lane. Supply `N` as an explicit generic argument or through an expected
+`mask<N>` type.
 
 ##### `masked_load`
 
@@ -1785,11 +1846,20 @@ fn tail_mask<const N: usize>(remaining: usize): mask<N>
 fn masked_load<T, const N: usize>(items: []const T, index: usize, mask: mask<N>, fallback: vector<T, N>): vector<T, N>
 ```
 
+Loads enabled lanes from `items` at `index + lane` and uses `fallback` for
+disabled lanes. The starting index may equal the slice length when every
+lane is disabled. Traps before the access if `index` is greater than the
+slice length or any enabled lane is out of bounds.
+
 ##### `masked_store`
 
 ```cyna
 fn masked_store<T, const N: usize>(items: []T, index: usize, mask: mask<N>, value: vector<T, N>): void
 ```
+
+Stores each enabled lane at `index + lane` and leaves disabled positions
+unchanged. Uses the same base-index and enabled-lane bounds checks as
+`masked_load`.
 
 ##### `load`
 
@@ -1797,11 +1867,19 @@ fn masked_store<T, const N: usize>(items: []T, index: usize, mask: mask<N>, valu
 fn load<T, const N: usize>(items: []const T, index: usize): vector<T, N>
 ```
 
+Loads `N` contiguous lanes from `items` starting at `index`.
+Traps if fewer than `N` elements remain. Supply `N` as an explicit generic
+argument or through an expected vector type.
+
 ##### `store`
 
 ```cyna
 fn store<T, const N: usize>(items: []T, index: usize, value: vector<T, N>): void
 ```
+
+Stores `N` contiguous lanes into `items` starting at `index`.
+Traps if fewer than `N` elements remain. Supply `N` as an explicit generic
+argument or through `value`'s vector type.
 
 ##### `select`
 
@@ -1809,17 +1887,25 @@ fn store<T, const N: usize>(items: []T, index: usize, value: vector<T, N>): void
 fn select<T, const N: usize>(condition: mask<N>, yes: vector<T, N>, no: vector<T, N>): vector<T, N>
 ```
 
+Selects each lane from `yes` when the corresponding condition lane is true,
+and from `no` otherwise.
+
 ##### `from_array`
 
 ```cyna
 fn from_array<T, const N: usize>(items: [N]T): vector<T, N>
 ```
 
+Copies a fixed-size numeric array into a vector with the same element type
+and lane count.
+
 ##### `to_array`
 
 ```cyna
 fn to_array<T, const N: usize>(value: vector<T, N>): [N]T
 ```
+
+Copies each numeric lane into an array in lane order.
 
 ## `std.binary`
 
