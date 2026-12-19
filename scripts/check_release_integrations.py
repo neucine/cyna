@@ -46,11 +46,15 @@ def main() -> None:
     require("Result|" not in grammar_path.read_text() and "|result" not in grammar_path.read_text(),
             "VS Code grammar still highlights the removed result type")
     subprocess.run(["node", "--check", str(extension_path)], check=True)
+    subprocess.run(["node", "--check", str(editor / "debug.js")], check=True)
+    require(any(item["type"] == "cyna" for item in package["contributes"]["debuggers"]),
+            "VS Code package lacks the Cyna debugger")
 
     archive = editor / f"cyna-{package['version']}.vsix"
     require(archive.is_file(), f"package the VS Code extension: {archive}")
     with zipfile.ZipFile(archive) as vsix:
         for source, member in ((extension_path, "extension/extension.js"),
+                               (editor / "debug.js", "extension/debug.js"),
                                (grammar_path, "extension/syntaxes/cyna.tmLanguage.json"),
                                (editor / "package.json", "extension/package.json")):
             require(vsix.read(member) == source.read_bytes(), f"stale VS Code package: {member}")

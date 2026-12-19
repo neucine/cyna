@@ -352,6 +352,12 @@ pub fn compileNativeArtifacts(
     switch (target.output_kind) {
         .exe => {
             try linkNativeArtifact(options.diagnostic_context, allocator, distribution_tools, output_path, object_paths.items, target, false, effective_artifact_deps, options.verbose, options.progress);
+            if (target.needsDsym()) {
+                generateDsym(allocator, output_path, tmp_root, options.verbose) catch |err| {
+                    try options.diagnostic_context.emitPath(output_path, "could not generate debug symbols with dsymutil; check the installed Xcode command line tools");
+                    return err;
+                };
+            }
         },
         .sharedlib => {
             try linkNativeArtifact(options.diagnostic_context, allocator, distribution_tools, output_path, object_paths.items, target, true, effective_artifact_deps, options.verbose, options.progress);
@@ -625,6 +631,7 @@ fn cachedInlineTestRootObject(
         hasher.update(feature);
     }
     hasher.update(@tagName(target.opt));
+    hasher.update(if (target.debugInfoEnabled()) "debug-info" else "no-debug-info");
     hasher.update(build_options.cyna_version);
     hasher.update(target.compiler_identity);
     hasher.update(&distribution_tools.cache_identity);
@@ -809,6 +816,21 @@ fn bundledRuntimeCompileFlags(target: build_model.BuildTarget) []const []const u
     }
     if (build_model.isFreestandingTarget(target.target)) return &bundled_runtime_freestanding_flags;
     return &.{};
+}
+
+fn generateDsym(allocator: std.mem.Allocator, output: []const u8, tmp_root: []const u8, verbose: bool) !void {
+    const staged = try std.fs.path.join(allocator, &.{ tmp_root, "symbols.dSYM" });
+    defer allocator.free(staged);
+    try runToolInherited(&.{ "/usr/bin/dsymutil", "--verify", "-o", staged, output }, null, verbose);
+    for (std.enums.values(build_model.DsymPart)) |part| {
+        const source = try part.path(allocator, output, staged);
+        defer allocator.free(source);
+        const destination = try part.path(allocator, output, null);
+        defer allocator.free(destination);
+        const bytes = try compat.readFileAlloc(allocator, source, 256 * 1024 * 1024);
+        defer allocator.free(bytes);
+        try cache_bundle.writeAtomic(destination, bytes, 0o644);
+    }
 }
 
 fn linkNativeArtifact(
@@ -1702,7 +1724,7 @@ fn compileIrObject(
     }
     if (optimizationFlag(opt)) |flag| try argv.append(allocator, flag);
     if (target.lto) try argv.append(allocator, "-flto=thin");
-    if (opt == .debug) try argv.append(allocator, "-g");
+    if (target.debugInfoEnabled()) try argv.append(allocator, "-g");
     defer {
         freeOwnedCompileFlags(allocator, argv.items);
     }
@@ -1745,13 +1767,34 @@ fn compileCSource(
     var argv: std.ArrayListUnmanaged([]const u8) = .empty;
     defer argv.deinit(allocator);
     try argv.appendSlice(allocator, &.{ resolved_tools.cc.path, "-c", source_path, "-o", object_path });
-    try appendTargetFlags(allocator, &argv, target, false);
+    try appendNativeSourceFlags(allocator, &argv, target, opt, include_paths, flags);
+    defer {
+        freeOwnedCompileFlags(allocator, argv.items);
+    }
+    const started_ns = monotonicNowNs();
+    try runToolInherited(argv.items, activity.label, activity.verbose);
+    if (activity.verbose) {
+        if (activity.label) |label| {
+            std.debug.print("  compiled {s} in {d:.1}s\n", .{ label, elapsedSeconds(started_ns) });
+        }
+    }
+}
+
+fn appendNativeSourceFlags(
+    allocator: std.mem.Allocator,
+    argv: *std.ArrayListUnmanaged([]const u8),
+    target: build_model.BuildTarget,
+    opt: build_model.OptMode,
+    include_paths: []const []const u8,
+    flags: []const []const u8,
+) !void {
+    try appendTargetFlags(allocator, argv, target, false);
     if (build_model.isFreestandingTarget(target.target)) {
         try argv.appendSlice(allocator, &.{ "-ffunction-sections", "-fdata-sections" });
     }
     if (optimizationFlag(opt)) |flag| try argv.append(allocator, flag);
     if (target.lto) try argv.append(allocator, "-flto=thin");
-    if (opt == .debug) try argv.append(allocator, "-g");
+    if (target.debugInfoEnabled()) try argv.append(allocator, "-g");
     for (include_paths) |include_path| {
         const flag = try std.fmt.allocPrint(allocator, "-I{s}", .{include_path});
         defer allocator.free(flag);
@@ -1765,16 +1808,68 @@ fn compileCSource(
             (index > 0 and std.mem.eql(u8, flags[index - 1], "-isysroot"));
         try argv.append(allocator, if (will_be_freed) try allocator.dupe(u8, flag) else flag);
     }
-    defer {
-        freeOwnedCompileFlags(allocator, argv.items);
+}
+
+pub fn collectHeaderDependencies(
+    allocator: std.mem.Allocator,
+    target: build_model.BuildTarget,
+    options: build_model.NativeSourceOptions,
+    diagnostic_context: diagnostics.Context,
+) !?[][]u8 {
+    if (options.sources.len == 0) return try allocator.alloc([]u8, 0);
+    var resolved_tools = try toolchain.resolveDistributionToolsWithDiagnostics(allocator, target, diagnostic_context);
+    defer resolved_tools.deinit(allocator);
+
+    var headers: std.ArrayListUnmanaged([]u8) = .empty;
+    errdefer {
+        for (headers.items) |path| allocator.free(path);
+        headers.deinit(allocator);
     }
-    const started_ns = monotonicNowNs();
-    try runToolInherited(argv.items, activity.label, activity.verbose);
-    if (activity.verbose) {
-        if (activity.label) |label| {
-            std.debug.print("  compiled {s} in {d:.1}s\n", .{ label, elapsedSeconds(started_ns) });
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(allocator);
+    for (options.sources) |source_path| {
+        var argv: std.ArrayListUnmanaged([]const u8) = .empty;
+        defer argv.deinit(allocator);
+        try argv.appendSlice(allocator, &.{ resolved_tools.cc.path, "-fsyntax-only", "-H", source_path });
+        try appendNativeSourceFlags(
+            allocator,
+            &argv,
+            target,
+            target.opt,
+            options.include_paths,
+            options.flags,
+        );
+        defer freeOwnedCompileFlags(allocator, argv.items);
+        const result = compat.runProcess(allocator, .{ .argv = argv.items }) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            for (headers.items) |path| allocator.free(path);
+            headers.deinit(allocator);
+            return null;
+        };
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        if (result.term != .exited or result.term.exited != 0) {
+            for (headers.items) |path| allocator.free(path);
+            headers.deinit(allocator);
+            return null;
+        }
+        var lines = std.mem.splitScalar(u8, result.stderr, '\n');
+        while (lines.next()) |line| {
+            var dots: usize = 0;
+            while (dots < line.len and line[dots] == '.') dots += 1;
+            if (dots == 0 or dots >= line.len or line[dots] != ' ') continue;
+            const raw = std.mem.trim(u8, line[dots + 1 ..], " \t\r");
+            if (raw.len == 0) continue;
+            const canonical = compat.cwdRealpathAlloc(allocator, raw) catch continue;
+            if (seen.contains(canonical)) {
+                allocator.free(canonical);
+                continue;
+            }
+            try seen.put(allocator, canonical, {});
+            try headers.append(allocator, canonical);
         }
     }
+    return try headers.toOwnedSlice(allocator);
 }
 
 fn compileAsmSource(
@@ -1819,6 +1914,7 @@ fn nativeObjectCachePath(
     }
     hasher.update("\x00");
     hasher.update(@tagName(opt));
+    hasher.update(if (target.debugInfoEnabled()) "debug-info" else "no-debug-info");
     hasher.update(if (target.lto) "lto-thin" else "no-lto");
     hasher.update("\x00");
     hasher.update(build_options.cyna_version);
@@ -1990,7 +2086,7 @@ fn linkExecutableLike(
         try argv.append(allocator, path);
     }
 
-    const link_cache_path = try nativeLinkCachePath(
+    const link_cache_path = if (target.needsDsym()) null else try nativeLinkCachePath(
         allocator,
         target,
         resolved_tools,
@@ -2040,6 +2136,7 @@ fn nativeLinkCachePath(
     hashLinkString(&hasher, if (target.lto) "lto-thin" else "no-lto");
     hashLinkString(&hasher, if (target.single_module) "single-module" else "partitioned");
     hashLinkString(&hasher, if (target.leak_check) "leak-check" else "no-leak-check");
+    hashLinkString(&hasher, if (target.debugInfoEnabled()) "debug-info" else "no-debug-info");
     for (object_paths) |path| try hashLinkFile(&hasher, allocator, path);
     for (archive_paths) |path| try hashLinkFile(&hasher, allocator, path);
     if (compiler_rt_builtins) |path| try hashLinkFile(&hasher, allocator, path);

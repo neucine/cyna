@@ -1077,7 +1077,7 @@ fn lowerStructFieldAssignToPlace(
                 .{ .store = .{ .ptr = root.ptr_value, .value = rebuilt } });
             const slot = try self.defineLocal(captured.name, field_ty);
             try self.emitVoid(.{ .store = .{ .ptr = slot.ptr_value, .value = old_field } });
-            self.markCleanupActive(slot);
+            try self.markCleanupActive(slot);
         } else if (try @TypeOf(self.*).typeNeedsDrop(self, field_ty)) {
             const old_field = try @TypeOf(self.*).extractStructFieldPathValue(self, old_value, root.ty, steps, 0);
             try @TypeOf(self.*).emitDropValue(self, old_field, field_ty);
@@ -1110,7 +1110,7 @@ fn lowerStructFieldAssignToPlace(
             .{ .store = .{ .ptr = place.ptr_value, .value = replacement } });
         const slot = try self.defineLocal(captured.name, field_ty);
         try self.emitVoid(.{ .store = .{ .ptr = slot.ptr_value, .value = old_value } });
-        self.markCleanupActive(slot);
+        try self.markCleanupActive(slot);
     } else if (try @TypeOf(self.*).typeNeedsDrop(self, field_ty)) {
         const old_value = try self.emit(if (is_volatile)
             .{ .volatile_load = place.ptr_value }

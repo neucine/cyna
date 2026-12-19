@@ -8,6 +8,7 @@ const lexer = @import("../compiler/lexer/lexer.zig");
 const parser = @import("../compiler/parser/parser.zig");
 const ast = @import("../compiler/parser/ast.zig");
 const sema = @import("../compiler/sema/sema.zig");
+const type_spelling = @import("../compiler/type_spelling.zig");
 
 const SymbolKind = struct {
     const method = 6;
@@ -1206,14 +1207,14 @@ fn ownershipRoleForType(ty: ast.TypeName) ?[]const u8 {
 }
 
 fn formatTypeAlias(allocator: std.mem.Allocator, decl: ast.TypeAlias) ![]u8 {
-    const target = try renderTypeName(allocator, decl.target);
+    const target = try type_spelling.formatAst(allocator, decl.target);
     defer allocator.free(target);
     return std.fmt.allocPrint(allocator, "type {s} = {s}", .{ decl.name, target });
 }
 
 fn formatGlobal(allocator: std.mem.Allocator, decl: ast.Global) ![]u8 {
     if (decl.type_name) |ty| {
-        const rendered = try renderTypeName(allocator, ty);
+        const rendered = try type_spelling.formatAst(allocator, ty);
         defer allocator.free(rendered);
         return std.fmt.allocPrint(allocator, "{s} {s}: {s}", .{ if (decl.is_mutable) "var" else "const", decl.name, rendered });
     }
@@ -1221,20 +1222,20 @@ fn formatGlobal(allocator: std.mem.Allocator, decl: ast.Global) ![]u8 {
 }
 
 fn formatField(allocator: std.mem.Allocator, field: ast.FieldDecl) ![]u8 {
-    const rendered = try renderTypeName(allocator, field.type_name);
+    const rendered = try type_spelling.formatAst(allocator, field.type_name);
     defer allocator.free(rendered);
     return std.fmt.allocPrint(allocator, "{s}: {s}", .{ field.name, rendered });
 }
 
 fn formatParam(allocator: std.mem.Allocator, param: ast.Param) ![]u8 {
-    const rendered = try renderTypeName(allocator, param.type_name);
+    const rendered = try type_spelling.formatAst(allocator, param.type_name);
     defer allocator.free(rendered);
     return std.fmt.allocPrint(allocator, "{s}: {s}", .{ param.name, rendered });
 }
 
 fn formatUnionField(allocator: std.mem.Allocator, owner: []const u8, field: ast.UnionField) ![]u8 {
     if (field.type_name) |ty| {
-        const rendered = try renderTypeName(allocator, ty);
+        const rendered = try type_spelling.formatAst(allocator, ty);
         defer allocator.free(rendered);
         return std.fmt.allocPrint(allocator, "{s}.{s}: {s}", .{ owner, field.name, rendered });
     }
@@ -1265,50 +1266,15 @@ fn formatParamsAndReturn(allocator: std.mem.Allocator, params: anytype, return_t
     try out.append('(');
     for (params, 0..) |param, idx| {
         if (idx != 0) try out.appendSlice(", ");
-        const rendered = try renderTypeName(allocator, param.type_name);
+        const rendered = try type_spelling.formatAst(allocator, param.type_name);
         defer allocator.free(rendered);
         try out.print("{s}: {s}", .{ param.name, rendered });
     }
     try out.append(')');
     if (return_type) |ty| {
-        const rendered = try renderTypeName(allocator, ty);
+        const rendered = try type_spelling.formatAst(allocator, ty);
         defer allocator.free(rendered);
         try out.print(": {s}", .{rendered});
-    }
-    return try out.toOwnedSlice();
-}
-
-fn renderTypeName(allocator: std.mem.Allocator, ty: ast.TypeName) ![]u8 {
-    var out = try std.array_list.Managed(u8).initCapacity(allocator, 32);
-    errdefer out.deinit();
-    if (ty.is_optional) try out.append('?');
-    if (ty.is_ref) try out.append('&');
-    if (ty.is_owned) try out.append('^');
-    if (ty.is_volatile_raw) {
-        try out.appendSlice("*volatile ");
-    } else if (ty.is_raw) {
-        try out.append('*');
-    }
-    if (ty.is_slice) {
-        if (ty.slice_flags.is_const) {
-            try out.appendSlice("[:const]");
-        } else {
-            try out.appendSlice("[:]");
-        }
-    } else if (ty.array_len) |len| {
-        try out.print("[{}]", .{len});
-    }
-    if (ty.slice_flags.item_is_optional) try out.append('?');
-    try out.appendSlice(ty.name);
-    if (ty.args.len != 0) {
-        try out.append('<');
-        for (ty.args, 0..) |arg, idx| {
-            if (idx != 0) try out.appendSlice(", ");
-            const rendered = try renderTypeName(allocator, arg);
-            defer allocator.free(rendered);
-            try out.appendSlice(rendered);
-        }
-        try out.append('>');
     }
     return try out.toOwnedSlice();
 }

@@ -24,6 +24,7 @@ pub const effect_flow = @import("compiler/sema/effects.zig").flow;
 pub const sir_type_validation = @import("compiler/sema/sir_finalization.zig").type_validation;
 pub const sema = @import("compiler/sema/sema.zig");
 pub const semantic_types = @import("compiler/sema/types.zig");
+pub const type_spelling = @import("compiler/type_spelling.zig");
 pub const resource_obligations = @import("compiler/sema/resources.zig").obligations;
 pub const resource_settlement = @import("compiler/sema/resources.zig").settlement;
 pub const ownership = @import("compiler/sema/ownership.zig");

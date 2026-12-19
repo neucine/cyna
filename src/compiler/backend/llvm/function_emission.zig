@@ -11,6 +11,28 @@ pub const Error = common.Error;
 pub const DebugInfo = struct {
     subprogram_id: u32 = 0,
     location_id: u32 = 0,
+    variables: bool = false,
+    optimized: bool = false,
+};
+
+pub const BindingMetadata = struct {
+    scope: u32,
+    variable: u32,
+    scalar: u32,
+    location: u32,
+
+    pub const count = 4;
+
+    pub fn init(function: lir.Function, location_id: u32, index: usize) BindingMetadata {
+        const base = location_id + 1 + @as(u32, @intCast(function.locations.len + index * count));
+        return .{ .scope = base, .variable = base + 1, .scalar = base + 2, .location = base + 3 };
+    }
+};
+
+const LocationRange = struct {
+    start: usize,
+    end: usize,
+    location: lir.LocationId,
 };
 
 pub fn emitFunction(
@@ -121,6 +143,9 @@ pub fn emitFunction(
     var body_writer = std.Io.Writer.Allocating.init(allocator);
     defer body_writer.deinit();
     const body = &body_writer.writer;
+    var ranges: std.ArrayListUnmanaged(LocationRange) = .empty;
+    defer ranges.deinit(allocator);
+    var availability_index: usize = 0;
     for (function.blocks, 0..) |block, block_index| {
         try body.print("{s}:\n", .{block.name});
         if (block_index == function.entry) {
@@ -129,27 +154,39 @@ pub fn emitFunction(
                 try body.writeAll("  %trace_context = call ptr @cyna_trace_new()\n");
             }
         }
-        for (block.instructions) |inst| {
+        try emitDebugAvailabilityEvents(allocator, body, module, function, debug, block_index, 0, &availability_index);
+        for (block.instructions, 0..) |inst, inst_index| {
+            const start = body_writer.written().len;
             try instruction_emission.emitInstruction(allocator, body, module, function, info, inst, string_literals, &next_temp_id);
+            const end = body_writer.written().len;
+            if (debug.location_id != 0 and inst.location != .artificial and end > start)
+                try ranges.append(allocator, .{ .start = start, .end = end, .location = inst.location });
+            try emitDebugAvailabilityEvents(allocator, body, module, function, debug, block_index, @intCast(inst_index + 1), &availability_index);
         }
         try instruction_emission.emitCatchTraceExits(allocator, body, module, info, block.catch_exits, &next_temp_id);
         const loop_id = if (loop_vectorize and terminatorLoopsBack(block.terminator, block_index) and !loopHasFloatArithmetic(function, block.terminator, block_index))
             try appendLoopMetadata(allocator, loop_metadata, next_metadata_id)
         else
             null;
+        const start = body_writer.written().len;
         try instruction_emission.emitTerminator(allocator, body, module, function, info, block.terminator, &next_temp_id, loop_id);
+        if (debug.location_id != 0 and block.terminator_location != .artificial)
+            try ranges.append(allocator, .{ .start = start, .end = body_writer.written().len, .location = block.terminator_location });
     }
 
     var lines = std.mem.splitScalar(u8, body_writer.written(), '\n');
     var entry_allocations_emitted = false;
+    var range_index: usize = 0;
     while (lines.next()) |line| {
         if (line.len == 0 or isFixedStackAllocation(line)) continue;
-        if (debug.location_id != 0 and
-            (std.mem.startsWith(u8, line, "  ret ") or
-                std.mem.startsWith(u8, line, "  br ") or
-                std.mem.eql(u8, line, "  unreachable")))
-        {
-            try writer.print("{s}, !dbg !{}\n", .{ line, debug.location_id });
+        if (debug.location_id != 0 and std.mem.startsWith(u8, line, "  ") and !std.mem.startsWith(u8, line, "  ;") and !std.mem.startsWith(u8, line, "  #")) {
+            const offset = @intFromPtr(line.ptr) - @intFromPtr(body_writer.written().ptr);
+            while (range_index < ranges.items.len and ranges.items[range_index].end <= offset) range_index += 1;
+            const location: lir.LocationId = if (range_index < ranges.items.len and ranges.items[range_index].start <= offset)
+                ranges.items[range_index].location
+            else
+                .artificial;
+            try writer.print("{s}, !dbg !{}\n", .{ line, debug.location_id + @backingInt(location) });
         } else {
             try writer.print("{s}\n", .{line});
         }
@@ -162,6 +199,40 @@ pub fn emitFunction(
         }
     }
     try writer.writeAll("}\n");
+}
+
+fn emitDebugAvailabilityEvents(
+    allocator: std.mem.Allocator,
+    writer: anytype,
+    module: lir.Module,
+    function: lir.Function,
+    debug: DebugInfo,
+    block_index: usize,
+    after_instruction: u32,
+    availability_index: *usize,
+) Error!void {
+    if (!debug.variables or debug.location_id == 0) return;
+    const block: lir.BlockId = @intCast(block_index);
+    while (availability_index.* < function.debug_availability.len) {
+        const event = function.debug_availability[availability_index.*];
+        if (event.block != block or event.after_instruction != after_instruction) break;
+        availability_index.* += 1;
+        const local = function.locals[event.local];
+        const binding = local.debug orelse continue;
+        const ids = BindingMetadata.init(function, debug.location_id, event.local);
+        const location = debug.location_id + @backingInt(event.location);
+        if (event.available) {
+            if (debug.optimized) {
+                try writer.print("  #dbg_declare(ptr %v{}, !{}, !DIExpression(), !{})\n", .{ binding.address, ids.variable, location });
+            } else {
+                try writer.print("  #dbg_value(ptr %v{}, !{}, !DIExpression(DW_OP_deref), !{})\n", .{ binding.address, ids.variable, location });
+            }
+        } else {
+            const llvm_ty = try types.llvmScalarType(allocator, module, local.ty);
+            defer allocator.free(llvm_ty);
+            try writer.print("  #dbg_value({s} poison, !{}, !DIExpression(), !{})\n", .{ llvm_ty, ids.variable, location });
+        }
+    }
 }
 
 fn writeParamDecl(writer: anytype, param_ty: []const u8, read_only: bool, prefix: []const u8, index: usize) !void {

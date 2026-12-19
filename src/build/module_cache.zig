@@ -41,6 +41,7 @@ fn cachePaths(allocator: std.mem.Allocator, target: build_model.BuildTarget, pla
     hashString(&hasher, target.cpu orelse "");
     hashStringSlice(&hasher, target.features);
     hashString(&hasher, @tagName(target.opt));
+    hashString(&hasher, if (target.debugInfoEnabled()) "debug-info" else "no-debug-info");
     hashString(&hasher, if (target.vectorize) "vectorize" else "no-vectorize");
     hashString(&hasher, plan.modules[module_index].name);
     try plan.updateModuleHash(allocator, &hasher, module_index);
@@ -102,4 +103,13 @@ test "generic module cache tracks importer changes without invalidating unrelate
     const plain_main = try cachePaths(std.testing.allocator, target, plan, 0);
     defer freePaths(std.testing.allocator, plain_main);
     try std.testing.expect(!std.mem.eql(u8, vectorized_main.data, plain_main.data));
+
+    var debug_main = target;
+    debug_main.opt = .release;
+    const lean_release = try cachePaths(std.testing.allocator, debug_main, plan, 0);
+    defer freePaths(std.testing.allocator, lean_release);
+    debug_main.debug_info = true;
+    const with_debug = try cachePaths(std.testing.allocator, debug_main, plan, 0);
+    defer freePaths(std.testing.allocator, with_debug);
+    try std.testing.expect(!std.mem.eql(u8, lean_release.data, with_debug.data));
 }

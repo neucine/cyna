@@ -2,7 +2,7 @@
   "name": "cyna",
   "displayName": "Cyna",
   "description": "Syntax highlighting and editor support for the current Cyna language surface.",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "publisher": "cyna",
   "icon": "icons/cyna-extension-icon.png",
   "license": "MPL-2.0",
@@ -16,6 +16,8 @@
     "vscode": "^1.90.0"
   },
   "activationEvents": [
+    "onDebugResolve:cyna",
+    "onDebugInitialConfigurations",
     "onLanguage:cyna",
     "workspaceContains:**/*.cy",
     "onStartupFinished"
@@ -24,6 +26,32 @@
     "Programming Languages"
   ],
   "contributes": {
+    "breakpoints": [{ "language": "cyna" }],
+    "debuggers": [{
+      "type": "cyna",
+      "label": "Cyna (LLDB)",
+      "languages": ["cyna"],
+      "configurationAttributes": {
+        "launch": {
+          "properties": {
+            "compiler": { "type": "string", "description": "Cyna executable to build this project." },
+            "args": { "type": "array", "items": { "type": "string" }, "default": [] },
+            "stopOnEntry": { "type": "boolean", "default": false },
+            "sourceRoot": { "type": "string", "description": "Current source root when the project was moved after the build." }
+          }
+        },
+        "attach": {
+          "properties": {
+            "pid": { "type": "number", "description": "Process ID of the running Cyna program." },
+            "program": { "type": "string", "description": "Built Cyna executable with a matching debug manifest. Defaults to build/<folder>-debug." },
+            "sourceRoot": { "type": "string", "description": "Current source root when the project was moved after the build." }
+          }
+        }
+      },
+      "initialConfigurations": [
+        { "name": "Debug Cyna project", "type": "cyna", "request": "launch", "args": [] }
+      ]
+    }],
     "languages": [
       {
         "id": "cyna",

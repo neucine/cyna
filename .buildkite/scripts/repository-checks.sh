@@ -27,3 +27,6 @@ python3 scripts/prepare_site_content.py --check
 echo '--- Check formatting'
 ./scripts/format.sh --check
 zig fmt --check build.zig src test
+
+echo '--- Check hosted debugger gates'
+python3 scripts/check_debugger.py --compiler "${CYNA_BIN:-$root/zig-out/bin/cyna}"

@@ -129,6 +129,7 @@ fn detailFor(phase: Phase, err: anyerror) ?[]const u8 {
         error.InvalidGlobalType => "LIR global type is invalid",
         error.InvalidFunctionType => "LIR function type contract is invalid",
         error.InvalidFunctionStructure => "LIR function structure is invalid",
+        error.InvalidSourceLocation => "LIR source location is invalid or missing its source file",
         error.InvalidBlockTarget => "LIR branch target is invalid",
         error.InvalidValueDefinition => "LIR value definition is invalid",
         error.InvalidValueReference => "LIR references a missing value",

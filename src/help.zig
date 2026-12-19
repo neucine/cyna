@@ -34,6 +34,7 @@ pub const build_usage =
     \\  --emit-elf              emit an ELF image
     \\  --emit-bin              emit a raw binary image
     \\  --emit-hex              emit an Intel HEX image
+    \\  --debug-info            include source and variable debug information in release builds
     \\  --vectorize             attach loop vectorization hints to the LLVM IR
     \\  --cross-module <mode>   auto, off, single, or lto for release builds
     \\  --verbose               print detailed build progress and external tool commands
@@ -42,6 +43,7 @@ pub const build_usage =
     \\
     \\build prints phase and per-object progress by default; long clang, link, and
     \\archive invocations report elapsed time every 10 seconds.
+    \\On macOS, native debug executables include a sibling .dSYM bundle.
     \\
 ;
 

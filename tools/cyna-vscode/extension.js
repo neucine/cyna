@@ -109,6 +109,7 @@ const timers = new Map();
 let lspClient = null;
 
 function activate(context) {
+  require("./debug").register(vscode, context, resolveCompilerCommand);
   collection = vscode.languages.createDiagnosticCollection(DIAGNOSTIC_SOURCE);
   context.subscriptions.push(collection);
   lspClient = new CynaLspClient(collection);
