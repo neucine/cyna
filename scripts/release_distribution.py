@@ -205,6 +205,7 @@ def checkout_smoke(
 def release_integration_gate(root: Path, env: dict[str, str]) -> None:
     run(["zig", "build", "test-tooling-lsp", "--summary", "all"], cwd=root, env=env)
     run(["zig", "build", "test-tooling-fmt", "--summary", "all"], cwd=root, env=env)
+    run([sys.executable, "-B", "scripts/check_debugger.py"], cwd=root, env=env)
     run([sys.executable, "scripts/check_release_integrations.py"], cwd=root, env=env)
 
 

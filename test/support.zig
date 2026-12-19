@@ -302,7 +302,7 @@ pub fn emitFactsSource(allocator: std.mem.Allocator, path: []const u8, source: [
     var out: std.ArrayListUnmanaged(u8) = .empty;
     errdefer out.deinit(allocator);
     var out_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &out);
-    try llvm_backend.dumpFacts(allocator, &out_writer.writer, lir_module, null);
+    try llvm_backend.dumpFacts(allocator, &out_writer.writer, lir_module, null, true);
     out = out_writer.toArrayList();
     return out.toOwnedSlice(allocator);
 }

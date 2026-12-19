@@ -2896,7 +2896,7 @@ test "representative LLVM artifact remains stable" {
         \\declare void @cyna_rt_tracked_free(ptr)
         \\define i32 @main() nounwind !dbg !5 {
         \\bb0_bb0:
-        \\  ret i32 42, !dbg !6
+        \\  ret i32 42, !dbg !7
         \\}
         \\
         \\!llvm.dbg.cu = !{!0}
@@ -2907,9 +2907,10 @@ test "representative LLVM artifact remains stable" {
         \\!2 = !{i32 2, !"Debug Info Version", i32 3}
         \\!3 = !{!"cyna"}
         \\!4 = !DIFile(filename: "llvm_baseline.cy", directory: ".")
-        \\!7 = !DISubroutineType(types: !{})
-        \\!5 = distinct !DISubprogram(name: "main", linkageName: "main", scope: !4, file: !4, line: 1, type: !7, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)
-        \\!6 = !DILocation(line: 1, column: 4, scope: !5)
+        \\!8 = !DISubroutineType(types: !{})
+        \\!5 = distinct !DISubprogram(name: "main", linkageName: "main", scope: !4, file: !4, line: 1, type: !8, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)
+        \\!6 = !DILocation(line: 0, scope: !5)
+        \\!7 = !DILocation(line: 2, column: 5, scope: !5)
         \\
     ;
     try std.testing.expectEqualStrings(expected_llvm, llvm_text);

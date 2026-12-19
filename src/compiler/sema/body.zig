@@ -879,6 +879,7 @@ pub fn Owner(comptime host: anytype) type {
             });
             try params.append(allocator, .{
                 .name = name,
+                .debug_line = @intCast(name_token.line),
                 .type_id = param_type,
                 .binding_id = binding_id,
             });
@@ -2021,7 +2022,7 @@ pub fn Owner(comptime host: anytype) type {
             try recordExprSink(context, ok_expr, .@"return");
             try body_list.append(allocator, .{ .@"return" = ok_expr });
 
-            const final_body = try body_list.toOwnedSlice(allocator);
+            const final_body = try finishStatements(context, allocator, inline_test.body[0 .. body_list.items.len - 1], &body_list);
             errdefer {
                 for (final_body) |stmt| stmt.deinit(allocator);
                 allocator.free(final_body);
@@ -2144,6 +2145,7 @@ pub fn Owner(comptime host: anytype) type {
                 try maybeRecordSemanticSymbol(context, function.module_name, param.name_token, .{ .binding = binding_id }, true);
                 try params.append(allocator, .{
                     .name = param.name,
+                    .debug_line = @intCast(param.name_token.line),
                     .type_id = param_type,
                     .binding_id = binding_id,
                 });
@@ -2438,6 +2440,28 @@ pub fn Owner(comptime host: anytype) type {
             }
         }
 
+        fn finishStatements(context: *SemaContext, allocator: std.mem.Allocator, source: []const ast.Stmt, lowered: *std.ArrayListUnmanaged(sir.Stmt)) SemaError![]const sir.Stmt {
+            try context.statement_origins.ensureUnusedCapacity(allocator, @intCast(lowered.items.len));
+            const statements = try lowered.toOwnedSlice(allocator);
+            for (statements, 0..) |*statement, index| {
+                _ = context.statement_origins.remove(statement);
+                if (index >= source.len) continue;
+                const original = source[index];
+                const token = switch (original) {
+                    inline .local, .assign, .drop, .@"for" => |value| value.name_token,
+                    .discard, .expr, .@"defer" => |expr| firstExprToken(expr),
+                    inline .@"if", .@"while" => |value| firstExprToken(value.condition),
+                    .@"switch" => |value| firstExprToken(value.value),
+                    .@"break", .@"continue" => |value| value,
+                    .unchecked => continue,
+                    inline .field_assign, .index_assign, .deref_assign, .deref_field_assign, .using_alloc, .asm_stmt, .yield, .@"try", .@"return" => |value| value.token,
+                };
+                if (token.line == 0 or token.column == 0) continue;
+                context.statement_origins.putAssumeCapacity(statement, .{ .line = @intCast(token.line), .column = @intCast(token.column) });
+            }
+            return statements;
+        }
+
         pub fn lowerBlock(
             context: *SemaContext,
             allocator: std.mem.Allocator,
@@ -2502,7 +2526,7 @@ pub fn Owner(comptime host: anytype) type {
                 }
             }
 
-            return body.toOwnedSlice(allocator);
+            return finishStatements(context, allocator, stmts, &body);
         }
 
         pub fn lowerLoopBodyWithOptionalBinding(
@@ -3260,6 +3284,7 @@ pub fn Owner(comptime host: anytype) type {
                         .result_case = result_case,
                         .payload_name = payload_name,
                         .payload_binding_id = lowered.payload_binding_id,
+                        .debug_line = @intCast(case.token.line),
                         .payload_type_id = if (payload_name != null) payload_type else null,
                         .payload_path = if (payload_name == null) null else checkedCapturePath(checkedCaptureOrigin(context, value.expr), if (result_case) |kind|
                             .{ .result = kind }
@@ -3586,7 +3611,7 @@ pub fn Owner(comptime host: anytype) type {
             errdefer if (fallthrough_state) |state| allocator.free(state);
 
             return .{
-                .body = try lowered.toOwnedSlice(allocator),
+                .body = try finishStatements(context, allocator, body, &lowered),
                 .fallthrough_state = fallthrough_state,
                 .continue_state = continue_state,
                 .break_state = break_state,
@@ -4401,6 +4426,7 @@ pub fn Owner(comptime host: anytype) type {
                         return SemaError.SemanticFailed;
                     };
                     if (target_local) |binding| {
+                        try maybeRecordSemanticHoverFact(context, allocator, path, program, current_module, assign.name_token, assign.name, binding.type_id, binding.provenance);
                         try maybeRecordSemanticSymbol(context, current_module, assign.name_token, .{
                             .binding = binding.binding_id orelse return error.SemanticFailed,
                         }, false);
@@ -6405,6 +6431,7 @@ pub fn Owner(comptime host: anytype) type {
                         .union_ordinal = if (inline_members != null) resolved.ordinal else null,
                         .payload_name = resolved.payload_name,
                         .payload_binding_id = lowered.payload_binding_id,
+                        .debug_line = @intCast(case.token.line),
                         .payload_type_id = if (resolved.payload_name != null) resolved.payload_type_id else null,
                         .payload_path = if (resolved.payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), if (inline_members != null)
                             .{ .inline_error_union = .{ .type_id = value.type_id, .ordinal = resolved.ordinal } }
@@ -6567,6 +6594,7 @@ pub fn Owner(comptime host: anytype) type {
                             .result_case = .ok,
                             .payload_name = payload_name,
                             .payload_binding_id = lowered.payload_binding_id,
+                            .debug_line = @intCast(case.token.line),
                             .payload_type_id = if (payload_name != null and canonicalTypeKind(context, ok_type) != .void) ok_type else null,
                             .payload_path = if (payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), .{ .result = .ok }) else null,
                             .payload_mode = payload_mode,
@@ -6608,6 +6636,7 @@ pub fn Owner(comptime host: anytype) type {
                             .result_case = .err,
                             .payload_name = case.payload_name,
                             .payload_binding_id = lowered.payload_binding_id,
+                            .debug_line = @intCast(case.token.line),
                             .payload_type_id = if (case.payload_name != null) err_type else null,
                             .payload_path = if (case.payload_name != null) checkedCapturePath(checkedCaptureOrigin(context, value.expr), .{ .result = .err }) else null,
                             .payload_mode = payload_mode,

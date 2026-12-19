@@ -831,7 +831,10 @@ pub const BindingVerificationIndex = struct {
     }
 };
 
+pub const StatementOrigins = std.AutoHashMapUnmanaged(*const Stmt, struct { line: u32, column: u32 });
+
 pub const Module = struct {
+    statement_origins: StatementOrigins = .empty,
     // Borrowed indexes exist only on the verifier's local module copy.
     verification_metadata: ?*const std.AutoHashMapUnmanaged(*const Expr, *const ExprMetadata) = null,
     verification_functions: ?*const std.AutoHashMapUnmanaged(identity.DeclId, usize) = null,
@@ -854,6 +857,8 @@ pub const Module = struct {
     generated_strings: []const []const u8 = &.{},
 
     pub fn deinit(self: Module, allocator: std.mem.Allocator) void {
+        var origins = self.statement_origins;
+        origins.deinit(allocator);
         var canonical_types = self.canonical_types;
         if (canonical_types) |*types| types.deinit();
         if (self.effect_sites_owned) allocator.free(self.effect_sites);
@@ -4471,6 +4476,7 @@ pub const FieldDecl = struct {
 };
 
 pub const Param = struct {
+    debug_line: u32 = 0,
     name: []const u8,
     type_id: ?TypeId = null,
     binding_id: ?identity.BindingId = null,
@@ -4816,6 +4822,7 @@ pub const Switch = struct {
 };
 
 pub const SwitchCase = struct {
+    debug_line: u32 = 0,
     case_name: []const u8,
     union_ordinal: ?u32 = null,
     scalar_pattern: ?union(enum) { int: i64, string: []const u8 } = null,

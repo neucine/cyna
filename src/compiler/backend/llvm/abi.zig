@@ -1,16 +1,14 @@
 const std = @import("std");
 const common = @import("common.zig");
 const types = @import("types.zig");
+const layout = @import("../../layout.zig");
 const lir = @import("../../lower/lir.zig");
 const target_info = @import("../../target.zig");
 const generated_names = @import("../../generated_names.zig");
 
 pub const Error = common.Error;
 
-pub const SizeAlign = struct {
-    size: usize,
-    abi_align: usize,
-};
+pub const SizeAlign = layout.SizeAlign;
 
 pub const CallableBoundaryShape = enum {
     semantic,
@@ -331,87 +329,7 @@ pub fn callableBoundaryTypeOrSemantic(
 }
 
 pub fn typeSizeAlign(module: lir.Module, ty: lir.TypeId) Error!SizeAlign {
-    return switch (module.types[ty]) {
-        .void => .{ .size = 0, .abi_align = 1 },
-        .bool => .{ .size = 1, .abi_align = 1 },
-        .vector => |value| blk: {
-            const bytes = value.bits * value.lanes / 8;
-            break :blk .{ .size = bytes, .abi_align = @min(16, bytes) };
-        },
-        .mask => |lanes| .{ .size = @max(1, lanes / 8), .abi_align = @max(1, lanes / 8) },
-        .int => |int_ty| blk: {
-            const bytes = @max(@as(usize, 1), @as(usize, @intCast(int_ty.bits / 8)));
-            break :blk .{ .size = bytes, .abi_align = bytes };
-        },
-        .float => |float_ty| blk: {
-            const bytes = @max(@as(usize, 1), @as(usize, @intCast(float_ty.bits / 8)));
-            break :blk .{ .size = bytes, .abi_align = bytes };
-        },
-        .string => .{ .size = 16, .abi_align = 8 },
-        .pointer => .{ .size = module.target_abi.ptrSize(), .abi_align = module.target_abi.ptrSize() },
-        .dense_array => .{ .size = module.target_abi.ptrSize() + 16, .abi_align = module.target_abi.ptrSize() },
-        .sparse_array => .{ .size = (module.target_abi.ptrSize() * 2) + 16, .abi_align = module.target_abi.ptrSize() },
-        .array => |array_ty| blk: {
-            const elem_sa = try typeSizeAlign(module, array_ty.elem);
-            break :blk .{
-                .size = elem_sa.size * array_ty.len,
-                .abi_align = elem_sa.abi_align,
-            };
-        },
-        .slice => .{ .size = module.target_abi.ptrSize() + 8, .abi_align = module.target_abi.ptrSize() },
-        .optional => |payload_ty| blk: {
-            const payload_sa = try typeSizeAlign(module, payload_ty);
-            const payload_offset = alignUp(@as(usize, 1), payload_sa.abi_align);
-            const max_align = @max(@as(usize, 1), payload_sa.abi_align);
-            break :blk .{
-                .size = alignUp(payload_offset + payload_sa.size, max_align),
-                .abi_align = max_align,
-            };
-        },
-        .result => |result_ty| blk: {
-            const ok_sa = try typeSizeAlign(module, result_ty.ok);
-            const err_sa = try typeSizeAlign(module, result_ty.err);
-            const ok_offset = alignUp(@as(usize, 1), ok_sa.abi_align);
-            const err_offset = alignUp(ok_offset + ok_sa.size, err_sa.abi_align);
-            const handle_align = module.target_abi.ptrSize();
-            const handle_offset = alignUp(err_offset + err_sa.size, handle_align);
-            const handle_size = handle_align + 8;
-            const max_align = @max(handle_align, @max(ok_sa.abi_align, err_sa.abi_align));
-            break :blk .{
-                .size = alignUp(handle_offset + handle_size, max_align),
-                .abi_align = max_align,
-            };
-        },
-        .@"struct" => |struct_ty| blk: {
-            if (struct_ty.is_packed) {
-                const bytes = @max(@as(usize, 1), @divFloor(@as(usize, struct_ty.packed_bits) + 7, 8));
-                break :blk .{ .size = bytes, .abi_align = 1 };
-            }
-            var offset: usize = 0;
-            var max_align: usize = 1;
-            for (struct_ty.fields) |field| {
-                const field_sa = try typeSizeAlign(module, field.ty);
-                offset = alignUp(offset, field_sa.abi_align);
-                offset += field_sa.size;
-                max_align = @max(max_align, field_sa.abi_align);
-            }
-            break :blk .{ .size = alignUp(offset, max_align), .abi_align = max_align };
-        },
-        .@"union" => |union_ty| blk: {
-            var offset: usize = 8;
-            var max_align: usize = 8;
-            for (union_ty.payloads) |payload_ty| {
-                const field_sa = if (payload_ty) |field_ty|
-                    try typeSizeAlign(module, field_ty)
-                else
-                    SizeAlign{ .size = 1, .abi_align = 1 };
-                offset = alignUp(offset, field_sa.abi_align);
-                offset += field_sa.size;
-                max_align = @max(max_align, field_sa.abi_align);
-            }
-            break :blk .{ .size = alignUp(offset, max_align), .abi_align = max_align };
-        },
-    };
+    return layout.typeSizeAlign(module, ty);
 }
 
 fn cLayoutBoundarySizeAlign(module: lir.Module, ty: lir.TypeId) Error!SizeAlign {

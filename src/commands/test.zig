@@ -287,6 +287,8 @@ fn runTestRoot(
     defer if (target_cpu) |cpu| allocator.free(cpu);
     const llvm_ir = llvm_backend.emitModuleWithOptions(allocator, lir_module, .{
         .loop_vectorize = target.vectorize,
+        .optimized = target.opt != .debug,
+        .debug_info = target.debugInfoEnabled(),
         .target_cpu = target_cpu,
     }) catch |err| {
         try internal_error.emitFailure(diagnostic_context, root_path, .lir_to_llvm, err);

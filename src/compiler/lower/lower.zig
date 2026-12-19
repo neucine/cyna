@@ -60,19 +60,23 @@ pub fn lowerModuleWithOptions(allocator: std.mem.Allocator, sir_mod: sir.Module,
     try builder.lowerGlobals();
     try builder.lowerFunctions();
 
-    return .{
+    const module: lir.Module = .{
+        .sources = builder.sources,
         .types = try builder.types.toOwnedSlice(allocator),
         .globals = try builder.globals.toOwnedSlice(allocator),
         .functions = try builder.functions.toOwnedSlice(allocator),
         .generated_names = try builder.generated_names.toOwnedSlice(allocator),
         .target_abi = target_info.abiLayout(options.target),
     };
+    builder.sources = .{};
+    return module;
 }
 
 const ModuleBuilder = struct {
     allocator: std.mem.Allocator,
     sir_mod: sir.Module,
     options: LowerOptions,
+    sources: lir.SourceMap = .{},
     types: std.ArrayListUnmanaged(lir.TypeDecl) = .empty,
     globals: std.ArrayListUnmanaged(lir.Global) = .empty,
     functions: std.ArrayListUnmanaged(lir.Function) = .empty,
@@ -95,6 +99,7 @@ const ModuleBuilder = struct {
     }
 
     pub fn deinit(self: *ModuleBuilder) void {
+        self.sources.deinit(self.allocator);
         for (self.types.items) |ty| ty.deinit(self.allocator);
         self.types.deinit(self.allocator);
         for (self.globals.items) |global| global.deinit(self.allocator);
@@ -204,11 +209,15 @@ const ModuleBuilder = struct {
         return symbol;
     }
 
-    pub fn resolveDebugSourcePath(self: *ModuleBuilder, module_name: []const u8) ?[]const u8 {
-        for (self.options.debug_source_map) |entry| {
-            if (std.mem.eql(u8, entry.module_name, module_name)) return entry.source_path;
-        }
-        return self.options.fallback_source_path;
+    pub fn resolveDebugSourcePath(self: *ModuleBuilder, module_name: []const u8) LowerError!?[]const u8 {
+        if (self.sources.paths.get(module_name)) |existing| return existing;
+        const path = for (self.options.debug_source_map) |entry| {
+            if (std.mem.eql(u8, entry.module_name, module_name)) break entry.source_path;
+        } else if (self.options.debug_source_map.len == 0) self.options.fallback_source_path orelse return null else return null;
+        const owned = try self.allocator.dupe(u8, path);
+        errdefer self.allocator.free(owned);
+        try self.sources.paths.put(self.allocator, module_name, owned);
+        return owned;
     }
 
     pub fn lowerGlobals(self: *ModuleBuilder) LowerError!void {
@@ -397,6 +406,7 @@ const ModuleBuilder = struct {
             if (try self.shouldSkipExternFunctionDeclaration(lowered_source)) continue;
             var lowerer = FunctionLowerer.init(self);
             const lowered = try lowerer.lowerFunction(lowered_source);
+            errdefer lowered.deinit(self.allocator);
             try self.functions.append(self.allocator, lowered);
         }
     }
@@ -877,7 +887,11 @@ const FunctionLowerer = struct {
     blocks: std.ArrayListUnmanaged(lir.BasicBlock) = .empty,
     locals_list: std.ArrayListUnmanaged(lir.Local) = .empty,
     locals: std.StringHashMapUnmanaged(LocalState) = .empty,
-    defers: std.ArrayListUnmanaged(*sir.Expr) = .empty,
+    defers: std.ArrayListUnmanaged(struct { expr: *sir.Expr, location: lir.LocationId }) = .empty,
+    locations: std.ArrayListUnmanaged(lir.SourceLocation) = .empty,
+    debug_availability: std.ArrayListUnmanaged(lir.DebugAvailability) = .empty,
+    location: lir.LocationId = .artificial,
+    debug_scope: ?lir.LocalId = null,
     ownership: ownership_lowering.State = .{},
     scope_restores: std.ArrayListUnmanaged(ScopeRestore) = .empty,
     loop_stack: std.ArrayListUnmanaged(LoopContext) = .empty,
@@ -900,6 +914,8 @@ const FunctionLowerer = struct {
         self.locals_list.deinit(self.mb.allocator);
         self.locals.deinit(self.mb.allocator);
         self.defers.deinit(self.mb.allocator);
+        self.locations.deinit(self.mb.allocator);
+        self.debug_availability.deinit(self.mb.allocator);
         self.ownership.deinit(self.mb.allocator);
         self.scope_restores.deinit(self.mb.allocator);
         self.loop_stack.deinit(self.mb.allocator);
@@ -913,6 +929,7 @@ const FunctionLowerer = struct {
     pub const lowerParams = function_lowering.lowerParams;
     pub const lowerParamType = function_lowering.lowerParamType;
     pub const bindParams = function_lowering.bindParams;
+    pub const recordDebugBinding = function_lowering.recordDebugBinding;
     pub const lowerStmtList = function_lowering.lowerStmtList;
     pub const lowerStmt = function_lowering.lowerStmt;
     pub const lowerIfStmt = function_lowering.lowerIfStmt;
@@ -1273,6 +1290,7 @@ const FunctionLowerer = struct {
         const local_id: lir.LocalId = @intCast(self.locals_list.items.len);
         try self.scope_restores.append(self.mb.allocator, .{
             .name = name,
+            .debug_scope = self.debug_scope,
             .previous = self.locals.get(name),
         });
         try self.locals_list.append(self.mb.allocator, .{
@@ -1309,6 +1327,7 @@ const FunctionLowerer = struct {
         const local_id: lir.LocalId = @intCast(self.locals_list.items.len);
         try self.scope_restores.append(self.mb.allocator, .{
             .name = name,
+            .debug_scope = self.debug_scope,
             .previous = self.locals.get(name),
         });
         try self.locals_list.append(self.mb.allocator, .{ .name = name, .ty = ty });
@@ -1381,6 +1400,10 @@ const FunctionLowerer = struct {
         const block = self.currentBlock();
         block.instructions = try self.mb.allocator.realloc(block.instructions, block.instructions.len + 1);
         block.instructions[block.instructions.len - 1] = inst;
+        block.instructions[block.instructions.len - 1].location = switch (inst.data) {
+            .stack_alloc, .param_ref, .type_desc, .assume => .artificial,
+            else => self.location,
+        };
     }
 
     pub fn emit(self: *FunctionLowerer, data: lir.InstData, ty: lir.TypeId) LowerError!lir.ValueId {
@@ -1404,6 +1427,7 @@ const FunctionLowerer = struct {
 
     pub fn endBlock(self: *FunctionLowerer, term: lir.Terminator) LowerError!void {
         self.currentBlock().terminator = term;
+        self.currentBlock().terminator_location = self.location;
     }
 
     fn instructionById(self: *FunctionLowerer, value: lir.ValueId) ?lir.Inst {
@@ -1578,12 +1602,28 @@ const FunctionLowerer = struct {
         return ptr == slice_slot or ptr == index_slot;
     }
 
-    pub fn markCleanupInactive(self: *FunctionLowerer, local: LocalState) void {
-        if (local.cleanup_index) |index| self.ownership.setCleanupActive(index, false);
+    pub fn markCleanupInactive(self: *FunctionLowerer, local: LocalState) LowerError!void {
+        const index = local.cleanup_index orelse return;
+        self.ownership.setCleanupActive(index, false);
+        if (self.locals_list.items[local.local_id].debug == null) return;
+        try self.recordDebugAvailability(local.local_id, false, self.location);
     }
 
-    pub fn markCleanupActive(self: *FunctionLowerer, local: LocalState) void {
-        if (local.cleanup_index) |index| self.ownership.setCleanupActive(index, true);
+    pub fn markCleanupActive(self: *FunctionLowerer, local: LocalState) LowerError!void {
+        const index = local.cleanup_index orelse return;
+        self.ownership.setCleanupActive(index, true);
+        if (self.locals_list.items[local.local_id].debug == null) return;
+        try self.recordDebugAvailability(local.local_id, true, self.location);
+    }
+
+    pub fn recordDebugAvailability(self: *FunctionLowerer, local: lir.LocalId, available: bool, location: lir.LocationId) LowerError!void {
+        try self.debug_availability.append(self.mb.allocator, .{
+            .block = self.current_block,
+            .after_instruction = @intCast(self.currentBlock().instructions.len),
+            .local = local,
+            .available = available,
+            .location = location,
+        });
     }
 
     pub fn attachHeapCleanup(
@@ -1617,6 +1657,7 @@ const FunctionLowerer = struct {
         while (i > start) {
             i -= 1;
             const restore = self.scope_restores.items[i];
+            self.debug_scope = restore.debug_scope;
             if (restore.previous) |previous| {
                 self.locals.put(self.mb.allocator, restore.name, previous) catch unreachable;
             } else {
@@ -1674,6 +1715,7 @@ const CatchScope = struct {
 };
 
 const ScopeRestore = struct {
+    debug_scope: ?lir.LocalId,
     name: []const u8,
     previous: ?LocalState,
 };

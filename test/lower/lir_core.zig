@@ -16,6 +16,113 @@ const lowerModuleWithOptions = compiler.lower.lowerModuleWithOptions;
 
 const lir_support = @import("lir_support.zig");
 
+test "LIR statement locations follow control flow and deferred calls" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\enum Fault { bad; }
+        \\fn cleanup(): void { return; }
+        \\fn check(): void!Fault { throw Fault.bad; }
+        \\fn work(): i32!Fault {
+        \\    defer cleanup();
+        \\    var count: i32 = 0;
+        \\    while count < 2 {
+        \\        count = count + 1;
+        \\        if count == 1 { continue; }
+        \\        break;
+        \\    }
+        \\    check()!;
+        \\    switch count {
+        \\        1 => { return 11; }
+        \\        _ => { return 42; }
+        \\    }
+        \\}
+    ;
+    const tokens = try lexer.lexAll(allocator, source);
+    defer allocator.free(tokens);
+    const program = try parser.parse(allocator, "flow.cy", source, tokens);
+    defer program.deinit(allocator);
+    const checked = try sema.buildSir(allocator, "flow.cy", program);
+    defer checked.deinit(allocator);
+    const module = try lowerModuleWithOptions(allocator, checked, .{ .fallback_source_path = "flow.cy" });
+    defer module.deinit(allocator);
+    try module.verify(allocator);
+    var seen: [17]bool = @splat(false);
+    var return_lines: [17]bool = @splat(false);
+    var cleanups: usize = 0;
+    for (module.functions) |function| {
+        for (function.blocks) |block| {
+            for (block.instructions) |inst| {
+                if (inst.data == .stack_alloc) try std.testing.expect(inst.location == .artificial);
+                if (inst.location == .artificial) continue;
+                const position = function.locations[@backingInt(inst.location) - 1];
+                seen[position.line] = true;
+                if (inst.data == .call and position.line == 5) {
+                    try std.testing.expectEqual(11, position.column);
+                    cleanups += 1;
+                }
+            }
+            if (block.terminator_location != .artificial) {
+                const position = function.locations[@backingInt(block.terminator_location) - 1];
+                seen[position.line] = true;
+                if (block.terminator == .@"return") return_lines[position.line] = true;
+            }
+        }
+    }
+    for ([_]usize{ 5, 6, 7, 8, 9, 10, 12, 13, 14, 15 }) |line| try std.testing.expect(seen[line]);
+    try std.testing.expectEqual(3, cleanups);
+    for ([_]usize{ 12, 14, 15 }) |line| try std.testing.expect(return_lines[line]);
+    const instruction = for (module.functions) |function| {
+        if (function.blocks[0].instructions.len != 0) break &function.blocks[0].instructions[0];
+    } else return error.MissingInstruction;
+    const saved = instruction.location;
+    instruction.location = @fromBackingInt(999);
+    try std.testing.expectError(error.InvalidSourceLocation, module.verify(allocator));
+    instruction.location = saved;
+    const block = &@constCast(module.functions[0].blocks)[0];
+    const original = block.terminator_location;
+    block.terminator_location = @fromBackingInt(999);
+    try std.testing.expectError(error.InvalidSourceLocation, module.verify(allocator));
+    block.terminator_location = original;
+    const function = &@constCast(module.functions)[0];
+    const path = function.debug_source_path;
+    defer function.debug_source_path = path;
+    function.debug_source_path = "other.cy";
+    try std.testing.expectError(error.InvalidSourceLocation, module.verify(allocator));
+    function.debug_source_path = null;
+    try std.testing.expectError(error.InvalidSourceLocation, module.verify(allocator));
+}
+
+test "debug bindings retain semantic identities and require scalar stack slots" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\fn compute(seed: i32): i32 {
+        \\    const copy: i32 = seed;
+        \\    return copy;
+        \\}
+    ;
+    const tokens = try lexer.lexAll(allocator, source);
+    defer allocator.free(tokens);
+    const program = try parser.parse(allocator, "slots.cy", source, tokens);
+    defer program.deinit(allocator);
+    const checked = try sema.buildSir(allocator, "slots.cy", program);
+    defer checked.deinit(allocator);
+    const module = try lowerModuleWithOptions(allocator, checked, .{ .fallback_source_path = "slots.cy" });
+    defer module.deinit(allocator);
+    try module.verify(allocator);
+    const function = module.functions[0];
+    const parameter = function.locals[0].debug.?;
+    const local = &@constCast(function.locals)[1].debug.?;
+    try std.testing.expectEqual(checked.functions[0].params[0].binding_id.?, parameter.binding);
+    try std.testing.expectEqual(checked.functions[0].body[0].local.binding_id.?, local.binding);
+    try std.testing.expectEqual(@as(?u32, 1), function.locations[1].scope);
+    const original = local.address;
+    defer local.address = original;
+    local.address = for (function.blocks[0].instructions) |inst| {
+        if (inst.data == .param_ref) break inst.id.?;
+    } else return error.MissingParameter;
+    try std.testing.expectError(error.InvalidSourceLocation, module.verify(allocator));
+}
+
 test "LIR lowers return constant" {
     const source =
         \\fn main(): i32 {
@@ -554,4 +661,50 @@ test "LIR lowers heterogeneous union switch" {
     try std.testing.expect(std.mem.indexOf(u8, text, "make_union tag=1") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "extract_payload %") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "case=1") != null);
+}
+
+test "LIR records debug availability through moves, branches and reassignment" {
+    const source =
+        \\fn consume_bytes(bytes: [:]u8): void {
+        \\    return;
+        \\}
+        \\
+        \\fn flow(seed: i32): i32 {
+        \\    var moved: [:]u8 = [1, 2];
+        \\    if seed > 0 {
+        \\        consume_bytes(moved);
+        \\    }
+        \\    var kept: [:]u8 = [3, 4];
+        \\    kept = [5, 6];
+        \\    consume_bytes(kept);
+        \\    return seed;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    return flow(1);
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    const tokens = try lexer.lexAll(allocator, source);
+    defer allocator.free(tokens);
+    const program = try parser.parse(allocator, "lir_debug_availability.cy", source, tokens);
+    defer program.deinit(allocator);
+    const checked = try sema.buildSir(allocator, "lir_debug_availability.cy", program);
+    defer checked.deinit(allocator);
+    const module = try lowerModuleWithOptions(allocator, checked, .{ .fallback_source_path = "lir_debug_availability.cy" });
+    defer module.deinit(allocator);
+
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(allocator);
+    var out_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &out);
+    try module.dump(&out_writer.writer);
+    out = out_writer.toArrayList();
+    const text = out.items;
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "local#0 available") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "local#1 unavailable") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "local#2 unavailable") != null);
+    const kept_available = std.mem.count(u8, text, "local#2 available");
+    try std.testing.expect(kept_available >= 2);
 }

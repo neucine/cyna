@@ -101,12 +101,12 @@ pub fn lowerFunction(self: anytype, sir_fn: sir.Function) LowerError!lir.Functio
         .ownership_trace = &.{},
         .blocks = &.{},
         .entry = 0,
-        .debug_source_path = if (self.mb.resolveDebugSourcePath(sir_fn.module_name)) |path| try self.mb.allocator.dupe(u8, path) else null,
+        .debug_source_path = try self.mb.resolveDebugSourcePath(sir_fn.module_name),
+        .debug_name = sir_fn.name,
         .debug_line = @intCast(sir_fn.debug_token.line),
         .debug_column = @intCast(sir_fn.debug_token.column),
     };
     errdefer self.mb.allocator.free(self.func.params);
-    errdefer if (self.func.debug_source_path) |path| self.mb.allocator.free(path);
 
     if (self.mb.types.items[return_type] == .result) {
         self.result_return_type = return_type;
@@ -148,9 +148,19 @@ pub fn lowerFunction(self: anytype, sir_fn: sir.Function) LowerError!lir.Functio
         }
     }
 
+    self.func.locations = try self.locations.toOwnedSlice(self.mb.allocator);
+    errdefer self.mb.allocator.free(self.func.locations);
     self.func.locals = try self.locals_list.toOwnedSlice(self.mb.allocator);
     self.func.ownership_trace = try self.ownership.takeTrace(self.mb.allocator);
     self.func.blocks = try self.blocks.toOwnedSlice(self.mb.allocator);
+    const debug_availability = try self.debug_availability.toOwnedSlice(self.mb.allocator);
+    std.mem.sort(lir.DebugAvailability, debug_availability, {}, struct {
+        fn lessThan(_: void, lhs: lir.DebugAvailability, rhs: lir.DebugAvailability) bool {
+            if (lhs.block != rhs.block) return lhs.block < rhs.block;
+            return lhs.after_instruction < rhs.after_instruction;
+        }
+    }.lessThan);
+    self.func.debug_availability = debug_availability;
     return self.func;
 }
 
@@ -192,8 +202,24 @@ pub fn bindParams(self: anytype, sir_fn: sir.Function, params: []const lir.Param
             .ptr = local.ptr_value,
             .value = param_value,
         } });
-        self.markCleanupActive(local);
+        try self.markCleanupActive(local);
+        try recordDebugBinding(self, sir_param, local, @intCast(i + 1), sir_param.debug_line);
     }
+}
+
+pub fn recordDebugBinding(self: anytype, source: anytype, slot: anytype, argument: u32, line: u32) LowerError!void {
+    if (self.func.debug_source_path == null) return;
+    if (argument == 0 and self.location == .artificial) return;
+    const binding = source.binding_id orelse return;
+    self.locals_list.items[slot.local_id].debug = .{
+        .line = line,
+        .binding = binding,
+        .address = slot.ptr_value,
+        .declaration = self.location,
+        .argument = argument,
+    };
+    if (argument == 0) self.debug_scope = slot.local_id;
+    try self.recordDebugAvailability(slot.local_id, true, self.location);
 }
 
 pub fn lowerStmtList(self: anytype, body: []const sir.Stmt) LowerError!void {
@@ -208,7 +234,7 @@ pub fn lowerStmtList(self: anytype, body: []const sir.Stmt) LowerError!void {
         self.defers.items.len = defer_start;
     }
 
-    for (body) |stmt| {
+    for (body) |*stmt| {
         if (self.currentBlock().terminator != .none) break;
         try lowerStmt(self, stmt);
     }
@@ -219,7 +245,17 @@ pub fn lowerStmtList(self: anytype, body: []const sir.Stmt) LowerError!void {
     }
 }
 
-pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
+pub fn lowerStmt(self: anytype, statement: *const sir.Stmt) LowerError!void {
+    const previous = self.location;
+    defer self.location = previous;
+    self.location = .artificial;
+    if (self.func.debug_source_path != null) {
+        if (self.mb.sir_mod.statement_origins.get(statement)) |origin| {
+            try self.locations.append(self.mb.allocator, .{ .line = origin.line, .column = origin.column, .scope = self.debug_scope });
+            self.location = @fromBackingInt(@intCast(self.locations.items.len));
+        }
+    }
+    const stmt = statement.*;
     switch (stmt) {
         .local => |local| {
             _ = try self.mb.requireExprSink(local.init, .initialize);
@@ -256,7 +292,8 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
                 const init_v = try @TypeOf(self.*).lowerExprForTarget(self, local.init, ty);
                 try @TypeOf(self.*).captureExprValueInto(self, slot.ptr_value, local.init, init_v, ty);
             }
-            self.markCleanupActive(slot);
+            try self.markCleanupActive(slot);
+            if (local.init.* != .from_raw) try recordDebugBinding(self, local, slot, 0, 0);
         },
         .assign => |assign| {
             _ = try self.mb.requireExprSink(assign.value, .replace);
@@ -278,7 +315,7 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
                     try @TypeOf(self.*).recordOwnershipTrace(self, "rebind_drop {s}", .{assign.name});
                 }
                 try @TypeOf(self.*).storeWithCleanup(self, slot.ptr_value, assign.value, value, slot.ty, try @TypeOf(self.*).typeNeedsDrop(self, slot.ty));
-                self.markCleanupActive(slot);
+                try self.markCleanupActive(slot);
             }
         },
         .field_assign => |assign| {
@@ -422,7 +459,7 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
             );
         },
         .@"defer" => |expr| {
-            try self.defers.append(self.mb.allocator, expr);
+            try self.defers.append(self.mb.allocator, .{ .expr = expr, .location = self.location });
         },
         .using_alloc => |using_alloc| {
             _ = try self.lowerExpr(using_alloc.allocator_expr);
@@ -433,7 +470,7 @@ pub fn lowerStmt(self: anytype, stmt: sir.Stmt) LowerError!void {
             const value = try self.emit(.{ .load = local.ptr_value }, local.ty);
             try @TypeOf(self.*).recordOwnershipTrace(self, "explicit_drop {s}", .{drop.name});
             try @TypeOf(self.*).emitDropValue(self, value, local.ty);
-            self.markCleanupInactive(local);
+            try self.markCleanupInactive(local);
         },
     }
 }
@@ -927,7 +964,7 @@ pub fn lowerForStmt(self: anytype, for_stmt: sir.For) LowerError!void {
         } else {
             try @TypeOf(self.*).storeWithCleanup(self, local.ptr_value, null, item_value, item_ty, false);
         }
-        self.markCleanupActive(local);
+        try self.markCleanupActive(local);
     }
     try self.loop_stack.append(self.mb.allocator, .{
         .continue_block = step_blk,
@@ -975,7 +1012,7 @@ pub fn lowerForStmt(self: anytype, for_stmt: sir.For) LowerError!void {
         if (item_local.?.cleanup_index) |_| {
             const final_item = try self.emit(.{ .load = item_local.?.ptr_value }, item_ty);
             try @TypeOf(self.*).emitDropValue(self, final_item, item_ty);
-            self.markCleanupInactive(item_local.?);
+            try self.markCleanupInactive(item_local.?);
         }
         try self.endBlock(.{ .br = cont_blk });
         self.current_block = cont_blk;
@@ -1018,7 +1055,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
         const source_local = try self.defineLocal("__iter_source", iterable_ty);
         const source_value = try self.lowerExpr(for_stmt.iterable);
         try @TypeOf(self.*).captureExprValueInto(self, source_local.ptr_value, for_stmt.iterable, source_value, iterable_ty);
-        self.markCleanupActive(source_local);
+        try self.markCleanupActive(source_local);
         break :blk source_local.ptr_value;
     };
 
@@ -1034,7 +1071,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
     if (try @TypeOf(self.*).typeNeedsDrop(self, iter_ty)) {
         try @TypeOf(self.*).emitDropValue(self, iter_value, iter_ty);
     }
-    self.markCleanupActive(iter_local);
+    try self.markCleanupActive(iter_local);
 
     const cursor_ty = try self.mb.lowerCanonicalType(for_stmt.iterator_cursor_type_id);
     const cursor_local = try self.defineLocal("__iter_cursor", cursor_ty);
@@ -1123,7 +1160,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
         } else {
             try @TypeOf(self.*).storeWithCleanup(self, local.ptr_value, null, item_value, item_ty, false);
         }
-        self.markCleanupActive(local);
+        try self.markCleanupActive(local);
     }
     try self.loop_stack.append(self.mb.allocator, .{
         .continue_block = step_blk,
@@ -1159,7 +1196,7 @@ pub fn lowerIteratorHookForStmt(self: anytype, for_stmt: sir.For, iterable_ty: l
         self.current_block = drop_blk;
         const final_item = try self.emit(.{ .load = item_local.?.ptr_value }, item_ty);
         try @TypeOf(self.*).emitDropValue(self, final_item, item_ty);
-        self.markCleanupInactive(item_local.?);
+        try self.markCleanupInactive(item_local.?);
         try self.endBlock(.{ .br = cont_blk });
 
         self.current_block = cont_blk;
@@ -1525,30 +1562,21 @@ pub fn lowerTaggedSumSwitchStmt(self: anytype, switch_stmt: sir.Switch, result: 
                 },
                 .copy => {
                     const payload_v = try emitExtractSumCasePayload(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal, payload_ty);
-                    if (drop_sum_value) |owned_sum| {
-                        const source_cleanup_index: ?*?usize = if (is_catch_error and self.catch_stack.items.len != 0)
-                            &self.catch_stack.items[self.catch_stack.items.len - 1].source_cleanup_index
-                        else
-                            null;
-                        try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDropTracked(
-                            self,
-                            payload_name,
-                            payload_ty,
-                            payload_v,
-                            owned_sum,
-                            sum_ty,
-                            source_cleanup_index,
-                            case.body,
-                        );
-                    } else {
-                        try @TypeOf(self.*).lowerStmtListWithCapturedLocal(
-                            self,
-                            payload_name,
-                            payload_ty,
-                            payload_v,
-                            case.body,
-                        );
-                    }
+                    const source_cleanup_index: ?*?usize = if (is_catch_error and self.catch_stack.items.len != 0)
+                        &self.catch_stack.items[self.catch_stack.items.len - 1].source_cleanup_index
+                    else
+                        null;
+                    try @TypeOf(self.*).lowerStmtListWithCapturedLocalAndDropTracked(
+                        self,
+                        payload_name,
+                        payload_ty,
+                        payload_v,
+                        drop_sum_value,
+                        sum_ty,
+                        source_cleanup_index,
+                        case,
+                        case.body,
+                    );
                 },
                 .move => {
                     const payload_v = try emitExtractSumCasePayload(self, switch_stmt.subject_type_id, switch_stmt.subject_decl_id, sum_name, sum_v, case.case_name, case.result_case, case.union_ordinal, payload_ty);
@@ -1743,7 +1771,7 @@ pub fn captureForIterable(self: anytype, expr: *sir.Expr, iterable_ty: lir.TypeI
             const local = try self.defineLocal(tmp_name, iterable_ty);
             const value = try self.lowerExpr(expr);
             try @TypeOf(self.*).captureExprValueInto(self, local.ptr_value, expr, value, iterable_ty);
-            self.markCleanupActive(local);
+            try self.markCleanupActive(local);
             break :blk .{ .array_ptr = .{ .ptr = local.ptr_value, .ty = iterable_ty } };
         },
         .slice => blk: {
@@ -1764,7 +1792,7 @@ pub fn captureForIterable(self: anytype, expr: *sir.Expr, iterable_ty: lir.TypeI
             const local = try self.defineLocal(tmp_name, iterable_ty);
             const value = try @TypeOf(self.*).materializeSequenceValue(self, expr);
             try @TypeOf(self.*).captureExprValueInto(self, local.ptr_value, expr, value, iterable_ty);
-            self.markCleanupActive(local);
+            try self.markCleanupActive(local);
             break :blk .{ .sequence_ptr = .{
                 .ptr = local.ptr_value,
                 .ty = iterable_ty,
@@ -1782,7 +1810,7 @@ pub fn captureForIterable(self: anytype, expr: *sir.Expr, iterable_ty: lir.TypeI
             const local = try self.defineLocal(tmp_name, iterable_ty);
             const value = try self.lowerExpr(expr);
             try @TypeOf(self.*).captureExprValueInto(self, local.ptr_value, expr, value, iterable_ty);
-            self.markCleanupActive(local);
+            try self.markCleanupActive(local);
             break :blk .{ .sparse_ptr = .{
                 .ptr = local.ptr_value,
                 .ty = iterable_ty,

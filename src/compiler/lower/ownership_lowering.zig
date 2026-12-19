@@ -89,11 +89,18 @@ pub fn emitDefersFrom(self: anytype, start: usize, reason: []const u8) LowerErro
     var i = self.defers.items.len;
     while (i > start) {
         i -= 1;
-        _ = try self.lowerExpr(self.defers.items[i]);
+        const deferred = self.defers.items[i];
+        const previous = self.location;
+        defer self.location = previous;
+        self.location = deferred.location;
+        _ = try self.lowerExpr(deferred.expr);
     }
 }
 
 pub fn emitAutoDropsFrom(self: anytype, start: usize, reason: []const u8) LowerError!void {
+    const previous = self.location;
+    defer self.location = previous;
+    self.location = .artificial;
     var i = self.ownership.cleanup_entries.items.len;
     while (i > start) {
         i -= 1;
@@ -113,6 +120,9 @@ pub fn emitAutoDropsFrom(self: anytype, start: usize, reason: []const u8) LowerE
 }
 
 pub fn emitFullExpressionAutoDropsFrom(self: anytype, start: usize, reason: []const u8) LowerError!void {
+    const previous = self.location;
+    defer self.location = previous;
+    self.location = .artificial;
     try @TypeOf(self.*).emitAutoDropsFrom(self, start, reason);
     self.freeCleanupEntriesFrom(start);
     self.ownership.cleanup_entries.items.len = start;
@@ -450,9 +460,9 @@ pub fn lowerStmtListWithCapturedLocal(self: anytype, name: []const u8, ty: lir.T
 
     const local = try self.defineLocal(name, ty);
     try @TypeOf(self.*).copyValueInto(self, local.ptr_value, value, ty);
-    self.markCleanupActive(local);
+    try self.markCleanupActive(local);
 
-    for (body) |stmt| {
+    for (body) |*stmt| {
         if (self.currentBlock().terminator != .none) break;
         try @TypeOf(self.*).lowerStmt(self, stmt);
     }
@@ -478,6 +488,7 @@ pub fn lowerStmtListWithAliasedLocal(self: anytype, name: []const u8, ty: lir.Ty
     const local_id: lir.LocalId = @intCast(self.locals_list.items.len);
     try self.scope_restores.append(self.mb.allocator, .{
         .name = name,
+        .debug_scope = self.debug_scope,
         .previous = self.locals.get(name),
     });
     try self.locals_list.append(self.mb.allocator, .{
@@ -491,7 +502,7 @@ pub fn lowerStmtListWithAliasedLocal(self: anytype, name: []const u8, ty: lir.Ty
         .cleanup_index = null,
     });
 
-    for (body) |stmt| {
+    for (body) |*stmt| {
         if (self.currentBlock().terminator != .none) break;
         try @TypeOf(self.*).lowerStmt(self, stmt);
     }
@@ -519,9 +530,9 @@ pub fn lowerStmtListWithMovedCapturedLocal(self: anytype, name: []const u8, ty: 
         .ptr = local.ptr_value,
         .value = value,
     } });
-    self.markCleanupActive(local);
+    try self.markCleanupActive(local);
 
-    for (body) |stmt| {
+    for (body) |*stmt| {
         if (self.currentBlock().terminator != .none) break;
         try @TypeOf(self.*).lowerStmt(self, stmt);
     }
@@ -561,6 +572,7 @@ pub fn lowerStmtListWithCapturedLocalAndDrop(
         drop_value,
         drop_ty,
         null,
+        null,
         body,
     );
 }
@@ -573,6 +585,7 @@ pub fn lowerStmtListWithCapturedLocalAndDropTracked(
     drop_value: ?lir.ValueId,
     drop_ty: lir.TypeId,
     source_cleanup_index: ?*?usize,
+    capture: ?sir.SwitchCase,
     body: []const sir.Stmt,
 ) LowerError!void {
     const defer_start = self.defers.items.len;
@@ -599,9 +612,15 @@ pub fn lowerStmtListWithCapturedLocalAndDropTracked(
     }
     const local = try self.defineLocal(name, ty);
     try @TypeOf(self.*).copyValueInto(self, local.ptr_value, value, ty);
-    self.markCleanupActive(local);
+    try self.markCleanupActive(local);
+    if (capture) |arm| {
+        if (arm.payload_type_id != null) try @TypeOf(self.*).recordDebugBinding(self, .{
+            .type_id = arm.payload_type_id,
+            .binding_id = arm.payload_binding_id,
+        }, local, 0, arm.debug_line);
+    }
 
-    for (body) |stmt| {
+    for (body) |*stmt| {
         if (self.currentBlock().terminator != .none) break;
         try @TypeOf(self.*).lowerStmt(self, stmt);
     }

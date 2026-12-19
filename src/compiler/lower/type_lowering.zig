@@ -219,8 +219,20 @@ pub fn lowerEnumTypeById(context: *Context, decl_id: identity.DeclId) errors.Err
 }
 
 pub fn lowerEnumDeclType(context: *Context, decl: sir.EnumDecl) errors.Error!lir.TypeId {
-    if (decl.repr_name) |repr_name| return lowerExactNamedIntType(context, repr_name);
-    return context.builtins.i64_type;
+    const info: lir.IntType = if (decl.repr_name) |repr_name|
+        type_policy.namedIntInfo(repr_name, context.target) orelse lir.IntType{ .bits = 64, .signed = true }
+    else
+        lir.IntType{ .bits = 64, .signed = true };
+    const cases = try context.allocator.alloc(lir.EnumCase, decl.cases.len);
+    errdefer context.allocator.free(cases);
+    for (decl.cases, cases) |case, *out| out.* = .{ .name = case.name, .value = case.value };
+    const ty = try appendType(context, .{ .int = .{
+        .bits = info.bits,
+        .signed = info.signed,
+        .debug_name = decl.name,
+        .debug_cases = cases,
+    } });
+    return ty;
 }
 
 pub fn lowerStructTypeById(context: *Context, decl_id: identity.DeclId) errors.Error!lir.TypeId {
@@ -305,16 +317,21 @@ pub fn lowerUnionDeclType(context: *Context, decl: sir.UnionDecl) errors.Error!l
         .name = decl.name,
         .qualified_name = key,
         .payloads = &.{},
+        .case_names = &.{},
     } });
     try context.union_types.put(context.allocator, key, ty);
 
     const payloads = try context.allocator.alloc(?lir.TypeId, decl.fields.len);
     errdefer context.allocator.free(payloads);
-    for (decl.fields, payloads) |field, *payload_ty| {
+    const case_names = try context.allocator.alloc([]const u8, decl.fields.len);
+    errdefer context.allocator.free(case_names);
+    for (decl.fields, payloads, case_names) |field, *payload_ty, *case_name| {
         payload_ty.* = if (field.has_payload) try lowerCanonicalType(context, field.type_id) else null;
+        case_name.* = field.name;
     }
 
     context.types.items[ty].@"union".payloads = payloads;
+    context.types.items[ty].@"union".case_names = case_names;
     return ty;
 }
 
