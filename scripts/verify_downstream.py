@@ -111,11 +111,15 @@ def run_gate(
     *,
     timeout: int,
     log_path: Path,
+    home: Path | None = None,
 ) -> dict:
     script = repo_root / GATE_SCRIPT
     env = os.environ.copy()
     env["CYNA"] = str(compiler)
     env["CYNA_EXPECT_VERSION"] = expected_version
+    if home is not None:
+        env["HOME"] = str(home)
+        env["CYNA_INSTALL_ROOT"] = str(home / ".cyna")
     started = time.monotonic()
     status = "passed"
     exit_code: int | None = 0
@@ -159,6 +163,7 @@ def stage_repo(
     timeout: int,
     log_dir: Path,
     allow_missing: bool,
+    candidate_home: Path | None = None,
 ) -> dict:
     repo_root = resolve_repository_root(name, repos_root)
     script = repo_root / GATE_SCRIPT
@@ -184,6 +189,7 @@ def stage_repo(
         version,
         timeout=timeout,
         log_path=log_dir / f"{name}-candidate.log",
+        home=candidate_home,
     )
     evidence["candidate"] = candidate_result
     if candidate_result["status"] == "passed":
@@ -286,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 log_dir=args.log_dir,
                 allow_missing=args.allow_missing,
+                candidate_home=install_root.parent,
             )
             result["advisory"] = name in advisory
             results.append(result)
