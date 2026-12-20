@@ -3165,14 +3165,15 @@ pub const UNIX_EPOCH: WallTime
 
 ## `std.math`
 
-Hosted scalar math functions for f32 and f64 values.
+Hosted scalar math functions for f16, bf16, f32, and f64 values.
+f16 and bf16 operations promote through f32 and round back to their format.
 
 ### Types
 
 #### `FloatValue`
 
 ```cyna
-pub union FloatValue = f32 | f64;
+pub union FloatValue = f16 | bf16 | f32 | f64;
 ```
 
 ### Functions
@@ -3229,6 +3230,84 @@ fn floor<T: FloatValue>(value: T): T
 
 ```cyna
 fn f64_to_f32_rounded(value: f64): ?f32
+```
+
+##### `f64_to_f16_rounded`
+
+```cyna
+fn f64_to_f16_rounded(value: f64): ?f16
+```
+
+##### `f64_to_bf16_rounded`
+
+```cyna
+fn f64_to_bf16_rounded(value: f64): ?bf16
+```
+
+##### `f16_to_f32`
+
+```cyna
+fn f16_to_f32(value: f16): f32
+```
+
+##### `bf16_to_f32`
+
+```cyna
+fn bf16_to_f32(value: bf16): f32
+```
+
+##### `f32_to_f64`
+
+```cyna
+fn f32_to_f64(value: f32): f64
+```
+
+##### `fma`
+
+```cyna
+fn fma<T: FloatValue>(first: T, second: T, addend: T): T
+```
+
+##### `sigmoid`
+
+```cyna
+fn sigmoid<T: FloatValue>(value: T): T
+```
+
+##### `silu`
+
+```cyna
+fn silu<T: FloatValue>(value: T): T
+```
+
+##### `gelu`
+
+```cyna
+fn gelu<T: FloatValue>(value: T): T
+```
+
+##### `tanh`
+
+```cyna
+fn tanh<T: FloatValue>(value: T): T
+```
+
+##### `erf`
+
+```cyna
+fn erf<T: FloatValue>(value: T): T
+```
+
+##### `sin`
+
+```cyna
+fn sin<T: FloatValue>(value: T): T
+```
+
+##### `cos`
+
+```cyna
+fn cos<T: FloatValue>(value: T): T
 ```
 
 ## `std.process`
