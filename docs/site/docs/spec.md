@@ -3179,7 +3179,7 @@ var zeros = [4]i32 [];
 var empty_text = [3]string [];
 ```
 
-The element type must implement `Default`:
+For a non-empty fixed array, the element type must implement `Default`:
 
 ```cyna
 protocol Default {
@@ -3191,6 +3191,8 @@ The prelude provides `Default` for integer and floating-point types, `bool`,
 `char`, and `string`. Their defaults are zero, `false`, the zero scalar, and the
 empty string. Optional values default to `none`. A fixed array defaults when its
 element type defaults; each element is constructed from that element default.
+An array with length zero has no elements to construct and does not require
+`Default` for its element type.
 
 Nominal structs do not receive an implicit `Default`. A struct must declare
 one:

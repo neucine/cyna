@@ -19471,6 +19471,13 @@ pub fn Owner(comptime host: anytype) type {
             item_type_id: semantic_types.TypeId,
             token: lexer.Token,
         ) SemaError!void {
+            if (len == 0) {
+                out.* = .{ .array_default = .{
+                    .len = 0,
+                    .item_type_id = item_type_id,
+                } };
+                return;
+            }
             const default_protocol = declarations.resolution.protocolInModule(program, "std.prelude", "Default") orelse
                 findProtocol(context, program, current_module, "Default") orelse {
                 // Standalone semantic tests can build a program without the
