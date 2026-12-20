@@ -37,16 +37,28 @@ extern c("cyna_std_math_cos_f64_bits") fn native_cos_f64_bits(value: u64): u64;
 extern c("cyna_std_math_cos_f32_bits") fn native_cos_f32_bits(value: u32): u32;
 
 fn to_f32<T: FloatValue>(value: T): f32 {
-    if (T == f16) { return native_f16_to_f32_bits(value as~ u16) as~ f32; }
-    if (T == bf16) { return native_bf16_to_f32_bits(value as~ u16) as~ f32; }
-    if (T == f32) { return value; }
+    if (T == f16) {
+        return native_f16_to_f32_bits(value as~ u16) as~ f32;
+    }
+    if (T == bf16) {
+        return native_bf16_to_f32_bits(value as~ u16) as~ f32;
+    }
+    if (T == f32) {
+        return value;
+    }
     return value as f32;
 }
 
 fn from_f32<T: FloatValue>(value: f32): T {
-    if (T == f16) { return native_f32_to_f16_bits(value as~ u32) as~ f16; }
-    if (T == bf16) { return native_f32_to_bf16_bits(value as~ u32) as~ bf16; }
-    if (T == f32) { return value; }
+    if (T == f16) {
+        return native_f32_to_f16_bits(value as~ u32) as~ f16;
+    }
+    if (T == bf16) {
+        return native_f32_to_bf16_bits(value as~ u32) as~ bf16;
+    }
+    if (T == f32) {
+        return value;
+    }
     return value as f64 as T;
 }
 
@@ -152,7 +164,9 @@ pub fn f64_to_f32_rounded(value: f64): ?f32 {
 }
 
 pub fn f64_to_f16_rounded(value: f64): ?f16 {
-    if value > 65504.0 or value < -65504.0 { return none; }
+    if value > 65504.0 or value < -65504.0 {
+        return none;
+    }
     if f64_to_f32_rounded(value) is narrowed_f32 {
         const narrowed = native_f32_to_f16_bits(narrowed_f32 as~ u32);
         return narrowed as~ f16;
@@ -162,7 +176,9 @@ pub fn f64_to_f16_rounded(value: f64): ?f16 {
 
 pub fn f64_to_bf16_rounded(value: f64): ?bf16 {
     if value > 338953138925153550000000000000000000000.0 or
-    value < -338953138925153550000000000000000000000.0 { return none; }
+    value < -338953138925153550000000000000000000000.0 {
+        return none;
+    }
     if f64_to_f32_rounded(value) is narrowed_f32 {
         const narrowed = native_f32_to_bf16_bits(narrowed_f32 as~ u32);
         return narrowed as~ bf16;
@@ -183,16 +199,24 @@ pub fn f32_to_f64(value: f32): f64 {
 }
 
 pub fn fma<T: FloatValue>(first: T, second: T, addend: T): T {
-    if (T == f16) { return from_f32<T>(fma<f32>(to_f32(first), to_f32(second), to_f32(addend))); }
-    if (T == bf16) { return from_f32<T>(fma<f32>(to_f32(first), to_f32(second), to_f32(addend))); }
-    if (T == f32) { return native_fma_f32_bits(first as~ u32, second as~ u32, addend as~ u32) as~ f32; }
+    if (T == f16) {
+        return from_f32<T>(fma<f32>(to_f32(first), to_f32(second), to_f32(addend)));
+    }
+    if (T == bf16) {
+        return from_f32<T>(fma<f32>(to_f32(first), to_f32(second), to_f32(addend)));
+    }
+    if (T == f32) {
+        return native_fma_f32_bits(first as~ u32, second as~ u32, addend as~ u32) as~ f32;
+    }
     return native_fma_f64_bits(first as~ u64, second as~ u64, addend as~ u64) as~ f64;
 }
 
 pub fn sigmoid<T: FloatValue>(value: T): T {
     const zero: T = 0.0;
     const one: T = 1.0;
-    if value >= zero { return one / (one + exp(-value)); }
+    if value >= zero {
+        return one / (one + exp(-value));
+    }
     const exponential = exp(value);
     return exponential / (one + exponential);
 }
