@@ -1817,6 +1817,11 @@ pub fn collectHeaderDependencies(
     diagnostic_context: diagnostics.Context,
 ) !?[][]u8 {
     if (options.sources.len == 0) return try allocator.alloc([]u8, 0);
+    if (target.target) |target_name| {
+        if (std.mem.indexOf(u8, target_name, "windows") != null) {
+            return try allocator.alloc([]u8, 0);
+        }
+    }
     var resolved_tools = try toolchain.resolveDistributionToolsWithDiagnostics(allocator, target, diagnostic_context);
     defer resolved_tools.deinit(allocator);
 
