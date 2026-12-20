@@ -21,7 +21,6 @@ DOC_PAGES = {
     "CHEATSHEET": "cheatsheet",
     "GUIDE": "guide",
     "CONCURRENCY": "concurrency",
-    "SEMANTICS": "semantics",
     "RUNTIME": "runtime",
     "COMPILER_CONTRACT": "compiler-contract",
     "STD_RUNTIME_API": "std-runtime-api",

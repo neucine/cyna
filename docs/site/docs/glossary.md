@@ -2,7 +2,7 @@
 
 This glossary explains the terms Cyna uses for values, storage, and ownership.
 For the language rules, see the [spec](spec.md). For how the compiler checks
-those rules, see [semantics](semantics.md).
+those rules, see the [language spec](spec.md).
 
 ## The mental model
 
@@ -211,7 +211,6 @@ the general-purpose growable collection API.
 ## Document roles
 
 - [Spec](spec.md): normative source-language behavior and syntax.
-- [Semantics](semantics.md): place, access, provenance, and checker rules.
 - [Status](status.md): implemented features and known limitations.
 - [Guide](guide.md) and [cheatsheet](cheatsheet.md): recommended style and
   quick syntax, respectively.

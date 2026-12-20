@@ -14,7 +14,7 @@ ownership, and cleanup. Part IV defines expressions and execution. Part V
 covers interoperability and the standard library.
 
 Chapter 17 defines assignment and parameter passing. The [glossary](glossary.md)
-defines common terms. [Semantics](semantics.md) describes the checker model.
+defines common terms. The language spec describes the checker model.
 
 # Part I. Foundations
 
@@ -1695,7 +1695,7 @@ storage forms, to borrowed views, to assignment, and then to cleanup:
 5. chapters 18-19 define cleanup and allocation behavior
 
 When a rule in this part seems surprising, read chapter 17 together with
-`docs/SEMANTICS.md`. The semantics document gives the checker-oriented model
+the ownership proof documentation. The proof gives the checker-oriented model
 behind the user-facing rules in this part.
 
 ## 11. Memory Type Taxonomy

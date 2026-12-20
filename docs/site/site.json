@@ -23,10 +23,6 @@
       "link": "/toolchain.html"
     },
     {
-      "text": "Semantics",
-      "link": "/semantics.html"
-    },
-    {
       "text": "{version} notes",
       "link": "/release-{version}.html"
     }
@@ -46,10 +42,6 @@
         {
           "text": "Runtime",
           "link": "/runtime.html"
-        },
-        {
-          "text": "Semantics",
-          "link": "/semantics.html"
         },
         {
           "text": "Terminology",
