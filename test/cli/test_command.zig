@@ -87,7 +87,7 @@ test "test command links imported std.math C companion" {
     try writeFile(tmp.dir, "src/math.test.cy",
         \\import std.math;
         \\test "standard rounded conversion" {
-        \\    const rounded = math.to_f32_rounded(0.1);
+        \\    const rounded = math.f64_to_f32_rounded(0.1);
         \\    if rounded is none { assert(false); }
         \\}
         \\test "power overflow to infinity" {

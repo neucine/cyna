@@ -3225,10 +3225,10 @@ fn exp2<T: FloatValue>(value: T): T
 fn floor<T: FloatValue>(value: T): T
 ```
 
-##### `to_f32_rounded`
+##### `f64_to_f32_rounded`
 
 ```cyna
-fn to_f32_rounded(value: f64): ?f32
+fn f64_to_f32_rounded(value: f64): ?f32
 ```
 
 ## `std.process`

@@ -1,6 +1,6 @@
 # std.math
 
-`std.math` provides scalar math functions for `f32` and `f64` on hosted macOS, Linux, and Windows targets. `FloatValue` is the closed set of those two types.
+`std.math` provides scalar math functions for `f16`, `bf16`, `f32`, and `f64` on hosted macOS, Linux, and Windows targets. `FloatValue` is the closed set of those four types.
 
 | Function | Signature | Meaning |
 | --- | --- | --- |
@@ -12,7 +12,9 @@
 | `pow` | `fn pow<T: FloatValue>(base: T, exponent: T): T` | Raise a base to an exponent. |
 | `round` | `fn round<T: FloatValue>(value: T): T` | Round halfway cases away from zero. |
 | `floor` | `fn floor<T: FloatValue>(value: T): T` | Round toward negative infinity. |
-| `to_f32_rounded` | `fn to_f32_rounded(value: f64): ?f32` | Lossy narrowing; `none` for nonfinite or out-of-range values. |
+| `f64_to_f32_rounded` | `fn f64_to_f32_rounded(value: f64): ?f32` | Lossy narrowing. |
+| `f64_to_f16_rounded` | `fn f64_to_f16_rounded(value: f64): ?f16` | Lossy narrowing. |
+| `f64_to_bf16_rounded` | `fn f64_to_bf16_rounded(value: f64): ?bf16` | Lossy narrowing. |
 
 These functions follow the host C math library for domains, infinities, and NaNs. The input type selects the result type; use an explicit type argument when passing a literal.
 

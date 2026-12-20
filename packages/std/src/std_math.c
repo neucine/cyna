@@ -160,3 +160,17 @@ uint16_t cyna_std_math_f32_to_f16_bits(uint32_t value) {
 uint16_t cyna_std_math_f32_to_bf16_bits(uint32_t value) {
     return cyna_std_math_f32_to_bf16(cyna_std_math_f32_from_bits(value));
 }
+
+uint64_t cyna_std_math_fma_f64_bits(uint64_t first, uint64_t second, uint64_t addend) {
+    return cyna_std_math_f64_to_bits(fma(cyna_std_math_f64_from_bits(first), cyna_std_math_f64_from_bits(second), cyna_std_math_f64_from_bits(addend)));
+}
+uint32_t cyna_std_math_fma_f32_bits(uint32_t first, uint32_t second, uint32_t addend) {
+    return cyna_std_math_f32_to_bits(fmaf(cyna_std_math_f32_from_bits(first), cyna_std_math_f32_from_bits(second), cyna_std_math_f32_from_bits(addend)));
+}
+#define CYNA_STD_MATH_UNARY_BITS(name) \
+uint64_t cyna_std_math_##name##_f64_bits(uint64_t value) { return cyna_std_math_f64_to_bits(name(cyna_std_math_f64_from_bits(value))); } \
+uint32_t cyna_std_math_##name##_f32_bits(uint32_t value) { return cyna_std_math_f32_to_bits(name##f(cyna_std_math_f32_from_bits(value))); }
+CYNA_STD_MATH_UNARY_BITS(tanh)
+CYNA_STD_MATH_UNARY_BITS(erf)
+CYNA_STD_MATH_UNARY_BITS(sin)
+CYNA_STD_MATH_UNARY_BITS(cos)
