@@ -80,9 +80,11 @@ def compiler_version(binary: Path) -> str:
 
 
 def install_candidate(version: str, host: str, archive: Path) -> Path:
-    install_root = Path(tempfile.mkdtemp(prefix="cyna-downstream-install."))
+    home_root = Path(tempfile.mkdtemp(prefix="cyna-downstream-install."))
+    install_root = home_root / ".cyna"
     env = os.environ.copy()
     env["CYNA_INSTALL_ROOT"] = str(install_root)
+    env["HOME"] = str(home_root)
     env["CYNA_DISTRIBUTION_URL"] = archive.resolve().as_uri()
     result = subprocess.run(
         [str(ROOT / "scripts/install_distribution.sh"), version, host],
