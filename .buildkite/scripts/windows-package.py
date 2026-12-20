@@ -5,6 +5,7 @@ import hashlib
 import re
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -74,9 +75,15 @@ def target_manifest(target: str) -> str:
 
 
 def main() -> None:
+    started = time.perf_counter()
+
+    def report(phase: str, phase_started: float) -> None:
+        print(f"{phase}: {time.perf_counter() - phase_started:.2f}s", flush=True)
+
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
+    phase_started = time.perf_counter()
     copy_file(SOURCE / "zig-out/bin/cyna.exe", STAGE / "bin/cyna.exe")
     shutil.copytree(SOURCE / "src/runtime", STAGE / "src/runtime")
     inventory = (SOURCE / "src/runtime/inventory.txt").read_text(encoding="utf-8")
@@ -86,8 +93,13 @@ def main() -> None:
             package = STAGE / "packages" / name
             copy_file(SOURCE / "packages" / name / "cyna.toml", package / "cyna.toml")
             shutil.copytree(SOURCE / "packages" / name / "src", package / "src")
+    report("copy compiler and packages", phase_started)
 
+    phase_started = time.perf_counter()
     extract(INPUTS / "windows-llvm.zip", STAGE)
+    report("extract LLVM", phase_started)
+
+    phase_started = time.perf_counter()
     shutil.copy2(STAGE / "llvm/bin/clang.exe", STAGE / "llvm/bin/clang-ir.exe")
     copy_file(ROOT / "dist/windows-clang-wrapper.exe", STAGE / "llvm/bin/clang.exe")
     zig_root = SOURCE / ".tools/zig/0.17.0"
@@ -102,7 +114,9 @@ def main() -> None:
     copy_file(built_library("cyna"), native / "lib/libcyna.a")
     copy_file(built_library("cyna_std"), native / "lib/libcyna_std.a")
     (native / "manifest.toml").write_text(target_manifest(HOST), encoding="utf-8")
+    report("assemble target support", phase_started)
 
+    phase_started = time.perf_counter()
     llvm = STAGE / "llvm"
     builtins = INPUTS / "support" / "compiler-rt"
     paths = []
@@ -128,6 +142,9 @@ def main() -> None:
         'bin = "bin/cyna.exe"', 'llvm = "llvm"', 'packages = "packages"',
         'targets = "targets"', '',
     )), encoding="utf-8")
+    report("hash tools and write manifests", phase_started)
+
+    phase_started = time.perf_counter()
     (STAGE / "BUILDINFO.txt").write_text(
         f"Cyna source commit: {subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()}\n"
         "zig-libs: a91b58271be94a4e402a856403fe0fa83add1709\n"
@@ -139,8 +156,10 @@ def main() -> None:
         for path in sorted(STAGE.rglob("*")):
             if path.is_file():
                 output.write(path, (Path(HOST) / path.relative_to(STAGE)).as_posix())
+    report("create ZIP", phase_started)
     print(f"Windows distribution: {archive}")
     print(f"SHA-256: {digest(archive)}")
+    print(f"total package time: {time.perf_counter() - started:.2f}s")
 
 
 if __name__ == "__main__":
