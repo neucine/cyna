@@ -36,7 +36,7 @@ pub fn lowerCall(self: anytype, call: sir.Call) LowerError!lir.ValueId {
                 if (self.mb.types.items[param.ty] == .@"struct" and
                     self.mb.types.items[param.ty].@"struct".drop_runtime != .none and expr.* == .local)
                 {
-                    self.markCleanupInactive(try self.getLocal(expr.local));
+                    try self.markCleanupInactive(try self.getLocal(expr.local));
                 }
                 break :blk try @TypeOf(self.*).prepareCapturedExprValue(self, expr, arg_value, param.ty);
             },
@@ -225,7 +225,7 @@ pub fn lowerTaskGroupSpawnBoxed(self: anytype, spawn: sir.TaskGroupSpawnBoxed) L
     const entry_ctx = try @TypeOf(self.*).lowerExprForTarget(self, spawn.entry, params[2].ty);
     const lowered_payload = try @TypeOf(self.*).lowerExprForTarget(self, spawn.payload, payload_ty);
     if (spawn.payload.* == .local and try @TypeOf(self.*).typeNeedsDrop(self, payload_ty)) {
-        self.markCleanupInactive(try self.getLocal(spawn.payload.local));
+        try self.markCleanupInactive(try self.getLocal(spawn.payload.local));
     }
     const payload_ptr = try @TypeOf(self.*).emitStoredTemp(self, payload_ty, lowered_payload);
 

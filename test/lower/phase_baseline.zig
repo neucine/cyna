@@ -2896,7 +2896,7 @@ test "representative LLVM artifact remains stable" {
         \\declare void @cyna_rt_tracked_free(ptr)
         \\define i32 @main() nounwind !dbg !5 {
         \\bb0_bb0:
-        \\  ret i32 42, !dbg !6
+        \\  ret i32 42, !dbg !7
         \\}
         \\
         \\!llvm.dbg.cu = !{!0}
@@ -2907,9 +2907,25 @@ test "representative LLVM artifact remains stable" {
         \\!2 = !{i32 2, !"Debug Info Version", i32 3}
         \\!3 = !{!"cyna"}
         \\!4 = !DIFile(filename: "llvm_baseline.cy", directory: ".")
-        \\!7 = !DISubroutineType(types: !{})
-        \\!5 = distinct !DISubprogram(name: "main", linkageName: "main", scope: !4, file: !4, line: 1, type: !7, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)
-        \\!6 = !DILocation(line: 1, column: 4, scope: !5)
+        \\!23 = !DISubroutineType(types: !{})
+        \\!8 = !DIBasicType(tag: DW_TAG_unspecified_type, name: "void")
+        \\!9 = !DIBasicType(name: "bool", size: 8, encoding: DW_ATE_boolean)
+        \\!10 = !DIBasicType(name: "i64", size: 64, encoding: DW_ATE_signed)
+        \\!11 = !DIBasicType(name: "f32", size: 32, encoding: DW_ATE_float)
+        \\!12 = !DIBasicType(name: "f64", size: 64, encoding: DW_ATE_float)
+        \\!13 = distinct !DICompositeType(tag: DW_TAG_structure_type, name: "string", size: 128, align: 64, elements: !20)
+        \\!20 = !{!21, !22}
+        \\!21 = !DIDerivedType(tag: DW_TAG_member, name: "bytes", baseType: !15, size: 64, offset: 0)
+        \\!22 = !DIDerivedType(tag: DW_TAG_member, name: "len", baseType: !16, size: 64, offset: 64)
+        \\!14 = !DIBasicType(name: "u8", size: 8, encoding: DW_ATE_unsigned)
+        \\!15 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !14, size: 64)
+        \\!16 = !DIBasicType(name: "i64", size: 64, encoding: DW_ATE_signed)
+        \\!17 = !DIBasicType(name: "i32", size: 32, encoding: DW_ATE_signed)
+        \\!18 = !DIBasicType(name: "i32", size: 32, encoding: DW_ATE_signed)
+        \\!19 = !DIBasicType(name: "i32", size: 32, encoding: DW_ATE_signed)
+        \\!5 = distinct !DISubprogram(name: "main", linkageName: "main", scope: !4, file: !4, line: 1, type: !23, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)
+        \\!6 = !DILocation(line: 0, scope: !5)
+        \\!7 = !DILocation(line: 2, column: 5, scope: !5)
         \\
     ;
     try std.testing.expectEqualStrings(expected_llvm, llvm_text);

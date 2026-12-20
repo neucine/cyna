@@ -462,6 +462,7 @@ pub fn Context(comptime Support: type) type {
         anonymous_function_counter: usize = 0,
         canonical: CanonicalState = .{},
         expr_metadata: std.ArrayListUnmanaged(sir.ExprMetadataEntry) = .empty,
+        statement_origins: sir.StatementOrigins = .empty,
         expr_metadata_index: std.AutoHashMapUnmanaged(*const sir.Expr, usize) = .empty,
         return_resolutions: std.AutoHashMapUnmanaged(identity.DeclId, ReturnResolution) = .empty,
         borrow_summaries: BorrowSummaryState(Support.Worklist, Support.ActiveSummary, Support.CachedSummary, Support.SummaryDependency) = .{},
@@ -491,6 +492,8 @@ pub fn Context(comptime Support: type) type {
             self.output.prepare();
             self.borrow_summaries.prepare();
             self.generic.prepareInstantiated();
+            self.statement_origins.deinit(allocator);
+            self.statement_origins = .empty;
             for (self.expr_metadata.items) |entry| if (entry.metadata.checked_place_projections) |projections| allocator.free(projections);
             self.expr_metadata.deinit(allocator);
             self.expr_metadata = .empty;
@@ -511,6 +514,8 @@ pub fn Context(comptime Support: type) type {
 
         pub fn deinitCanonicalState(self: *Self) void {
             const allocator = self.allocator;
+            self.statement_origins.deinit(allocator);
+            self.statement_origins = .empty;
             self.generic.deinitShapes();
             self.canonical.deinitAliases(allocator);
             self.expr_metadata_index.deinit(allocator);

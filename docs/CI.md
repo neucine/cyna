@@ -30,6 +30,12 @@ variable and without one of the labels runs only the macOS check.
 
 The macOS and Linux jobs run `fast-check.sh`. They build the compiler, run the
 repository checks, run `zig build test-fast`, and confirm the compiler version.
+On Apple silicon macOS, the repository checks also run
+`scripts/check_debugger.py`, which runs the build-contract suite, the hosted
+debugger lanes (baseline, stepping, variables, composites, SIMD, optimized,
+manifest relocation and attach), and the Node VS Code debug contract. On
+other hosts that gate prints a skip reason. Release verification runs the same
+debugger gate before recording the verified release.
 
 The Windows job runs `windows-fast-check.ps1`. It prepares the pinned Windows
 tools, builds the compiler, runs the native hosted `std` tests, and confirms

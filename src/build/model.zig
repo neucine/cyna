@@ -427,6 +427,7 @@ const BuildSection = struct {
     target: ?[]const u8 = null,
     cpu: ?[]const u8 = null,
     opt: ?OptMode = null,
+    debug_info: bool = false,
     lto: bool = false,
     single_module: bool = false,
     cross_module: ?CrossModuleMode = null,
@@ -493,7 +494,31 @@ const Manifest = struct {
     }
 };
 
+pub const DsymPart = enum {
+    plist,
+    dwarf,
+
+    pub fn path(self: DsymPart, allocator: std.mem.Allocator, output: []const u8, staged: ?[]const u8) ![]u8 {
+        const root = staged orelse output;
+        const suffix = if (staged == null) ".dSYM" else "";
+        return switch (self) {
+            .plist => std.fmt.allocPrint(allocator, "{s}{s}/Contents/Info.plist", .{ root, suffix }),
+            .dwarf => std.fmt.allocPrint(allocator, "{s}{s}/Contents/Resources/DWARF/{s}", .{ root, suffix, std.fs.path.basename(output) }),
+        };
+    }
+};
+
 pub const BuildTarget = struct {
+    pub fn debugInfoEnabled(self: BuildTarget) bool {
+        return self.opt == .debug or self.debug_info;
+    }
+
+    pub fn needsDsym(self: BuildTarget) bool {
+        if (@import("builtin").os.tag != .macos or !self.debugInfoEnabled() or self.output_kind != .exe) return false;
+        const spec = (supportedTarget(self.target) catch return false) orelse return false;
+        return std.mem.eql(u8, spec.name, "native");
+    }
+
     /// Borrowed compiler/build ABI identity; callers transporting an artifact
     /// between compiler processes must name the producing compiler explicitly.
     compiler_identity: []const u8 = build_options.compiler_identity,
@@ -507,6 +532,7 @@ pub const BuildTarget = struct {
     features: [][]const u8 = &.{},
     output_kind: OutputKind = .exe,
     opt: OptMode = .debug,
+    debug_info: bool = false,
     lto: bool = false,
     /// Emit the whole executable as one LLVM module instead of partitioning
     /// it by source module. This lets cross-module calls inline and fold.
@@ -940,6 +966,7 @@ fn resolveManifestFileForConfig(allocator: std.mem.Allocator, manifest_input_pat
         .features = resolved_build.features,
         .output_kind = output_kind,
         .opt = resolved_build.opt orelse .debug,
+        .debug_info = resolved_build.debug_info,
         .lto = cross_module == .lto,
         .single_module = cross_module == .single,
         .cross_module = cross_module,
@@ -1148,6 +1175,7 @@ fn resolvedBuildSection(allocator: std.mem.Allocator, manifest: Manifest, select
         .target = if (overlay.target) |value| try allocator.dupe(u8, value) else if (manifest.build.target) |value| try allocator.dupe(u8, value) else null,
         .cpu = if (overlay.cpu) |value| try allocator.dupe(u8, value) else if (manifest.build.cpu) |value| try allocator.dupe(u8, value) else null,
         .opt = overlay.opt orelse manifest.build.opt,
+        .debug_info = manifest.build.debug_info or overlay.debug_info,
         .cross_module = pickCrossModule(overlay, manifest.build),
         .emit = mergeEmitOptions(manifest.build.emit, overlay.emit),
         .leak_check = manifest.build.leak_check or overlay.leak_check,
@@ -1513,6 +1541,10 @@ fn assignBuildKey(diagnostic_context: *diagnostics.Context, allocator: std.mem.A
         }
         return;
     }
+    if (std.mem.eql(u8, key, "debug_info")) {
+        build.debug_info = try parseBoolValue(diagnostic_context, manifest_path, value, line_no);
+        return;
+    }
     if (std.mem.eql(u8, key, "cross_module")) {
         const raw = try parseStringValue(diagnostic_context, allocator, manifest_path, value, line_no);
         defer allocator.free(raw);
@@ -1861,6 +1893,7 @@ test "resolve manifest file parses native settings" {
             \\
             \\[build]
             \\opt = "release"
+            \\debug_info = true
             \\emit = ["c-header", "llvm", "obj"]
             \\leak_check = true
             \\
@@ -1891,6 +1924,8 @@ test "resolve manifest file parses native settings" {
     try std.testing.expect(target.cpu == null);
     try std.testing.expectEqual(OutputKind.staticlib, target.output_kind);
     try std.testing.expectEqual(OptMode.release, target.opt);
+    try std.testing.expect(target.debug_info);
+    try std.testing.expect(target.debugInfoEnabled());
     try std.testing.expect(target.emit.c_header);
     try std.testing.expect(target.emit.llvm);
     try std.testing.expect(target.emit.obj);

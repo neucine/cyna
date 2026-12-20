@@ -43,6 +43,8 @@ pub fn Owner(comptime host: anytype) type {
             output.tests = try pending.tests.toOwnedSlice(allocator);
             output.generated_strings = try context.output.generated_strings.toOwnedSlice(allocator);
             output.expr_metadata = try context.expr_metadata.toOwnedSlice(allocator);
+            output.statement_origins = context.statement_origins;
+            context.statement_origins = .empty;
             try retainLiveExprMetadata(allocator, &output);
             phase.end();
             phase = if (context.options.timing_session) |timing_session| timing_session.start("sema.finalize.effects", &.{}) else .{};

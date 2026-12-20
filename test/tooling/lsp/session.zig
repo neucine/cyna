@@ -156,6 +156,30 @@ test "lsp syntax queries share one parsed document snapshot" {
     try std.testing.expectEqual(@as(u64, 0), stats.invalidations);
 }
 
+test "lsp fallback hover uses canonical display spelling" {
+    var session = session_mod.Session.init(std.testing.allocator);
+    defer session.deinit();
+
+    const uri = "file:///workspace/display.cy";
+    const path = "/workspace/display.cy";
+    const text =
+        \\type Bytes = []const u8;
+        \\fn preview(values: ?[]const i32): [4]i32 { return [0, 0, 0, 0]; }
+        \\
+    ;
+    _ = try session.putDocument(uri, 1, text);
+    const snapshot = (try session.parsedDocument(uri, path)).?;
+
+    const alias_json = try symbols.hoverFromProgramJson(std.testing.allocator, text, snapshot.program, 0, 6);
+    defer std.testing.allocator.free(alias_json);
+    try std.testing.expect(std.mem.indexOf(u8, alias_json, "type Bytes = []const u8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, alias_json, "[:const]") == null);
+
+    const function_json = try symbols.hoverFromProgramJson(std.testing.allocator, text, snapshot.program, 1, 4);
+    defer std.testing.allocator.free(function_json);
+    try std.testing.expect(std.mem.indexOf(u8, function_json, "fn preview(values: ?[]const i32): [4]i32") != null);
+}
+
 test "lsp parsed snapshots cache malformed revision failures" {
     var session = session_mod.Session.init(std.testing.allocator);
     defer session.deinit();

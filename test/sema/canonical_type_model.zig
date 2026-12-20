@@ -727,6 +727,43 @@ test "type display formats nested aggregate shape recursively" {
     try std.testing.expectEqualStrings("[:]?[]u8!Status", rendered);
 }
 
+test "type display shares canonical modifiers and diagnostics qualification" {
+    const allocator = std.testing.allocator;
+    var sema_context = SemaContext.init(allocator, .{});
+    const context = &sema_context;
+    defer {
+        for (context.output.generated_strings.items) |value| allocator.free(value);
+        context.output.generated_strings.deinit(allocator);
+    }
+    initCanonicalTestTypes(context);
+    defer deinitCanonicalTestTypes(context);
+    context.declarations.registry = identity.Registry.init(allocator);
+    defer {
+        context.declarations.registry.?.deinit();
+        context.declarations.registry = null;
+    }
+    const source_id = try context.declarations.registry.?.registerSource("display.cy");
+    const module_id = try context.declarations.registry.?.registerModule(source_id, "api");
+    const status_id = try context.declarations.registry.?.registerDecl(module_id, null, "Status", .@"enum");
+    const const_slice = try canonicalSliceTypeId(context, try canonicalIntegerTypeId(context, "i32"), true);
+    const array = try canonicalArrayTypeId(context, 4, const_slice);
+    const optional = try canonicalOptionalTypeId(context, array);
+    const status = try canonicalNominalTypeId(context, .@"enum", status_id, null);
+    const ty = try canonicalResultTypeId(
+        context,
+        try canonicalRefTypeId(context, optional),
+        try canonical.qualifiedRawType(context, status, true, true),
+    );
+
+    const display = try canonical.formatType(context, ty);
+    defer allocator.free(display);
+    try std.testing.expectEqualStrings("&?[4][]const i32!*const volatile Status", display);
+
+    const diagnostic = try canonical.formatDiagnosticType(context, ty);
+    defer allocator.free(diagnostic);
+    try std.testing.expectEqualStrings("&?[4][]const i32!*const volatile api.Status", diagnostic);
+}
+
 test "capitalized List Map and Set resolve through prelude generic structs" {
     var sema_context = SemaContext.init(std.testing.allocator, .{});
     const context = &sema_context;

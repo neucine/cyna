@@ -23,6 +23,7 @@ const native_mod = build_pkg.native;
 const header_mod = build_pkg.header;
 const build_model = build_pkg.model;
 const ir_cache = build_pkg.ir_cache;
+const debug_manifest = build_pkg.debug_manifest;
 
 pub const BuildOptions = struct {
     diagnostic_context: diagnostics.Context = .{ .destination = .discard },
@@ -38,6 +39,7 @@ pub const BuildOptions = struct {
     emit_elf: bool = false,
     emit_bin: bool = false,
     emit_hex: bool = false,
+    debug_info: bool = false,
     vectorize: bool = false,
     cross_module: ?build_model.CrossModuleMode = null,
     verbose: bool = false,
@@ -71,6 +73,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     defer target.deinit(allocator);
     resolve_span.end();
     if (options.vectorize) target.vectorize = true;
+    if (options.debug_info) target.debug_info = true;
     if (options.cross_module) |mode| target.cross_module = mode;
     if (options.progress) std.debug.print("Compiling {s}\n", .{target.display_path});
     reportProgress(options.verbose, "building {s}\n", .{target.display_path});
@@ -106,6 +109,49 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     defer loaded.deinit(allocator);
     try attachDependencyCSources(allocator, &target, loaded, &diagnostic_context);
     reportProgress(options.verbose, "loaded {d} source modules\n", .{loaded.source_paths.len});
+    var debug_manifest_snapshot: ?debug_manifest.Snapshot = null;
+    defer if (debug_manifest_snapshot) |*snapshot| snapshot.deinit();
+    if (target.output_kind == .exe and target.debugInfoEnabled()) {
+        var manifest_scratch = std.heap.ArenaAllocator.init(allocator);
+        defer manifest_scratch.deinit();
+        const scratch = manifest_scratch.allocator();
+        var native_inputs: std.ArrayListUnmanaged(debug_manifest.InputFile) = .empty;
+        var manifest_inputs_complete = true;
+        const c_headers = try native_mod.collectHeaderDependencies(scratch, target, target.c_sources, diagnostic_context);
+        if (c_headers) |headers| {
+            for (headers) |path| {
+                try native_inputs.append(scratch, .{ .kind = "c-header", .path = path });
+            }
+        } else {
+            manifest_inputs_complete = false;
+        }
+        for (target.dependency_c_sources) |group| {
+            const headers = try native_mod.collectHeaderDependencies(scratch, target, group, diagnostic_context);
+            if (headers) |paths| {
+                for (paths) |path| {
+                    try native_inputs.append(scratch, .{ .kind = "dependency-c-header", .path = path });
+                }
+            } else {
+                manifest_inputs_complete = false;
+            }
+        }
+        const asm_headers = try native_mod.collectHeaderDependencies(scratch, target, target.asm_sources, diagnostic_context);
+        if (asm_headers) |headers| {
+            for (headers) |path| {
+                try native_inputs.append(scratch, .{ .kind = "asm-header", .path = path });
+            }
+        } else {
+            manifest_inputs_complete = false;
+        }
+        debug_manifest_snapshot = try debug_manifest.Snapshot.capture(
+            allocator,
+            target,
+            loaded.source_paths,
+            loaded.sources,
+            native_inputs.items,
+            manifest_inputs_complete,
+        );
+    }
 
     if (emit.ast) {
         reportProgress(options.verbose, "rendering AST...\n", .{});
@@ -130,6 +176,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         if (hit) {
             reportProgress(options.verbose, "reusing cached native build before semantic analysis\n", .{});
             try native_mod.emitPostLinkArtifactsWithDiagnostics(allocator, target, emit, artifact_base_path, native_output_path, &diagnostic_context);
+            try publishDebugManifest(allocator, &debug_manifest_snapshot, target, native_output_path, &diagnostic_context, options.verbose);
             std.debug.print("wrote native artifact to {s}\n", .{native_output_path});
             return;
         }
@@ -179,6 +226,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
             );
             if (wrote_native_artifact) {
                 try native_mod.emitPostLinkArtifactsWithDiagnostics(allocator, target, emit, artifact_base_path, native_output_path, &diagnostic_context);
+                try publishDebugManifest(allocator, &debug_manifest_snapshot, target, native_output_path, &diagnostic_context, options.verbose);
                 std.debug.print("wrote native artifact to {s}\n", .{native_output_path});
             }
             return;
@@ -217,6 +265,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
             if (early_cache_hash) |hash| {
                 try build_pkg.build_cache.storeLoaded(allocator, target, native_output_path, artifact_base_path, emit, loaded.source_paths, loaded.sources, &hash);
             }
+            try publishDebugManifest(allocator, &debug_manifest_snapshot, target, native_output_path, &diagnostic_context, options.verbose);
             std.debug.print("wrote native artifact to {s}\n", .{native_output_path});
         }
         return;
@@ -289,7 +338,7 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
         var facts_out: std.ArrayListUnmanaged(u8) = .empty;
         defer facts_out.deinit(allocator);
         var facts_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &facts_out);
-        try llvm_backend.dumpFacts(allocator, &facts_writer.writer, lir_module, facts_cpu);
+        try llvm_backend.dumpFacts(allocator, &facts_writer.writer, lir_module, facts_cpu, target.opt != .debug);
         facts_out = facts_writer.toArrayList();
         const facts_text = try facts_out.toOwnedSlice(allocator);
         defer allocator.free(facts_text);
@@ -306,6 +355,8 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     defer if (target_cpu) |cpu| allocator.free(cpu);
     const llvm_ir = llvm_backend.emitModuleWithOptions(allocator, lir_module, .{
         .loop_vectorize = target.vectorize,
+        .optimized = target.opt != .debug,
+        .debug_info = target.debugInfoEnabled(),
         .target_cpu = target_cpu,
     }) catch |err| {
         try internal_error.emitFailure(diagnostic_context, target.source_path, .lir_to_llvm, err);
@@ -349,7 +400,28 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
     native_span.end();
     if (wrote_native_artifact) {
         try native_mod.emitPostLinkArtifactsWithDiagnostics(allocator, target, emit, artifact_base_path, native_output_path, &diagnostic_context);
+        try publishDebugManifest(allocator, &debug_manifest_snapshot, target, native_output_path, &diagnostic_context, options.verbose);
         std.debug.print("wrote native artifact to {s}\n", .{native_output_path});
+    }
+}
+
+fn publishDebugManifest(
+    allocator: std.mem.Allocator,
+    snapshot: *?debug_manifest.Snapshot,
+    target: build_model.BuildTarget,
+    native_output_path: []const u8,
+    diagnostic_context: *diagnostics.Context,
+    verbose: bool,
+) !void {
+    const value = if (snapshot.*) |*pending| pending else return;
+    var tools = try toolchain_mod.resolveDistributionToolsWithDiagnostics(allocator, target, diagnostic_context.*);
+    defer tools.deinit(allocator);
+    const toolchain_identity = std.fmt.bytesToHex(tools.cache_identity, .lower);
+    try value.publish(allocator, target, native_output_path, &toolchain_identity, diagnostic_context);
+    if (verbose) {
+        const manifest_path = try debug_manifest.pathFor(allocator, native_output_path);
+        defer allocator.free(manifest_path);
+        std.debug.print("wrote debug manifest to {s}\n", .{manifest_path});
     }
 }
 
@@ -449,6 +521,8 @@ pub fn parseBuildOptions(args: []const []const u8) !BuildOptions {
             options.emit_hex = true;
         } else if (std.mem.eql(u8, arg, "--vectorize")) {
             options.vectorize = true;
+        } else if (std.mem.eql(u8, arg, "--debug-info")) {
+            options.debug_info = true;
         } else if (std.mem.eql(u8, arg, "--cross-module")) {
             i += 1;
             if (i >= args.len) return error.MissingOptionValue;
@@ -867,6 +941,7 @@ test "parse build options accepts emit flags and output" {
         "--emit-elf",
         "--emit-bin",
         "--emit-hex",
+        "--debug-info",
         "--verbose",
         "--jobs",
         "3",
@@ -885,6 +960,7 @@ test "parse build options accepts emit flags and output" {
     try std.testing.expect(options.emit_elf);
     try std.testing.expect(options.emit_bin);
     try std.testing.expect(options.emit_hex);
+    try std.testing.expect(options.debug_info);
     try std.testing.expect(options.verbose);
     try std.testing.expectEqual(@as(usize, 3), options.jobs);
     try std.testing.expectEqualStrings("build/app", options.output_path.?);

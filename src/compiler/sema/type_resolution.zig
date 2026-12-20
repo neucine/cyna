@@ -13,6 +13,7 @@ const protocols = @import("protocols.zig");
 const sir = @import("sir.zig");
 const intrinsics = @import("../intrinsics.zig");
 const builtin = @import("../builtin.zig");
+const type_spelling = @import("../type_spelling.zig");
 
 pub const Error = error{ SemanticFailed, OutOfMemory };
 
@@ -394,17 +395,20 @@ pub fn callable(
 }
 
 pub fn integerDisplayName(context: Context, value: semantic_types.Integer) Error![]const u8 {
-    return switch (value.domain) {
-        .fixed => blk: {
-            const name = try std.fmt.allocPrint(
-                context.allocator,
-                "{c}{d}",
-                .{ if (value.signed) @as(u8, 'i') else @as(u8, 'u'), value.bits },
-            );
-            errdefer context.allocator.free(name);
-            try context.generated_strings.append(context.allocator, name);
-            break :blk name;
-        },
+    if (integerDomainName(value.domain)) |name| return name;
+    const name = try std.fmt.allocPrint(
+        context.allocator,
+        "{c}{d}",
+        .{ if (value.signed) @as(u8, 'i') else @as(u8, 'u'), value.bits },
+    );
+    errdefer context.allocator.free(name);
+    try context.generated_strings.append(context.allocator, name);
+    return name;
+}
+
+fn integerDomainName(domain: semantic_types.IntegerDomain) ?[]const u8 {
+    return switch (domain) {
+        .fixed => null,
         .isize => "isize",
         .usize => "usize",
         .c_char => "c_char",
@@ -696,27 +700,132 @@ pub const DisplayContext = struct {
     registry: ?*const identity.Registry,
 };
 
-pub fn formatDisplay(context: DisplayContext, type_id: semantic_types.TypeId, mode: DisplayMode) Error![]const u8 {
-    var buf: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer buf.deinit(context.types.allocator);
-    try appendDisplay(context, &buf, type_id, mode);
-    return buf.toOwnedSlice(context.types.allocator);
-}
-
-fn appendNominalName(
-    context: DisplayContext,
-    buf: *std.ArrayListUnmanaged(u8),
-    decl_id: identity.DeclId,
-    mode: DisplayMode,
-) Error!void {
+fn nominalDisplay(context: DisplayContext, decl_id: identity.DeclId) Error!type_spelling.Named {
     const registry = context.registry orelse return error.SemanticFailed;
     const decl = registry.decl(decl_id) orelse return error.SemanticFailed;
     const module = registry.module(decl.module) orelse return error.SemanticFailed;
-    if (mode != .display and module.name.len != 0) {
-        try buf.appendSlice(context.types.allocator, module.name);
-        try buf.append(context.types.allocator, '.');
+    return .{
+        .name = decl.name,
+        .module_name = if (module.name.len == 0) null else module.name,
+    };
+}
+
+const SemanticDisplayContext = DisplayContext;
+const SemanticDisplayError = Error;
+
+const SemanticDisplayAdapter = struct {
+    pub const Id = semantic_types.TypeId;
+    pub const Context = SemanticDisplayContext;
+    pub const Error = SemanticDisplayError;
+
+    pub fn view(context: SemanticDisplayContext, scratch: std.mem.Allocator, type_id: Id) SemanticDisplayError!type_spelling.Node(Id) {
+        return switch (node(context.types, type_id).*) {
+            .primitive => |value| .{ .primitive = switch (value) {
+                .void => .void,
+                .c_void => .c_void,
+                .bool => .bool,
+                .rune => .rune,
+                .string => .string,
+                .c_str => .c_str,
+            } },
+            .inferred_integer => .inferred_integer,
+            .inferred_float => .inferred_float,
+            .integer => |value| .{ .integer = .{
+                .bits = value.bits,
+                .signed = value.signed,
+                .name = integerDomainName(value.domain),
+            } },
+            .float => |value| .{ .float = .{
+                .bits = value.bits,
+                .domain = switch (value.domain) {
+                    .fixed => .fixed,
+                    .c_float => .c_float,
+                    .c_double => .c_double,
+                },
+            } },
+            .vector => |value| .{ .vector = .{
+                .lanes = value.len,
+                .element = .{ .item = value.item },
+            } },
+            .mask => |lanes| .{ .mask = lanes },
+            .generic_parameter => |parameter| .{ .generic_parameter = .{
+                .name = parameter.name,
+                .scope = @backingInt(parameter.scope),
+            } },
+            .nominal => |value| .{ .nominal = try nominalDisplay(context, value.decl_id) },
+            .generic_instance => |value| blk: {
+                const decl_id = value.decl_id orelse value.base_decl_id;
+                const show_args = if (value.decl_id == null and value.args.len != 0) type_spelling.ShowGenericArgs.key_only else .never;
+                const args: []type_spelling.Argument(Id) = if (show_args == .key_only)
+                    try scratch.alloc(type_spelling.Argument(Id), value.args.len)
+                else
+                    &.{};
+                if (show_args == .key_only) {
+                    for (value.args, args) |arg, *out| {
+                        out.* = switch (arg) {
+                            .type => |arg_type| .{ .type = arg_type },
+                            .const_usize => |number| .{ .const_usize = number },
+                        };
+                    }
+                }
+                break :blk .{ .generic_instance = .{
+                    .name = try nominalDisplay(context, decl_id),
+                    .args = args,
+                    .show_args = show_args,
+                } };
+            },
+            .optional => |payload| .{ .optional = payload },
+            .array => |value| .{ .array = .{
+                .len = .{ .value = value.len },
+                .item = value.item,
+            } },
+            .tuple => |members| .{ .tuple = members },
+            .dense_array => |item| .{ .dense_array = item },
+            .sparse_array => |item| .{ .sparse_array = item },
+            .slice => |value| .{ .slice = .{
+                .item = value.item,
+                .is_const = value.is_const,
+            } },
+            .result => |value| .{ .result = .{ .ok = value.ok, .err = value.err } },
+            .error_union => |members| .{ .error_union = members },
+            .ref_ => |value| .{ .ref_ = .{ .target = value.target, .is_const = value.is_const } },
+            .owned => |target| .{ .owned = target },
+            .raw => |value| .{ .raw = .{
+                .target = value.target,
+                .is_const = value.is_const,
+                .is_volatile = value.is_volatile,
+            } },
+            .callable => |value| .{ .callable = .{
+                .kind = switch (value.kind) {
+                    .function => .function,
+                    .arrow => .arrow,
+                },
+                .calling_convention = switch (value.calling_convention) {
+                    .cyna => .cyna,
+                    .c => .c,
+                },
+                .params = value.params,
+                .return_type = value.return_type,
+            } },
+        };
     }
-    try buf.appendSlice(context.types.allocator, decl.name);
+};
+
+fn displayDialect(mode: DisplayMode) type_spelling.Dialect {
+    return switch (mode) {
+        .display => .display,
+        .diagnostic => .diagnostic,
+        .key => .key,
+    };
+}
+
+pub fn formatDisplay(context: DisplayContext, type_id: semantic_types.TypeId, mode: DisplayMode) Error![]const u8 {
+    return type_spelling.Formatter(SemanticDisplayAdapter).format(
+        context.types.allocator,
+        context,
+        type_id,
+        displayDialect(mode),
+    );
 }
 
 pub fn appendDisplay(
@@ -725,126 +834,13 @@ pub fn appendDisplay(
     type_id: semantic_types.TypeId,
     mode: DisplayMode,
 ) Error!void {
-    const allocator = context.types.allocator;
-    switch (node(context.types, type_id).*) {
-        .primitive => |primitive_value| try buf.appendSlice(allocator, switch (primitive_value) {
-            .void => "void",
-            .c_void => "c_void",
-            .bool => "bool",
-            .rune => "char",
-            .string => "string",
-            .c_str => "c_str",
-        }),
-        .inferred_integer => try buf.appendSlice(allocator, "int"),
-        .inferred_float => try buf.appendSlice(allocator, "float"),
-        .integer => |integer_value| try buf.appendSlice(allocator, try integerDisplayName(context.types, integer_value)),
-        .vector => |value| {
-            try buf.appendSlice(allocator, "vector<");
-            try appendDisplay(context, buf, value.item, mode);
-            try buf.print(allocator, ", {}>", .{value.len});
-        },
-        .mask => |lanes| try buf.print(allocator, "mask<{}>", .{lanes}),
-        .float => |float_value| try buf.appendSlice(allocator, switch (float_value.domain) {
-            .fixed => if (float_value.bits == 32) "f32" else "f64",
-            .c_float => "c_float",
-            .c_double => "c_double",
-        }),
-        .generic_parameter => |parameter| {
-            if (mode == .key) {
-                // Two declarations can spell the same binder identically, so the
-                // scope keeps their specializations from sharing a generated name.
-                try buf.print(allocator, "{s}@{d}", .{ parameter.name, @backingInt(parameter.scope) });
-            } else {
-                try buf.appendSlice(allocator, parameter.name);
-            }
-        },
-        .nominal => |nominal_value| try appendNominalName(context, buf, nominal_value.decl_id, mode),
-        .generic_instance => |instance| {
-            const decl_id = instance.decl_id orelse instance.base_decl_id;
-            try appendNominalName(context, buf, decl_id, mode);
-            // A resolved specialization already carries its arguments in the
-            // generated declaration name; an unresolved instance does not.
-            if (mode == .key and instance.decl_id == null and instance.args.len != 0) {
-                try buf.append(allocator, '<');
-                for (instance.args, 0..) |arg, i| {
-                    if (i != 0) try buf.appendSlice(allocator, ", ");
-                    switch (arg) {
-                        .type => |arg_type| try appendDisplay(context, buf, arg_type, .key),
-                        .const_usize => |value| try buf.print(allocator, "{d}", .{value}),
-                    }
-                }
-                try buf.append(allocator, '>');
-            }
-        },
-        .optional => |payload| {
-            try buf.append(allocator, '?');
-            try appendDisplay(context, buf, payload, mode);
-        },
-        .array => |array_value| {
-            try buf.print(allocator, "[{d}]", .{array_value.len});
-            try appendDisplay(context, buf, array_value.item, mode);
-        },
-        .tuple => |members| {
-            try buf.append(allocator, '(');
-            for (members, 0..) |member, index| {
-                if (index != 0) try buf.appendSlice(allocator, ", ");
-                try appendDisplay(context, buf, member, mode);
-            }
-            if (members.len == 1) try buf.append(allocator, ',');
-            try buf.append(allocator, ')');
-        },
-        .dense_array => |item| {
-            try buf.appendSlice(allocator, "[:]");
-            try appendDisplay(context, buf, item, mode);
-        },
-        .sparse_array => |item| {
-            try buf.appendSlice(allocator, "[;]");
-            try appendDisplay(context, buf, item, mode);
-        },
-        .slice => |slice_value| {
-            try buf.appendSlice(allocator, if (slice_value.is_const) "[]const " else "[]");
-            try appendDisplay(context, buf, slice_value.item, mode);
-        },
-        .result => |result_type| {
-            try appendDisplay(context, buf, result_type.ok, mode);
-            try buf.append(allocator, '!');
-            try appendDisplay(context, buf, result_type.err, mode);
-        },
-        .error_union => |members| {
-            for (members, 0..) |member, index| {
-                if (index != 0) try buf.appendSlice(allocator, " | ");
-                try appendDisplay(context, buf, member, mode);
-            }
-        },
-        .ref_ => |ref_type| {
-            try buf.appendSlice(allocator, if (ref_type.is_const) "&const " else "&");
-            try appendDisplay(context, buf, ref_type.target, mode);
-        },
-        .owned => |target| {
-            try buf.append(allocator, '^');
-            try appendDisplay(context, buf, target, mode);
-        },
-        .raw => |raw_value| {
-            try buf.append(allocator, '*');
-            if (raw_value.is_const) try buf.appendSlice(allocator, "const ");
-            if (mode != .key and raw_value.is_volatile) try buf.appendSlice(allocator, "volatile ");
-            try appendDisplay(context, buf, raw_value.target, mode);
-        },
-        .callable => |callable_value| {
-            if (callable_value.kind == .function) {
-                if (callable_value.calling_convention == .c) try buf.appendSlice(allocator, "c ");
-                try buf.appendSlice(allocator, "fn(");
-            } else {
-                try buf.append(allocator, '(');
-            }
-            for (callable_value.params, 0..) |param, i| {
-                if (i != 0) try buf.appendSlice(allocator, ", ");
-                try appendDisplay(context, buf, param, mode);
-            }
-            try buf.appendSlice(allocator, ") => ");
-            try appendDisplay(context, buf, callable_value.return_type, mode);
-        },
-    }
+    return type_spelling.Formatter(SemanticDisplayAdapter).append(
+        context.types.allocator,
+        buf,
+        context,
+        type_id,
+        displayDialect(mode),
+    );
 }
 
 /// Alias bindings are owned by the semantic session; lookup and deduplication
@@ -2121,7 +2117,10 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
             else
                 try primitive(typeContext(context), .void);
             const signature = try formatArrowCallableTypeSignature(displayContext(context), params, return_type);
-            try context.output.generated_strings.append(allocator, signature);
+            context.output.generated_strings.append(allocator, signature) catch |err| {
+                allocator.free(signature);
+                return err;
+            };
             return callable(typeContext(context), .arrow, .cyna, params, return_type);
         }
 

@@ -169,7 +169,7 @@ test "LLVM marks single-call-site internal functions alwaysinline" {
         \\}
     ;
 
-    const text = try lowerLlvmText(std.testing.allocator, "llvm_single_call_inline.cy", source);
+    const text = try backend_support.test_exec.emitLlvmSourceWithOptions(std.testing.allocator, "llvm_single_call_inline.cy", source, null, .{ .optimized = true });
     defer std.testing.allocator.free(text);
 
     var saw_once = false;
@@ -607,6 +607,203 @@ test "LLVM float inequality includes NaN" {
     try std.testing.expect(std.mem.indexOf(u8, text, "fcmp une float") != null);
 }
 
+test "LLVM attaches source locations to calls, generated calls and branches" {
+    const source =
+        \\enum Fault { bad; }
+        \\fn answer(): i32!Fault { throw Fault.bad; }
+        \\fn main(): i32 {
+        \\    const value = answer() catch (code) { yield 42; };
+        \\    if value > 0 { return value; }
+        \\    return 0;
+        \\}
+    ;
+    const text = try lowerLlvmText(std.testing.allocator, "caller.cy", source);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "!DISubprogram(name: \"answer\", linkageName: \"cyna_fn_") != null);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var in_main = false;
+    var saw_call = false;
+    var saw_trace = false;
+    var saw_branch = false;
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, "define ")) in_main = std.mem.indexOf(u8, line, "@main(") != null;
+        if (std.mem.eql(u8, line, "}")) in_main = false;
+        if (!in_main) continue;
+        const branch = std.mem.startsWith(u8, line, "  br ");
+        if (!branch and std.mem.indexOf(u8, line, "call ") == null) continue;
+        const marker = std.mem.indexOf(u8, line, ", !dbg ") orelse return error.MissingLocation;
+        const id = line[marker + ", !dbg ".len ..];
+        if (std.mem.indexOf(u8, line, "_answer(") != null) {
+            const expected = try std.fmt.allocPrint(std.testing.allocator, "{s} = !DILocation(line: 4, column: 11,", .{id});
+            defer std.testing.allocator.free(expected);
+            try std.testing.expect(std.mem.indexOf(u8, text, expected) != null);
+            saw_call = true;
+        }
+        if (std.mem.indexOf(u8, line, "@cyna_trace_new(") != null) saw_trace = true;
+        if (branch) saw_branch = true;
+    }
+    try std.testing.expect(saw_call and saw_trace and saw_branch);
+}
+
+test "LLVM describes named scalar stack slots and lexical scopes" {
+    const source =
+        \\fn compute(seed: i32, enabled: bool): i32 {
+        \\    var total: i32 = seed;
+        \\    if enabled {
+        \\        const delta: i32 = 8;
+        \\        total = total + delta;
+        \\    }
+        \\    return total;
+        \\}
+        \\fn main(): i32 { return compute(34, true); }
+    ;
+    const text = try lowerLlvmText(std.testing.allocator, "scalar.cy", source);
+    defer std.testing.allocator.free(text);
+    for ([_][]const u8{
+        "!DILocalVariable(name: \"seed\", arg: 1,",
+        "!DILocalVariable(name: \"enabled\", arg: 2,",
+        "!DILocalVariable(name: \"total\", scope:",
+        "!DILocalVariable(name: \"delta\", scope:",
+        "!DIBasicType(name: \"i32\", size: 32, encoding: DW_ATE_signed)",
+        "!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)",
+    }) |needle| try std.testing.expect(std.mem.indexOf(u8, text, needle) != null);
+    try std.testing.expectEqual(0, std.mem.count(u8, text, "#dbg_declare(ptr %v"));
+    try std.testing.expectEqual(4, std.mem.count(u8, text, "#dbg_value(ptr %v"));
+    try std.testing.expectEqual(2, std.mem.count(u8, text, "distinct !DILexicalBlock("));
+}
+
+test "LLVM describes composite debug types from the shared model" {
+    const source =
+        \\enum Fault { bad; }
+        \\enum Color: u8 { red = 0, green = 1, blue = 2, }
+        \\struct Point { x: i32; y: i64; }
+        \\packed struct Header { kind: u8; mode: u16; }
+        \\union Value { amount: i32; }
+        \\fn parse(flag: bool): i32 ! Fault {
+        \\    if flag { return 36; }
+        \\    throw Fault.bad;
+        \\}
+        \\fn inspect(seed: i32): i32 {
+        \\    const point: Point = Point { x: seed, y: 41 };
+        \\    const header: Header = Header { kind: 7, mode: 513 };
+        \\    const color: Color = Color.green;
+        \\    const value: Value = .amount(9);
+        \\    const maybe: ?i32 = seed;
+        \\    const text: string = "cyna";
+        \\    const fixed: [3]i32 = [1, 2, 3];
+        \\    const view: []const i32 = fixed[..];
+        \\    var dense: [:]i32 = [4, 5];
+        \\    var sparse: [;]i32 = [; 4]i32;
+        \\    sparse[1] = 6;
+        \\    const parsed = parse(seed > 0) catch (code) { yield 0; };
+        \\    return parsed + total_value(point.x, header.kind, color, value, maybe, text, view, dense, sparse);
+        \\}
+        \\fn total_value(a: i32, b: u8, c: Color, d: Value, e: ?i32, f: string, g: []const i32, h: [:]i32, i: [;]i32): i32 {
+        \\    return a + b as i32;
+        \\}
+        \\fn main(): i32 { return inspect(5); }
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "debug_composites.cy", source);
+    defer std.testing.allocator.free(text);
+
+    for ([_][]const u8{
+        "name: \"Point\"",
+        "name: \"Header\"",
+        "name: \"Color\"",
+        "name: \"Value\"",
+        "name: \"?i32\"",
+        "name: \"i32!Fault\", size: 256, align: 64",
+        "name: \"string\"",
+        "name: \"[]i32\"",
+        "name: \"[:]i32\"",
+        "name: \"[;]i32\"",
+        "DW_TAG_array_type",
+        "DISubrange(count: 3)",
+        "DW_TAG_enumeration_type",
+        "DIEnumerator(name: \"green\", value: 1, isUnsigned: true)",
+        "flags: DIFlagBitField",
+        "name: \"parse\"",
+    }) |needle| try std.testing.expect(std.mem.indexOf(u8, text, needle) != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "#dbg_value(ptr %v") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "__trace") == null);
+}
+
+test "LLVM result debug types share layout and hide trace storage" {
+    const source =
+        \\enum Narrow: u8 {
+        \\    bad,
+        \\}
+        \\fn probe(flag: bool): void ! Narrow {
+        \\    if flag { return; }
+        \\    throw Narrow.bad;
+        \\}
+        \\fn main(): void {
+        \\    probe(false) catch (code) { return; };
+        \\}
+    ;
+
+    const text = try lowerLlvmText(std.testing.allocator, "debug_result_layout.cy", source);
+    defer std.testing.allocator.free(text);
+
+    const marker = "name: \"void!Narrow\", size: 192, align: 64";
+    const type_start = std.mem.indexOf(u8, text, marker) orelse return error.TestUnexpectedResult;
+    const type_line_end = std.mem.indexOfScalarPos(u8, text, type_start, '\n') orelse text.len;
+    const type_line = text[type_start..type_line_end];
+    const elements_marker = "elements: !";
+    const elements_at = std.mem.indexOf(u8, type_line, elements_marker) orelse return error.TestUnexpectedResult;
+    const list_id_start = elements_at + elements_marker.len;
+    var list_id_end = list_id_start;
+    while (list_id_end < type_line.len and std.ascii.isDigit(type_line[list_id_end])) : (list_id_end += 1) {}
+    const list_prefix = try std.fmt.allocPrint(std.testing.allocator, "!{s} = !{{", .{
+        type_line[list_id_start..list_id_end],
+    });
+    defer std.testing.allocator.free(list_prefix);
+    const list_start = std.mem.indexOf(u8, text, list_prefix) orelse return error.TestUnexpectedResult;
+    const next_composite = std.mem.indexOfPos(u8, text, list_start, "distinct !DICompositeType");
+    const err_pos = std.mem.indexOfPos(u8, text, list_start, "name: \"err\"") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(next_composite == null or err_pos < next_composite.?);
+    const err_line_end = std.mem.indexOfScalarPos(u8, text, err_pos, '\n') orelse text.len;
+    try std.testing.expect(std.mem.indexOf(u8, text[err_pos..err_line_end], "offset: 8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "__trace") == null);
+}
+
+test "LLVM describes vector and mask debug types" {
+    const source =
+        \\import std.simd;
+        \\fn inspect(seed: i32): i32 {
+        \\    const ints: [4]i32 = [seed, seed + 1, seed + 2, seed + 3];
+        \\    const lanes: vector<i32, 4> = simd.from_array(ints);
+        \\    const positive: mask<4> = lanes > simd.splat(0);
+        \\    const floats: vector<f32, 4> = simd.splat(1.5);
+        \\    const bytes: vector<u8, 16> = simd.splat(7);
+        \\    const tail: mask<16> = simd.tail_mask<16>(3);
+        \\    return seed;
+        \\}
+        \\fn main(): i32 { return inspect(5); }
+    ;
+    const text = try lowerLlvmText(std.testing.allocator, "debug_simd.cy", source);
+    defer std.testing.allocator.free(text);
+    for ([_][]const u8{
+        "flags: DIFlagVector",
+        "DISubrange(count: 4)",
+        "DISubrange(count: 16)",
+        "name: \"mask<4>\"",
+        "name: \"mask<16>\"",
+        "name: \"lane0\"",
+        "name: \"lane15\"",
+        "size: 1, offset: 3, flags: DIFlagBitField",
+        "size: 1, offset: 15, flags: DIFlagBitField",
+        "DILocalVariable(name: \"lanes\"",
+        "DILocalVariable(name: \"positive\"",
+        "DILocalVariable(name: \"floats\"",
+        "DILocalVariable(name: \"bytes\"",
+        "DILocalVariable(name: \"tail\"",
+        "!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)",
+    }) |needle| try std.testing.expect(std.mem.indexOf(u8, text, needle) != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "name: \"resolving\"") == null);
+}
+
 test "LLVM emits debug metadata for function source locations" {
     const source =
         \\fn main(): i32 {
@@ -624,6 +821,30 @@ test "LLVM emits debug metadata for function source locations" {
     try std.testing.expect(std.mem.indexOf(u8, text, "define i32 @main() nounwind !dbg !") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "ret i32 42, !dbg !") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "call void asm sideeffect \"\", \"\"()") == null);
+}
+
+test "LLVM emits optimized debug variables with declare records" {
+    const source =
+        \\fn compute(seed: i32): i32 {
+        \\    var total: i32 = seed;
+        \\    total = total + 7;
+        \\    return total;
+        \\}
+        \\fn main(): i32 {
+        \\    return compute(41);
+        \\}
+    ;
+
+    const text = try backend_support.test_exec.emitLlvmSourceWithOptions(std.testing.allocator, "llvm_optimized_debug_info.cy", source, null, .{
+        .optimized = true,
+        .debug_info = true,
+    });
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "isOptimized: true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "DILocalVariable(name: \"total\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "#dbg_declare") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "DW_OP_deref") == null);
 }
 
 test "LLVM uses ABI symbol names for extern and export C functions" {

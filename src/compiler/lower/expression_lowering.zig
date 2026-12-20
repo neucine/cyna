@@ -98,7 +98,7 @@ pub fn lower(self: anytype, expr: *sir.Expr) errors.Error!lir.ValueId {
             if (metadata.consumption.transfer != .move) return error.InvalidIdentity;
             const local = try self.getLocal(name);
             try @TypeOf(self.*).recordOwnershipTrace(self, "handoff {s}: source cleanup suppressed", .{name});
-            self.markCleanupInactive(local);
+            try self.markCleanupInactive(local);
             break :blk try self.emit(.{ .load = local.ptr_value }, local.ty);
         },
         .take_index_local => |take_index| blk: {
@@ -135,7 +135,7 @@ pub fn lower(self: anytype, expr: *sir.Expr) errors.Error!lir.ValueId {
         .leak_owned_local => |name| blk: {
             const local = try self.getLocal(name);
             try @TypeOf(self.*).recordOwnershipTrace(self, "leak {s}: source cleanup suppressed", .{name});
-            self.markCleanupInactive(local);
+            try self.markCleanupInactive(local);
             const value = try self.emit(.{ .load = local.ptr_value }, local.ty);
             const ptr_ty = try self.mb.appendType(.{ .pointer = local.ty });
             break :blk try self.emit(.{ .heap_alloc = value }, ptr_ty);

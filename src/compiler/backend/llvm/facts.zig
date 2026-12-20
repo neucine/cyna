@@ -16,6 +16,7 @@ pub fn dumpFacts(
     writer: anytype,
     module: lir.Module,
     target_cpu: ?[]const u8,
+    optimized: bool,
 ) Error!void {
     var reachability = try backend_support.analyzeReachability(allocator, module);
     defer reachability.deinit(allocator);
@@ -40,7 +41,7 @@ pub fn dumpFacts(
         }
     }
 
-    var single_call_names = try emitter.collectSingleCallSiteNames(allocator, module, reachability);
+    var single_call_names = try emitter.collectSingleCallSiteNames(allocator, module, reachability, optimized);
     defer single_call_names.deinit(allocator);
 
     // A call into an extern body is the point where Cyna stops promising what

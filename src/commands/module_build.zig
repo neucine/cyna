@@ -331,6 +331,8 @@ fn compileModule(context: *ModuleWorkerContext, module_index: usize) ModuleResul
         .emit_all_functions = true,
         .partitioned = true,
         .loop_vectorize = context.target.vectorize,
+        .optimized = context.target.opt != .debug,
+        .debug_info = context.target.debugInfoEnabled(),
         .target_cpu = target_cpu,
         .coff_comdat = if (context.target.target) |target_name|
             std.mem.indexOf(u8, target_name, "windows") != null or

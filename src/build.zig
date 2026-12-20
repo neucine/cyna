@@ -5,3 +5,4 @@ pub const ir_cache = @import("build/ir_cache.zig");
 pub const modules = @import("build/modules.zig");
 pub const module_cache = @import("build/module_cache.zig");
 pub const build_cache = @import("build/build_cache.zig");
+pub const debug_manifest = @import("build/debug_manifest.zig");

@@ -6,6 +6,8 @@ pub const TypeId = u32;
 pub const ValueId = u32;
 pub const BlockId = u32;
 pub const LocalId = u32;
+pub const LocationId = enum(u32) { artificial = 0, _ };
+pub const SourceLocation = struct { line: u32, column: u32, scope: ?LocalId = null };
 pub const Reduction = enum { any, all, add, wrap_add, min, max, bit_and, bit_or, bit_xor };
 
 pub const VectorMath = struct {
@@ -32,6 +34,7 @@ pub const VerifyError = error{
     InvalidGlobalType,
     InvalidFunctionType,
     InvalidFunctionStructure,
+    InvalidSourceLocation,
     InvalidBlockTarget,
     UnterminatedBlock,
     InvalidValueDefinition,
@@ -40,7 +43,18 @@ pub const VerifyError = error{
     InvalidInlineAsm,
 } || std.mem.Allocator.Error;
 
+pub const SourceMap = struct {
+    paths: std.StringHashMapUnmanaged([]const u8) = .empty,
+
+    pub fn deinit(self: *SourceMap, allocator: std.mem.Allocator) void {
+        var paths = self.paths.valueIterator();
+        while (paths.next()) |path| allocator.free(path.*);
+        self.paths.deinit(allocator);
+    }
+};
+
 pub const Module = struct {
+    sources: SourceMap = .{},
     types: []const TypeDecl,
     globals: []const Global,
     functions: []const Function,
@@ -48,6 +62,8 @@ pub const Module = struct {
     target_abi: target_info.AbiLayout = target_info.abiLayout(null),
 
     pub fn deinit(self: Module, allocator: std.mem.Allocator) void {
+        var sources = self.sources;
+        sources.deinit(allocator);
         for (self.types) |ty| ty.deinit(allocator);
         allocator.free(self.types);
         for (self.globals) |global| global.deinit(allocator);
@@ -135,6 +151,18 @@ pub const Module = struct {
             if (!self.hasType(local.ty)) return error.InvalidFunctionType;
         }
 
+        if (function.debug_source_path) |path| {
+            const expected = self.sources.paths.get(function.module_name) orelse return error.InvalidSourceLocation;
+            if (path.len == 0 or !std.mem.eql(u8, path, expected)) return error.InvalidSourceLocation;
+        } else if (function.locations.len != 0) return error.InvalidSourceLocation;
+        for (function.locations, 1..) |location, position| {
+            if (location.line == 0 or location.column == 0) return error.InvalidSourceLocation;
+            if (location.scope) |scope| {
+                if (scope >= function.locals.len) return error.InvalidSourceLocation;
+                const owner = function.locals[scope].debug orelse return error.InvalidSourceLocation;
+                if (owner.argument != 0 or @backingInt(owner.declaration) >= position) return error.InvalidSourceLocation;
+            }
+        }
         if (function.is_extern) {
             if (function.blocks.len != 0) return error.InvalidFunctionStructure;
             return;
@@ -152,6 +180,8 @@ pub const Module = struct {
         const value_types = try allocator.alloc(?TypeId, value_count);
         defer allocator.free(value_types);
         @memset(value_types, null);
+        const stack_slots = try allocator.alloc(bool, if (function.debug_source_path != null and function.locals.len != 0) value_count else 0);
+        defer allocator.free(stack_slots);
 
         for (function.blocks) |block| {
             for (block.instructions) |inst| {
@@ -163,16 +193,36 @@ pub const Module = struct {
                     return error.InvalidValueDefinition;
                 }
                 value_types[id] = ty;
+                if (stack_slots.len != 0) stack_slots[id] = inst.data == .stack_alloc;
             }
         }
         for (value_types) |ty| {
             if (ty == null) return error.InvalidValueDefinition;
         }
+        for (function.locals) |local| {
+            const binding = local.debug orelse continue;
+            if (binding.address >= stack_slots.len or !stack_slots[binding.address] or
+                value_types[binding.address] != local.ty) return error.InvalidSourceLocation;
+            if (binding.argument == 0) {
+                if (binding.declaration == .artificial or @backingInt(binding.declaration) > function.locations.len)
+                    return error.InvalidSourceLocation;
+            } else if (binding.argument > function.params.len or binding.declaration != .artificial or
+                function.params[binding.argument - 1].ty != local.ty) return error.InvalidSourceLocation;
+        }
+        for (function.debug_availability) |event| {
+            if (event.block >= function.blocks.len) return error.InvalidSourceLocation;
+            if (event.local >= function.locals.len) return error.InvalidSourceLocation;
+            if (function.locals[event.local].debug == null) return error.InvalidSourceLocation;
+            if (event.after_instruction > function.blocks[event.block].instructions.len) return error.InvalidSourceLocation;
+            if (@backingInt(event.location) > function.locations.len) return error.InvalidSourceLocation;
+        }
 
         for (function.blocks) |block| {
             for (block.instructions) |inst| {
+                if (@backingInt(inst.location) > function.locations.len) return error.InvalidSourceLocation;
                 try self.verifyInst(function, value_types, inst);
             }
+            if (@backingInt(block.terminator_location) > function.locations.len) return error.InvalidSourceLocation;
             try self.verifyTerminator(function, value_types, block.terminator);
         }
     }
@@ -678,8 +728,12 @@ pub const TypeDecl = union(enum) {
 
     pub fn deinit(self: TypeDecl, allocator: std.mem.Allocator) void {
         switch (self) {
+            .int => |int_ty| if (int_ty.debug_cases.len != 0) allocator.free(int_ty.debug_cases),
             .@"struct" => |struct_ty| allocator.free(struct_ty.fields),
-            .@"union" => |union_ty| allocator.free(union_ty.payloads),
+            .@"union" => |union_ty| {
+                allocator.free(union_ty.payloads);
+                if (union_ty.case_names.len != 0) allocator.free(union_ty.case_names);
+            },
             else => {},
         }
     }
@@ -712,6 +766,13 @@ pub fn typeHasPlainCopy(module: Module, ty: TypeId) bool {
 pub const IntType = struct {
     bits: u16,
     signed: bool,
+    debug_name: ?[]const u8 = null,
+    debug_cases: []const EnumCase = &.{},
+};
+
+pub const EnumCase = struct {
+    name: []const u8,
+    value: i64,
 };
 
 pub const FloatType = struct {
@@ -766,6 +827,7 @@ pub const UnionType = struct {
     // Nominal declaration identity; storage belongs to Module.generated_names or SIR.
     qualified_name: ?[]const u8 = null,
     payloads: []const ?TypeId,
+    case_names: []const []const u8 = &.{},
 };
 
 pub const Function = struct {
@@ -784,8 +846,11 @@ pub const Function = struct {
     blocks: []const BasicBlock,
     entry: BlockId,
     debug_source_path: ?[]const u8 = null,
+    debug_name: ?[]const u8 = null,
     debug_line: u32 = 0,
     debug_column: u32 = 0,
+    locations: []const SourceLocation = &.{},
+    debug_availability: []const DebugAvailability = &.{},
 
     pub fn deinit(self: Function, allocator: std.mem.Allocator) void {
         allocator.free(self.params);
@@ -794,7 +859,15 @@ pub const Function = struct {
         allocator.free(self.ownership_trace);
         for (self.blocks) |block| block.deinit(allocator);
         allocator.free(self.blocks);
-        if (self.debug_source_path) |path| allocator.free(path);
+        allocator.free(self.locations);
+        allocator.free(self.debug_availability);
+    }
+
+    fn dumpLocation(self: Function, writer: anytype, id: LocationId) !void {
+        if (self.locations.len == 0) return;
+        if (id == .artificial) return writer.writeAll(" ; artificial");
+        const location = self.locations[@backingInt(id) - 1];
+        try writer.print(" ; {s}:{}:{}", .{ self.debug_source_path.?, location.line, location.column });
     }
 
     pub fn dump(self: Function, writer: anytype, module: Module) !void {
@@ -826,19 +899,43 @@ pub const Function = struct {
             }
         }
 
+        if (self.debug_availability.len != 0) {
+            try writer.writeAll("debug availability:\n");
+            for (self.debug_availability) |event| {
+                try writer.print("  local#{} {s} after {} instructions in ", .{
+                    event.local,
+                    if (event.available) "available" else "unavailable",
+                    event.after_instruction,
+                });
+                try dumpAvailabilityBlock(writer, self, event.block);
+                try self.dumpLocation(writer, event.location);
+                try writer.writeByte('\n');
+            }
+        }
+
         for (self.blocks) |block| {
             try writer.print("{s}:\n", .{block.name});
             for (block.instructions) |inst| {
                 try writer.writeAll("  ");
                 try inst.dump(writer, module);
+                try self.dumpLocation(writer, inst.location);
                 try writer.writeByte('\n');
             }
             try writer.writeAll("  ");
             try block.terminator.dump(writer);
+            try self.dumpLocation(writer, block.terminator_location);
             try writer.writeByte('\n');
         }
     }
 };
+
+fn dumpAvailabilityBlock(writer: anytype, function: Function, block: BlockId) !void {
+    if (block < function.blocks.len) {
+        try writer.writeAll(function.blocks[block].name);
+    } else {
+        try writer.print("bb{}", .{block});
+    }
+}
 
 pub const Param = struct {
     name: []const u8,
@@ -851,6 +948,23 @@ pub const Param = struct {
 pub const Local = struct {
     name: []const u8,
     ty: TypeId,
+    debug: ?DebugBinding = null,
+};
+
+pub const DebugBinding = struct {
+    line: u32,
+    binding: identity.BindingId,
+    address: ValueId,
+    declaration: LocationId,
+    argument: u32 = 0,
+};
+
+pub const DebugAvailability = struct {
+    block: BlockId,
+    after_instruction: u32,
+    local: LocalId,
+    available: bool,
+    location: LocationId = .artificial,
 };
 
 pub const OwnershipTraceLine = struct {
@@ -858,6 +972,7 @@ pub const OwnershipTraceLine = struct {
 };
 
 pub const BasicBlock = struct {
+    terminator_location: LocationId = .artificial,
     name: []const u8,
     instructions: []Inst,
     terminator: Terminator,
@@ -882,6 +997,7 @@ pub const CatchExit = struct {
 };
 
 pub const Inst = struct {
+    location: LocationId = .artificial,
     id: ?ValueId,
     ty: ?TypeId,
     data: InstData,

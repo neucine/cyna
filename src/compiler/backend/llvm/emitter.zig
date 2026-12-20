@@ -8,10 +8,13 @@ const global_emission = @import("global_emission.zig");
 const runtime_symbols = @import("../../../runtime/symbols.zig");
 const llvm_support = @import("support.zig");
 const lir = @import("../../lower/lir.zig");
+const debug_model = @import("../../debug.zig");
 
 pub const Error = common.Error || lir.VerifyError;
 
 pub const EmitOptions = struct {
+    optimized: bool = false,
+    debug_info: ?bool = null,
     emit_all_functions: bool = false,
     partitioned: bool = false,
     coff_comdat: bool = false,
@@ -38,7 +41,6 @@ const DebugMetadata = struct {
         location_id: u32 = 0,
         file_id: u32 = 0,
         line: u32 = 0,
-        column: u32 = 0,
     };
 
     files: []FileEntry = &.{},
@@ -46,9 +48,16 @@ const DebugMetadata = struct {
     compile_unit_id: u32 = 0,
     compile_unit_file_id: u32 = 0,
     subroutine_type_id: u32 = 0,
+    model: ?debug_model.Model = null,
+    type_base_id: u32 = 0,
+    extra_base_id: u32 = 0,
     enabled: bool = false,
 
     fn deinit(self: DebugMetadata, allocator: std.mem.Allocator) void {
+        if (self.model) |model_value| {
+            var model = model_value;
+            model.deinit();
+        }
         allocator.free(self.files);
         allocator.free(self.functions);
     }
@@ -74,7 +83,8 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
         try backend_support.analyzeReachability(allocator, module);
     defer reachability.deinit(allocator);
 
-    const debug_metadata = try collectDebugMetadata(allocator, module, reachability);
+    const debug_info = options.debug_info orelse !options.optimized;
+    const debug_metadata = try collectDebugMetadata(allocator, module, reachability, debug_info);
     defer debug_metadata.deinit(allocator);
 
     var next_metadata_id: u32 = if (debug_metadata.enabled) debug_metadata.subroutine_type_id + 1 else 1;
@@ -157,7 +167,7 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
     }
     var emitted_external_names: std.StringHashMapUnmanaged(void) = .empty;
     defer emitted_external_names.deinit(allocator);
-    var force_inline_names = try collectSingleCallSiteNames(allocator, module, reachability);
+    var force_inline_names = try collectSingleCallSiteNames(allocator, module, reachability, options.optimized);
     defer force_inline_names.deinit(allocator);
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i)) continue;
@@ -178,6 +188,8 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
             .{
                 .subprogram_id = debug_metadata.functions[i].subprogram_id,
                 .location_id = debug_metadata.functions[i].location_id,
+                .variables = debug_info,
+                .optimized = options.optimized,
             },
             options.loop_vectorize,
             options.target_cpu,
@@ -195,7 +207,7 @@ pub fn emitModuleWithOptions(allocator: std.mem.Allocator, module: lir.Module, o
 
     if (debug_metadata.enabled) {
         try writer.writeByte('\n');
-        try emitDebugMetadata(allocator, writer, module, debug_metadata);
+        try emitDebugMetadata(allocator, writer, module, debug_metadata, options.optimized, debug_info);
     }
 
     out = out_writer.toArrayList();
@@ -210,7 +222,9 @@ pub fn collectSingleCallSiteNames(
     allocator: std.mem.Allocator,
     module: lir.Module,
     reachability: backend_support.Reachability,
+    optimized: bool,
 ) !std.StringHashMapUnmanaged(void) {
+    if (!optimized) return .empty;
     var counts: std.StringHashMapUnmanaged(u32) = .empty;
     defer counts.deinit(allocator);
     for (module.functions, 0..) |function, i| {
@@ -256,27 +270,22 @@ fn functionCallsName(function: lir.Function, name: []const u8) bool {
     return false;
 }
 
-fn collectDebugMetadata(allocator: std.mem.Allocator, module: lir.Module, reachability: backend_support.Reachability) Error!DebugMetadata {
+fn collectDebugMetadata(allocator: std.mem.Allocator, module: lir.Module, reachability: backend_support.Reachability, debug_info: bool) Error!DebugMetadata {
     var out: DebugMetadata = .{};
     out.functions = try allocator.alloc(DebugMetadata.FunctionEntry, module.functions.len);
     @memset(out.functions, .{});
     errdefer allocator.free(out.functions);
 
     var files = std.ArrayListUnmanaged(DebugMetadata.FileEntry).empty;
-    defer if (!out.enabled) files.deinit(allocator);
+    defer files.deinit(allocator);
 
     var next_id: u32 = 4;
     var first_file_id: u32 = 0;
     for (module.functions, 0..) |function, i| {
         if (!reachability.functionIsReachable(i)) continue;
         const path = function.debug_source_path orelse continue;
-        // LLVM requires every inlinable call inside a function with debug info
-        // to carry a location. Until the emitter attaches locations to all
-        // generated calls, keep function-level debug info only for functions
-        // whose instruction stream is known not to emit calls.
-        if (functionMayEmitCall(function)) continue;
+        if (function.is_extern) continue;
         const line = if (function.debug_line == 0) @as(u32, 1) else function.debug_line;
-        const column = if (function.debug_column == 0) @as(u32, 1) else function.debug_column;
 
         var file_id: ?u32 = null;
         for (files.items) |entry| {
@@ -297,15 +306,27 @@ fn collectDebugMetadata(allocator: std.mem.Allocator, module: lir.Module, reacha
             .location_id = next_id + 1,
             .file_id = file_id.?,
             .line = line,
-            .column = column,
         };
-        next_id += 2;
+        next_id += 2 + @as(u32, @intCast(function.locations.len));
+        next_id += @intCast(function.locals.len * function_emission.BindingMetadata.count);
         out.enabled = true;
     }
 
     if (!out.enabled) {
         out.files = &.{};
         return out;
+    }
+
+    if (debug_info) {
+        var model = try debug_model.build(allocator, module);
+        errdefer model.deinit();
+        var extra_count: u32 = 0;
+        for (model.types) |ty| extra_count += debug_model.extraMetadataCount(ty);
+        out.type_base_id = next_id;
+        next_id += @intCast(model.types.len);
+        out.extra_base_id = next_id;
+        next_id += extra_count;
+        out.model = model;
     }
 
     out.files = try files.toOwnedSlice(allocator);
@@ -315,78 +336,18 @@ fn collectDebugMetadata(allocator: std.mem.Allocator, module: lir.Module, reacha
     return out;
 }
 
-fn functionMayEmitCall(function: lir.Function) bool {
-    for (function.blocks) |block| {
-        for (block.instructions) |inst| {
-            if (instructionMayEmitCall(inst.data)) return true;
-        }
-    }
-    return false;
-}
-
-fn instructionMayEmitCall(data: lir.InstData) bool {
-    return switch (data) {
-        .const_int,
-        .const_float,
-        .const_bool,
-        .param_ref,
-        .type_desc,
-        .global_addr,
-        .const_string,
-        .const_c_str,
-        .stack_alloc,
-        .field_ptr,
-        .index_ptr,
-        .union_payload_ptr,
-        .load,
-        .volatile_load,
-        .store,
-        .volatile_store,
-        .int_binop,
-        .int_cmp,
-        .int_to_int,
-        .int_to_ptr,
-        .ptr_to_int,
-        .bitcast,
-        .packed_to_int,
-        .int_to_packed,
-        .int_to_float,
-        .float_to_int,
-        .float_to_float,
-        .float_binop,
-        .float_cmp,
-        .string_len,
-        .extract_tag,
-        .extract_raw_tag,
-        .set_tag,
-        .extract_payload,
-        .extract_result,
-        .extract_field,
-        .extract_slice_ptr,
-        .extract_slice_len,
-        .make_array,
-        .zero_value,
-        .make_slice,
-        .make_some,
-        .make_none,
-        .make_struct,
-        .make_union,
-        .make_result,
-        => false,
-        else => true,
-    };
-}
-
 fn emitDebugMetadata(
     allocator: std.mem.Allocator,
     writer: anytype,
     module: lir.Module,
     debug: DebugMetadata,
+    optimized: bool,
+    debug_info: bool,
 ) Error!void {
     try writer.writeAll("!llvm.dbg.cu = !{!0}\n");
     try writer.writeAll("!llvm.module.flags = !{!1, !2}\n");
     try writer.writeAll("!llvm.ident = !{!3}\n");
-    try writer.print("!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !{}, producer: \"cyna\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n", .{debug.compile_unit_file_id});
+    try writer.print("!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !{}, producer: \"cyna\", isOptimized: {}, runtimeVersion: 0, emissionKind: FullDebug)\n", .{ debug.compile_unit_file_id, optimized });
     try writer.writeAll("!1 = !{i32 7, !\"Dwarf Version\", i32 4}\n");
     try writer.writeAll("!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n");
     try writer.writeAll("!3 = !{!\"cyna\"}\n");
@@ -406,10 +367,18 @@ fn emitDebugMetadata(
     }
 
     try writer.print("!{} = !DISubroutineType(types: !{{}})\n", .{debug.subroutine_type_id});
+    if (debug_info) {
+        if (debug.model) |model| {
+            var extra_cursor: u32 = 0;
+            for (model.types, 0..) |ty, index| {
+                try emitDebugType(allocator, writer, debug, ty, debug.type_base_id + @as(u32, @intCast(index)), &extra_cursor);
+            }
+        }
+    }
     for (module.functions, debug.functions) |function, function_debug| {
         if (function_debug.subprogram_id == 0) continue;
         const linkage_name = function.abi_name orelse function.name;
-        const escaped_name = try llvm_support.escapeBytes(allocator, function.name);
+        const escaped_name = try llvm_support.escapeBytes(allocator, function.debug_name orelse function.name);
         defer allocator.free(escaped_name);
         const escaped_linkage = try llvm_support.escapeBytes(allocator, linkage_name);
         defer allocator.free(escaped_linkage);
@@ -426,13 +395,229 @@ fn emitDebugMetadata(
                 function_debug.line,
             },
         );
-        try writer.print("!{} = !DILocation(line: {}, column: {}, scope: !{})\n", .{
-            function_debug.location_id,
-            function_debug.line,
-            function_debug.column,
-            function_debug.subprogram_id,
-        });
+        try writer.print("!{} = !DILocation(line: 0, scope: !{})\n", .{ function_debug.location_id, function_debug.subprogram_id });
+        if (debug_info) for (function.locals, 0..) |local, index| {
+            const binding = local.debug orelse continue;
+            const ids = function_emission.BindingMetadata.init(function, function_debug.location_id, index);
+            var declaration: lir.SourceLocation = if (binding.argument != 0)
+                .{ .line = function_debug.line, .column = 1 }
+            else
+                function.locations[@backingInt(binding.declaration) - 1];
+            if (binding.line != 0) {
+                declaration.line = binding.line;
+                declaration.column = 0;
+            }
+            const parent = if (declaration.scope) |scope|
+                function_emission.BindingMetadata.init(function, function_debug.location_id, scope).scope
+            else
+                function_debug.subprogram_id;
+            const scope_id = if (binding.argument == 0) ids.scope else parent;
+            if (binding.argument == 0) try writer.print("!{} = distinct !DILexicalBlock(scope: !{}, file: !{}, line: {}, column: {})\n", .{ ids.scope, parent, function_debug.file_id, declaration.line, declaration.column });
+            const model = debug.model orelse return error.BackendInvariantViolation;
+            const type_node_id = debug.type_base_id + model.forLir(local.ty);
+            const name = try llvm_support.escapeBytes(allocator, local.name);
+            defer allocator.free(name);
+            try writer.print("!{} = distinct !DILocalVariable(name: \"{s}\", ", .{ ids.variable, name });
+            if (binding.argument != 0) try writer.print("arg: {}, ", .{binding.argument});
+            try writer.print("scope: !{}, file: !{}, line: {}, type: !{})\n", .{ scope_id, function_debug.file_id, declaration.line, type_node_id });
+            try writer.print("!{} = !DILocation(line: {}, column: {}, scope: !{})\n", .{ ids.location, declaration.line, declaration.column, scope_id });
+        };
+        for (function.locations, 1..) |location, index| {
+            try writer.print("!{} = !DILocation(line: {}, column: {}, scope: !{})\n", .{
+                function_debug.location_id + index,
+                location.line,
+                location.column,
+                if (debug_info and location.scope != null)
+                    function_emission.BindingMetadata.init(function, function_debug.location_id, location.scope.?).scope
+                else
+                    function_debug.subprogram_id,
+            });
+        }
     }
+}
+
+fn emitDebugType(
+    allocator: std.mem.Allocator,
+    writer: anytype,
+    debug: DebugMetadata,
+    ty: debug_model.Type,
+    node_id: u32,
+    extra_cursor: *u32,
+) Error!void {
+    switch (ty) {
+        .void => try writer.print("!{} = !DIBasicType(tag: DW_TAG_unspecified_type, name: \"void\")\n", .{node_id}),
+        .basic => |value| {
+            const escaped = try llvm_support.escapeBytes(allocator, value.name);
+            defer allocator.free(escaped);
+            try writer.print("!{} = !DIBasicType(name: \"{s}\", size: {}, encoding: DW_ATE_{s})\n", .{
+                node_id,
+                escaped,
+                value.size_bits,
+                debugEncodingName(value.encoding),
+            });
+        },
+        .pointer => |value| try writer.print("!{} = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{}, size: {})\n", .{
+            node_id,
+            debugTypeNodeId(debug, value.target),
+            value.size_bits,
+        }),
+        .array => |value| {
+            const list_id = nextExtraId(debug, extra_cursor);
+            const subrange_id = nextExtraId(debug, extra_cursor);
+            try writer.print("!{} = !DICompositeType(tag: DW_TAG_array_type, baseType: !{}, size: {}, align: {}, elements: !{})\n", .{
+                node_id,
+                debugTypeNodeId(debug, value.element),
+                value.size_bits,
+                value.align_bits,
+                list_id,
+            });
+            try writer.print("!{} = !{{!{}}}\n", .{ list_id, subrange_id });
+            try writer.print("!{} = !DISubrange(count: {})\n", .{ subrange_id, value.len });
+        },
+        .vector => |value| {
+            const list_id = nextExtraId(debug, extra_cursor);
+            const subrange_id = nextExtraId(debug, extra_cursor);
+            try writer.print("!{} = !DICompositeType(tag: DW_TAG_array_type, baseType: !{}, size: {}, align: {}, flags: DIFlagVector, elements: !{})\n", .{
+                node_id,
+                debugTypeNodeId(debug, value.element),
+                value.size_bits,
+                value.align_bits,
+                list_id,
+            });
+            try writer.print("!{} = !{{!{}}}\n", .{ list_id, subrange_id });
+            try writer.print("!{} = !DISubrange(count: {})\n", .{ subrange_id, value.lanes });
+        },
+        .mask => |value| {
+            const list_id = nextExtraId(debug, extra_cursor);
+            const first_member_id = debug.extra_base_id + extra_cursor.*;
+            extra_cursor.* += value.lanes;
+            try writer.print("!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"mask<{}>\", size: {}, align: {}, elements: !{})\n", .{
+                node_id,
+                value.lanes,
+                value.size_bits,
+                value.align_bits,
+                list_id,
+            });
+            try writer.print("!{} = !{{", .{list_id});
+            for (0..@as(usize, value.lanes)) |lane| {
+                if (lane != 0) try writer.writeAll(", ");
+                try writer.print("!{}", .{first_member_id + @as(u32, @intCast(lane))});
+            }
+            try writer.writeAll("}\n");
+            for (0..@as(usize, value.lanes)) |lane| {
+                try writer.print("!{} = !DIDerivedType(tag: DW_TAG_member, name: \"lane{}\", baseType: !{}, size: 1, offset: {}, flags: DIFlagBitField)\n", .{
+                    first_member_id + @as(u32, @intCast(lane)),
+                    lane,
+                    debugTypeNodeId(debug, value.bit),
+                    @as(u64, lane),
+                });
+            }
+        },
+        .aggregate => |value| {
+            const escaped = try llvm_support.escapeBytes(allocator, value.name);
+            defer allocator.free(escaped);
+            if (value.fields.len == 0) {
+                try writer.print("!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"{s}\", size: {}, align: {})\n", .{
+                    node_id,
+                    escaped,
+                    value.size_bits,
+                    value.align_bits,
+                });
+                return;
+            }
+            const list_id = nextExtraId(debug, extra_cursor);
+            const first_member_id = debug.extra_base_id + extra_cursor.*;
+            extra_cursor.* += @intCast(value.fields.len);
+            try writer.print("!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"{s}\", size: {}, align: {}, elements: !{})\n", .{
+                node_id,
+                escaped,
+                value.size_bits,
+                value.align_bits,
+                list_id,
+            });
+            try writer.print("!{} = !{{", .{list_id});
+            for (value.fields, 0..) |_, index| {
+                if (index != 0) try writer.writeAll(", ");
+                try writer.print("!{}", .{first_member_id + @as(u32, @intCast(index))});
+            }
+            try writer.writeAll("}\n");
+            for (value.fields, 0..) |field, index| {
+                const member_id = first_member_id + @as(u32, @intCast(index));
+                const field_name = try llvm_support.escapeBytes(allocator, field.name);
+                defer allocator.free(field_name);
+                try writer.print("!{} = !DIDerivedType(tag: DW_TAG_member, name: \"{s}\", baseType: !{}", .{
+                    member_id,
+                    field_name,
+                    debugTypeNodeId(debug, field.ty),
+                });
+                if (field.bit_size) |bits| {
+                    try writer.print(", size: {}, offset: {}", .{ bits, field.bit_offset });
+                }
+                if (field.is_bitfield) try writer.writeAll(", flags: DIFlagBitField");
+                try writer.writeAll(")\n");
+            }
+        },
+        .enumeration => |value| {
+            const escaped = try llvm_support.escapeBytes(allocator, value.name);
+            defer allocator.free(escaped);
+            if (value.cases.len == 0) {
+                try writer.print("!{} = distinct !DICompositeType(tag: DW_TAG_enumeration_type, name: \"{s}\", baseType: !{}, size: {})\n", .{
+                    node_id,
+                    escaped,
+                    debugTypeNodeId(debug, value.base),
+                    value.size_bits,
+                });
+                return;
+            }
+            const list_id = nextExtraId(debug, extra_cursor);
+            const first_case_id = debug.extra_base_id + extra_cursor.*;
+            extra_cursor.* += @intCast(value.cases.len);
+            try writer.print("!{} = distinct !DICompositeType(tag: DW_TAG_enumeration_type, name: \"{s}\", baseType: !{}, size: {}, elements: !{})\n", .{
+                node_id,
+                escaped,
+                debugTypeNodeId(debug, value.base),
+                value.size_bits,
+                list_id,
+            });
+            try writer.print("!{} = !{{", .{list_id});
+            for (value.cases, 0..) |_, index| {
+                if (index != 0) try writer.writeAll(", ");
+                try writer.print("!{}", .{first_case_id + @as(u32, @intCast(index))});
+            }
+            try writer.writeAll("}\n");
+            const unsigned = switch (debug.model.?.types[value.base]) {
+                .basic => |basic| basic.encoding == .unsigned,
+                else => false,
+            };
+            for (value.cases, 0..) |case, index| {
+                const case_id = first_case_id + @as(u32, @intCast(index));
+                const case_name = try llvm_support.escapeBytes(allocator, case.name);
+                defer allocator.free(case_name);
+                try writer.print("!{} = !DIEnumerator(name: \"{s}\", value: {}", .{ case_id, case_name, case.value });
+                if (unsigned) try writer.writeAll(", isUnsigned: true");
+                try writer.writeAll(")\n");
+            }
+        },
+    }
+}
+
+fn nextExtraId(debug: DebugMetadata, cursor: *u32) u32 {
+    const id = debug.extra_base_id + cursor.*;
+    cursor.* += 1;
+    return id;
+}
+
+fn debugTypeNodeId(debug: DebugMetadata, ty: debug_model.TypeId) u32 {
+    return debug.type_base_id + ty;
+}
+
+fn debugEncodingName(encoding: debug_model.Encoding) []const u8 {
+    return switch (encoding) {
+        .boolean => "boolean",
+        .signed => "signed",
+        .unsigned => "unsigned",
+        .float => "float",
+    };
 }
 
 fn emitRuntimeDeclarations(

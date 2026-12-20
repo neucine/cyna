@@ -70,7 +70,7 @@ fn cleanFileOutputs(allocator: std.mem.Allocator, input_path: []const u8) !void 
     const base = try fileArtifactBase(allocator, canonical);
     defer allocator.free(base);
 
-    const extensions = [_][]const u8{ ".native", ".tok", ".ast", ".sir", ".lir", ".ll", ".h", ".o", ".elf", ".bin", ".hex" };
+    const extensions = [_][]const u8{ ".native", ".tok", ".ast", ".sir", ".lir", ".ll", ".h", ".o", ".elf", ".bin", ".hex", ".cyna-debug.json" };
     for (extensions) |ext| {
         const path = try std.fmt.allocPrint(allocator, "{s}{s}", .{ base, ext });
         defer allocator.free(path);
