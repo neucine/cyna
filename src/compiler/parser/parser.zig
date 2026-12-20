@@ -5954,7 +5954,7 @@ fn isPrimitiveTypeName(name: []const u8) bool {
     const primitive_names = [_][]const u8{
         "bool",   "rune",    "char",        "void",    "string",     "usize",   "isize",
         "i8",     "i16",     "i32",         "i64",     "i128",       "u8",      "u16",
-        "u32",    "u64",     "u128",        "f16",     "f32",        "f64",     "f128",
+        "u32",    "u64",     "u128",        "f16",     "f32",        "f64",     "f128", "bf16",
         "c_char", "c_short", "c_int",       "c_long",  "c_longlong", "c_uchar", "c_ushort",
         "c_uint", "c_ulong", "c_ulonglong", "c_float", "c_double",   "c_str",
     };

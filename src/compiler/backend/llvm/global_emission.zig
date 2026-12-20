@@ -61,12 +61,7 @@ fn emitGlobalInit(
             else => return error.BackendInvariantViolation,
         },
         .float => switch (init) {
-            .float => |value| {
-                const literal = try std.fmt.allocPrint(allocator, "{d}", .{value});
-                defer allocator.free(literal);
-                try writer.writeAll(literal);
-                if (std.mem.indexOfAny(u8, literal, ".eE") == null) try writer.writeAll(".0");
-            },
+            .float => |value| try common.writeFloatLiteral(writer, module.types[ty], value),
             else => return error.BackendInvariantViolation,
         },
         .bool => switch (init) {

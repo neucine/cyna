@@ -293,6 +293,7 @@ pub fn float(context: Context, name: ?[]const u8) Error!semantic_types.TypeId {
     return intern(context, .{ .float = .{
         .bits = bits,
         .domain = namedFloatDomain(name.?) orelse return error.SemanticFailed,
+        .format = if (std.mem.eql(u8, name.?, "bf16")) .bfloat else .ieee,
     } });
 }
 
@@ -504,13 +505,14 @@ fn namedIntDomain(name: []const u8) ?semantic_types.IntegerDomain {
 }
 
 fn namedFloatBitWidth(name: []const u8) ?u16 {
+    if (std.mem.eql(u8, name, "f16") or std.mem.eql(u8, name, "bf16")) return 16;
     if (std.mem.eql(u8, name, "f32")) return 32;
     if (std.mem.eql(u8, name, "f64")) return 64;
     return null;
 }
 
 fn namedFloatDomain(name: []const u8) ?semantic_types.FloatDomain {
-    if (std.mem.eql(u8, name, "f32") or std.mem.eql(u8, name, "f64")) return .fixed;
+    if (namedFloatBitWidth(name) != null) return .fixed;
     if (std.mem.eql(u8, name, "c_float")) return .c_float;
     if (std.mem.eql(u8, name, "c_double")) return .c_double;
     return null;
@@ -523,6 +525,7 @@ pub fn isFixedWidthIntegerName(name: []const u8) bool {
 }
 
 pub fn isBuiltinTypeName(name: []const u8) bool {
+    if (namedFloatBitWidth(name) != null) return true;
     for ([_][]const u8{ "void", "c_void", "c_str", "bool", "char", "string", "isize", "usize", "f32", "f64", "vector", "mask" }) |builtin_name| {
         if (std.mem.eql(u8, name, builtin_name)) return true;
     }
@@ -634,7 +637,8 @@ fn floatTypesCompatible(expected: semantic_types.Type, actual: semantic_types.Ty
     if (actual == .inferred_float) {
         return expected == .float and expected.float.domain == .fixed;
     }
-    return false;
+    if (expected != .float or actual != .float) return false;
+    return expected.float.bits == actual.float.bits and expected.float.format == actual.float.format;
 }
 
 test "compatibility permits access narrowing but rejects widening" {
@@ -685,7 +689,7 @@ pub fn integerLiteralTypeName(context: Context, type_id: semantic_types.TypeId) 
 pub fn floatLiteralTypeName(context: Context, type_id: semantic_types.TypeId) ?[]const u8 {
     return switch (node(context, type_id).*) {
         .float => |value| switch (value.domain) {
-            .fixed => if (value.bits == 32) "f32" else "f64",
+            .fixed => if (value.format == .bfloat) "bf16" else if (value.bits == 16) "f16" else if (value.bits == 32) "f32" else "f64",
             .c_float => "c_float",
             .c_double => "c_double",
         },
@@ -736,6 +740,7 @@ const SemanticDisplayAdapter = struct {
                 .name = integerDomainName(value.domain),
             } },
             .float => |value| .{ .float = .{
+                .format = value.format,
                 .bits = value.bits,
                 .domain = switch (value.domain) {
                     .fixed => .fixed,
@@ -1796,7 +1801,7 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
                         8, 16, 32, 64 => true,
                         else => false,
                     };
-                    if (!integer_lane and elem_node.* != .generic_parameter and (elem_node.* != .float or elem_node.float.domain != .fixed)) {
+                    if (!integer_lane and elem_node.* != .generic_parameter and (elem_node.* != .float or elem_node.float.domain != .fixed or elem_node.float.bits == 16)) {
                         try context.diagnostic_context.emitToken(path, type_name.args[0].token, "vector lanes must be fixed-width integers, f32, f64 or bool", .{});
                         return Error.SemanticFailed;
                     }
@@ -1994,7 +1999,7 @@ pub fn Parser(comptime SemaContext: type, comptime Support: anytype) type {
             if (std.mem.eql(u8, name, "bool")) return primitive(typeContext(context), .bool);
             if (std.mem.eql(u8, name, "char")) return primitive(typeContext(context), .rune);
             if (std.mem.eql(u8, name, "string")) return primitive(typeContext(context), .string);
-            if (std.mem.eql(u8, name, "f32") or std.mem.eql(u8, name, "f64") or std.mem.eql(u8, name, "c_float") or std.mem.eql(u8, name, "c_double")) return float(typeContext(context), name);
+            if (namedFloatDomain(name) != null) return float(typeContext(context), name);
             if (isFixedWidthIntegerName(name) or std.mem.eql(u8, name, "isize") or std.mem.eql(u8, name, "usize") or isCAbiScalarTypeName(name)) return integer(typeContext(context), name);
             switch (resolveEnumInTypeScope(sourceContext(context), program, current_module, null, name)) {
                 .found => |resolved| return nominalForSession(SemaContext, context, .@"enum", resolved.desc.id orelse return error.SemanticFailed, null),

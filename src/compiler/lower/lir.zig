@@ -535,7 +535,7 @@ pub fn typeIdsEqual(types: []const TypeDecl, a: TypeId, b: TypeId) bool {
         .vector => |value| std.meta.eql(value, right.vector),
         .mask => |lanes| lanes == right.mask,
         .int => |lhs| lhs.bits == right.int.bits and lhs.signed == right.int.signed,
-        .float => |lhs| lhs.bits == right.float.bits,
+        .float => |lhs| std.meta.eql(lhs, right.float),
         .pointer => |lhs| typeIdsEqual(types, lhs, right.pointer),
         .array => |lhs| lhs.len == right.array.len and typeIdsEqual(types, lhs.elem, right.array.elem),
         .slice => |lhs| typeIdsEqual(types, lhs, right.slice),
@@ -776,6 +776,7 @@ pub const EnumCase = struct {
 };
 
 pub const FloatType = struct {
+    format: @import("../float_format.zig").Format = .ieee,
     bits: u16,
 };
 
@@ -1680,7 +1681,7 @@ pub fn dumpType(writer: anytype, module: Module, ty: TypeId) !void {
         },
         .vector => |value| try writer.print("vector<{s}{}, {}>", .{ if (value.signed) |signed| (if (signed) "i" else "u") else "f", value.bits, value.lanes }),
         .mask => |lanes| try writer.print("mask<{}>", .{lanes}),
-        .float => |float_ty| try writer.print("f{}", .{float_ty.bits}),
+        .float => |float_ty| try writer.print("{s}f{}", .{ if (float_ty.format == .bfloat) "b" else "", float_ty.bits }),
         .string => try writer.writeAll("string"),
         .pointer => |child| {
             try writer.writeByte('&');

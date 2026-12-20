@@ -641,6 +641,7 @@ pub fn Owner(comptime host: anytype) type {
             );
             if (cAbiScalarLayout(context, type_name.name)) |layout| return layout;
             if (std.mem.eql(u8, type_name.name, "bool")) return .{ .size = 1, .alignment = 1 };
+            if (std.mem.eql(u8, type_name.name, "f16") or std.mem.eql(u8, type_name.name, "bf16")) return .{ .size = 2, .alignment = 2 };
             if (std.mem.eql(u8, type_name.name, "f32")) return .{ .size = 4, .alignment = 4 };
             if (std.mem.eql(u8, type_name.name, "f64")) return .{ .size = 8, .alignment = 8 };
             if (isFixedWidthIntegerName(type_name.name)) {

@@ -2185,6 +2185,12 @@ pub fn emitInstruction(
                 .vector => |shape| shape.bits,
                 else => return error.BackendInvariantViolation,
             };
+            if (src_bits == 16 and dst_bits == 16) {
+                try writer.print("  %wide{} = fpext {s} ", .{ inst.id.?, src_ty });
+                try common.writeValueRef(writer, module, info, value);
+                try writer.print(" to float\n  %v{} = fptrunc float %wide{} to {s}\n", .{ inst.id.?, inst.id.?, dst_ty });
+                return;
+            }
             const op = if (src_bits < dst_bits) "fpext" else if (src_bits > dst_bits) "fptrunc" else return error.BackendInvariantViolation;
             try writer.print("  %v{} = {s} {s} ", .{ inst.id.?, op, src_ty });
             try common.writeValueRef(writer, module, info, value);

@@ -6,6 +6,10 @@ fn expectNamedNative(comptime name: []const u8, source: []const u8, expected: i6
     try helpers.expectNativeNamedSourceExitCode(std.testing.allocator, name, "native_" ++ name ++ ".cy", source, expected);
 }
 
+test "binary16 and bfloat16 scalar operations" {
+    try expectNamedNative("short_floats", @embedFile("../../exec/short_floats.cy"), 0);
+}
+
 test "`as` performs checked integer narrowing" {
     const source =
         \\fn main(): i32 {

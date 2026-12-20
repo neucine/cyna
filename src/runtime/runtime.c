@@ -1161,6 +1161,35 @@ const CynaTypeDesc cyna_desc_i64 = {
     sizeof(int64_t), sizeof(int64_t), 0, cyna_copy_i64, cyna_drop_noop, cyna_eq_i64, cyna_hash_i64, NULL
 };
 
+static void cyna_copy_float16(void *dst, const void *src, const CynaTypeDesc *desc) {
+    (void)desc;
+    memcpy(dst, src, sizeof(uint16_t));
+}
+
+static uint16_t cyna_float16_bits(const void *value) {
+    uint16_t bits;
+    memcpy(&bits, value, sizeof(bits));
+    return (bits & 0x7fff) ? bits : 0;
+}
+
+static uint8_t cyna_eq_float16(const void *lhs, const void *rhs, const CynaTypeDesc *desc) {
+    uint16_t bits = cyna_float16_bits(lhs);
+    uint16_t infinity = desc == &cyna_desc_f16 ? 0x7c00 : 0x7f80;
+    return (bits & 0x7fff) <= infinity && bits == cyna_float16_bits(rhs);
+}
+
+static uint64_t cyna_hash_float16(const void *value, const CynaTypeDesc *desc) {
+    (void)desc;
+    return cyna_float16_bits(value);
+}
+
+const CynaTypeDesc cyna_desc_f16 = {
+    2, 2, 0, cyna_copy_float16, cyna_drop_noop, cyna_eq_float16, cyna_hash_float16, NULL
+};
+const CynaTypeDesc cyna_desc_bf16 = {
+    2, 2, 0, cyna_copy_float16, cyna_drop_noop, cyna_eq_float16, cyna_hash_float16, NULL
+};
+
 const CynaTypeDesc cyna_desc_f32 = {
     sizeof(float), sizeof(float), 0, cyna_copy_f32, cyna_drop_noop, cyna_eq_f32, cyna_hash_f32, NULL
 };

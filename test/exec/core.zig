@@ -53,6 +53,23 @@ test "std.math preserves IEEE special values" {
     , 42);
 }
 
+test "std.math supports f16 and bf16 through generic promotion" {
+    try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "std_math_short_floats.cy",
+        \\import std.math;
+        \\fn main(): i32 {
+        \\    const half = math.sqrt<f16>(4.0);
+        \\    const brain = math.exp2<bf16>(3.0);
+        \\    if half != 2.0 or brain != 8.0 { return 1; }
+        \\    if math.floor<f16>(-2.25) != -3.0 or math.round<bf16>(2.5) != 3.0 { return 2; }
+        \\    const half_nan = math.log<f16>(-1.0);
+        \\    const brain_inf = math.exp<bf16>(100.0);
+        \\    if half_nan == half_nan or brain_inf <= 100.0 { return 3; }
+        \\    if (half as~ u16) != 0x4000 or (brain as~ u16) != 0x4100 { return 4; }
+        \\    return 42;
+        \\}
+    , 42);
+}
+
 test "result-returning main uses success and failure exit statuses" {
     try std.testing.expectEqual(@as(i64, 0), try test_exec.runNativeSourceExitCode(std.testing.allocator, "result_main_success.cy",
         \\enum Failure { bad; }

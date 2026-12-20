@@ -147,7 +147,7 @@ const LirDisplayAdapter = struct {
                 .{ .nominal = .{ .name = name } }
             else
                 .{ .integer = .{ .bits = int_ty.bits, .signed = int_ty.signed } },
-            .float => |float_ty| .{ .float = .{ .bits = float_ty.bits, .domain = .fixed } },
+            .float => |float_ty| .{ .float = .{ .bits = float_ty.bits, .format = float_ty.format, .domain = .fixed } },
             .vector => |value| .{ .vector = .{
                 .lanes = value.lanes,
                 .element = .{ .scalar = .{
@@ -238,7 +238,7 @@ const Builder = struct {
             .bool => .{ .basic = .{ .name = "bool", .size_bits = 8, .encoding = .boolean } },
             .int => |int_ty| self.buildInteger(int_ty),
             .float => |float_ty| .{ .basic = .{
-                .name = try std.fmt.allocPrint(self.allocator, "f{}", .{float_ty.bits}),
+                .name = try std.fmt.allocPrint(self.allocator, "{s}f{}", .{ if (float_ty.format == .bfloat) "b" else "", float_ty.bits }),
                 .size_bits = float_ty.bits,
                 .encoding = .float,
             } },

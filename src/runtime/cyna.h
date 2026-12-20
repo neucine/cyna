@@ -99,6 +99,8 @@ typedef struct {
 extern const CynaTypeDesc cyna_desc_u8;
 extern const CynaTypeDesc cyna_desc_i32;
 extern const CynaTypeDesc cyna_desc_i64;
+extern const CynaTypeDesc cyna_desc_f16;
+extern const CynaTypeDesc cyna_desc_bf16;
 extern const CynaTypeDesc cyna_desc_f32;
 extern const CynaTypeDesc cyna_desc_f64;
 extern const CynaTypeDesc cyna_desc_bool;

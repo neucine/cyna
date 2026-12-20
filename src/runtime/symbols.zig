@@ -169,6 +169,8 @@ pub const descriptor_drop_prefix = "cyna_drop_";
 pub const desc_u8_symbol = "cyna_desc_u8";
 pub const desc_i32_symbol = "cyna_desc_i32";
 pub const desc_i64_symbol = "cyna_desc_i64";
+pub const desc_f16_symbol = "cyna_desc_f16";
+pub const desc_bf16_symbol = "cyna_desc_bf16";
 pub const desc_f32_symbol = "cyna_desc_f32";
 pub const desc_f64_symbol = "cyna_desc_f64";
 pub const desc_bool_symbol = "cyna_desc_bool";
@@ -178,6 +180,8 @@ pub const primitive_descriptor_symbols = [_][]const u8{
     desc_i32_symbol,
     desc_bool_symbol,
     desc_i64_symbol,
+    desc_f16_symbol,
+    desc_bf16_symbol,
     desc_f32_symbol,
     desc_f64_symbol,
     desc_string_symbol,

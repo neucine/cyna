@@ -540,7 +540,7 @@ fn lowerVectorCast(self: anytype, cast: sir.CastExpr, source_ty: lir.TypeId, tar
         converted = checked.converted;
         valid = checked.valid;
     } else {
-        const bounds = try floatFiniteBounds(@intCast(@min(source.bits, target.bits)));
+        const bounds = try floatFiniteBounds(.{ .bits = @intCast(@min(source.bits, target.bits)) });
         valid = try vectorFloatRange(self, value, source_ty, mask, bounds.min_float, bounds.max_float, true);
         converted = if (source.bits == target.bits) value else try self.emit(.{ .float_to_float = value }, target_ty);
         if (source.bits > target.bits) {
@@ -985,7 +985,7 @@ pub fn finishCheckedCast(self: anytype, valid: lir.ValueId, converted: lir.Value
 }
 
 pub fn emitFloatFiniteCheck(self: anytype, value: lir.ValueId, ty: lir.TypeId) LowerError!lir.ValueId {
-    const bounds = try floatFiniteBounds(try @TypeOf(self.*).floatBits(self, ty));
+    const bounds = try floatFiniteBounds(self.mb.types.items[ty].float);
     const min_value = try self.emit(.{ .const_float = bounds.min_float }, ty);
     const max_value = try self.emit(.{ .const_float = bounds.max_float }, ty);
     const ge_min = try self.emit(.{ .float_cmp = .{
@@ -1770,7 +1770,7 @@ pub fn lowerUnary(self: anytype, unary: sir.Unary) LowerError!lir.ValueId {
                     break :blk try self.emit(.{ .int_binop = .{ .op = .sub, .lhs = zero, .rhs = value } }, value_ty);
                 },
                 .float => {
-                    const zero = try self.emit(.{ .const_float = 0.0 }, value_ty);
+                    const zero = try self.emit(.{ .const_float = -0.0 }, value_ty);
                     break :blk try self.emit(.{ .float_binop = .{ .op = .sub, .lhs = zero, .rhs = value } }, value_ty);
                 },
                 else => return error.LowerInvariantViolation,
