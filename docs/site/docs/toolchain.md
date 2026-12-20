@@ -2,7 +2,7 @@
 
 The Cyna distribution contains the `cyna` compiler, its host LLVM/Clang tools,
 the bundled `std` package, and target-specific runtime and standard-library
-archives. Version 0.5.4 provides compiler hosts for Apple Silicon macOS,
+archives. Version 0.10.0 provides compiler hosts for Apple Silicon macOS,
 x86-64 Linux, and x86-64 Windows.
 
 ## Install and verify
@@ -16,11 +16,11 @@ cyna version
 ```
 
 The installer downloads the current host archive, installs it under
-`~/.cyna/0.5.4/`, and updates `~/.cyna/current` and `~/.cyna/bin/cyna`.
+`~/.cyna/0.10.0/`, and updates `~/.cyna/current` and `~/.cyna/bin/cyna`.
 Pass a version as an argument to install a specific release, for example:
 
 ```sh
-curl -fsSL https://cyna.dev/install.sh | sh -s -- 0.5.4
+curl -fsSL https://cyna.dev/install.sh | sh -s -- 0.10.0
 ```
 
 The installer also accepts an explicit host triple as its second argument.
@@ -35,10 +35,10 @@ cyna version
 ```
 
 The script downloads the Windows ZIP, checks its layout, installs it under
-`~/.cyna/0.5.4/`, and adds `~/.cyna/bin` to your user `PATH`. Open a new
+`~/.cyna/0.10.0/`, and adds `~/.cyna/bin` to your user `PATH`. Open a new
 PowerShell window to use `cyna` later. Set `CYNA_RELEASE_VERSION` to install
 a specific release or `CYNA_INSTALL_ROOT` for another location. You can also
-download the [Windows ZIP directly](https://downloads.cyna.dev/distributions/0.5.4/x86_64-pc-windows-gnu.zip).
+download the [Windows ZIP directly](https://downloads.cyna.dev/distributions/0.10.0/x86_64-pc-windows-gnu.zip).
 
 ## What is installed
 
