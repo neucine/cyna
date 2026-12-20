@@ -163,10 +163,6 @@ pub fn f64_to_f32_rounded(value: f64): ?f32 {
     return output[0] as f32;
 }
 
-pub fn to_f32_rounded(value: f64): ?f32 {
-    return f64_to_f32_rounded(value);
-}
-
 pub fn f64_to_f16_rounded(value: f64): ?f16 {
     if value > 65504.0 or value < -65504.0 {
         return none;
