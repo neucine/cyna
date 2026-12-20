@@ -135,14 +135,6 @@ pub fn buildCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, optio
                 manifest_inputs_complete = false;
             }
         }
-        const asm_headers = try native_mod.collectHeaderDependencies(scratch, target, target.asm_sources, diagnostic_context);
-        if (asm_headers) |headers| {
-            for (headers) |path| {
-                try native_inputs.append(scratch, .{ .kind = "asm-header", .path = path });
-            }
-        } else {
-            manifest_inputs_complete = false;
-        }
         debug_manifest_snapshot = try debug_manifest.Snapshot.capture(
             allocator,
             target,
