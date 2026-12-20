@@ -552,6 +552,19 @@ test "fixed-array empty construction rejects structs without Default" {
     , "does not implement protocol `std.prelude.Default`");
 }
 
+test "zero-length fixed-array empty construction does not require Default" {
+    try helpers.expectLoadedSemanticSuccess(std.testing.allocator, "native_fixed_array_zero_length.cy",
+        \\struct Point {
+        \\    x: i32;
+        \\}
+        \\
+        \\fn main(): i32 {
+        \\    const points: [0]Point = [];
+        \\    return 0;
+        \\}
+    );
+}
+
 test "top-level fixed-array empty construction rejects runtime defaults" {
     try helpers.expectLoadedSemanticFailedMessage(std.testing.allocator, "native_fixed_array_default_global.cy",
         \\struct User {
