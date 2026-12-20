@@ -80,9 +80,11 @@ def compiler_version(binary: Path) -> str:
 
 
 def install_candidate(version: str, host: str, archive: Path) -> Path:
-    install_root = Path(tempfile.mkdtemp(prefix="cyna-downstream-install."))
+    home_root = Path(tempfile.mkdtemp(prefix="cyna-downstream-install."))
+    install_root = home_root / ".cyna"
     env = os.environ.copy()
     env["CYNA_INSTALL_ROOT"] = str(install_root)
+    env["HOME"] = str(home_root)
     env["CYNA_DISTRIBUTION_URL"] = archive.resolve().as_uri()
     result = subprocess.run(
         [str(ROOT / "scripts/install_distribution.sh"), version, host],
@@ -109,16 +111,45 @@ def run_gate(
     *,
     timeout: int,
     log_path: Path,
+    home: Path | None = None,
 ) -> dict:
     script = repo_root / GATE_SCRIPT
     env = os.environ.copy()
     env["CYNA"] = str(compiler)
     env["CYNA_EXPECT_VERSION"] = expected_version
+    if home is not None:
+        env["HOME"] = str(home)
+        env["CYNA_INSTALL_ROOT"] = str(home / ".cyna")
     started = time.monotonic()
     status = "passed"
     exit_code: int | None = 0
     timed_out = False
     with log_path.open("w", encoding="utf-8") as log:
+        cache_paths = [
+            repo_root / ".zig-cache",
+            repo_root / ".cyna-cache",
+        ]
+        zig_global_cache = env.get("ZIG_GLOBAL_CACHE_DIR")
+        if zig_global_cache:
+            cache_paths.append(Path(zig_global_cache))
+        log.write(f"runner platform: {sys.platform}\n")
+        log.write(f"home: {env.get('HOME', '')}\n")
+        log.write(f"cyna install root: {env.get('CYNA_INSTALL_ROOT', '')}\n")
+        for cache_path in cache_paths:
+            if not str(cache_path):
+                continue
+            try:
+                cache_state = "present" if cache_path.exists() else "missing"
+                cache_size = subprocess.run(
+                    ["du", "-sh", str(cache_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                ).stdout.strip()
+            except OSError:
+                cache_state = "unavailable"
+                cache_size = ""
+            log.write(f"cache: {cache_path} {cache_state} {cache_size}\n")
         log.write(f"$ CYNA={compiler} CYNA_EXPECT_VERSION={expected_version} bash {script}\n")
         try:
             result = subprocess.run(
@@ -157,6 +188,7 @@ def stage_repo(
     timeout: int,
     log_dir: Path,
     allow_missing: bool,
+    candidate_home: Path | None = None,
 ) -> dict:
     repo_root = resolve_repository_root(name, repos_root)
     script = repo_root / GATE_SCRIPT
@@ -182,6 +214,7 @@ def stage_repo(
         version,
         timeout=timeout,
         log_path=log_dir / f"{name}-candidate.log",
+        home=candidate_home,
     )
     evidence["candidate"] = candidate_result
     if candidate_result["status"] == "passed":
@@ -284,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 log_dir=args.log_dir,
                 allow_missing=args.allow_missing,
+                candidate_home=install_root.parent,
             )
             result["advisory"] = name in advisory
             results.append(result)

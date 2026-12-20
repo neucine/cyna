@@ -1830,7 +1830,7 @@ pub fn collectHeaderDependencies(
     for (options.sources) |source_path| {
         var argv: std.ArrayListUnmanaged([]const u8) = .empty;
         defer argv.deinit(allocator);
-        try argv.appendSlice(allocator, &.{ resolved_tools.cc.path, "-fsyntax-only", "-H", source_path });
+        try argv.appendSlice(allocator, &.{ resolved_tools.cc.path, "-M", source_path });
         try appendNativeSourceFlags(
             allocator,
             &argv,
@@ -1853,12 +1853,10 @@ pub fn collectHeaderDependencies(
             headers.deinit(allocator);
             return null;
         }
-        var lines = std.mem.splitScalar(u8, result.stderr, '\n');
-        while (lines.next()) |line| {
-            var dots: usize = 0;
-            while (dots < line.len and line[dots] == '.') dots += 1;
-            if (dots == 0 or dots >= line.len or line[dots] != ' ') continue;
-            const raw = std.mem.trim(u8, line[dots + 1 ..], " \t\r");
+        const dependency_start = std.mem.indexOf(u8, result.stdout, ": ") orelse continue;
+        var dependencies = std.mem.splitScalar(u8, result.stdout[dependency_start + 2 ..], ' ');
+        while (dependencies.next()) |dependency| {
+            const raw = std.mem.trim(u8, dependency, " \t\r\n\\");
             if (raw.len == 0) continue;
             const canonical = compat.cwdRealpathAlloc(allocator, raw) catch continue;
             if (seen.contains(canonical)) {
