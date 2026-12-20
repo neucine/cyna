@@ -138,10 +138,10 @@ pub fn testCommand(allocator: std.mem.Allocator, input_path: ?[]const u8, option
     for (outcomes) |*outcome| outcome.* = .{};
     defer for (outcomes) |*outcome| outcome.deinit(allocator);
 
-    const requested_jobs = if (options.jobs != 0)
-        options.jobs
-    else
-        @min(std.Thread.getCpuCount() catch 1, 8);
+    // Keep the default deterministic until the root-parallel path has coverage
+    // across every compiler backend and diagnostic mode. Users can opt in now,
+    // and the default can become CPU-count based without changing the scheduler.
+    const requested_jobs = if (options.jobs != 0) options.jobs else 1;
     const worker_count = @min(@max(requested_jobs, 1), @max(discovered.files.len, 1));
     var worker_context = RootWorkerContext{
         .allocator = allocator,
