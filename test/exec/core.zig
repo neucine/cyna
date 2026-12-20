@@ -12,13 +12,13 @@ test "std.math covers scalar engine math and rounded narrowing" {
         \\    if math.exp2<f32>(3.0 as f32) != (8.0 as f32) { return 4; }
         \\    if math.pow<f32>(2.0 as f32, 3.0 as f32) != (8.0 as f32) { return 5; }
         \\    if math.floor<f32>(-2.25 as f32) != (-3.0 as f32) { return 6; }
-        \\    if math.to_f32_rounded(0.1) is value {
+        \\    if math.f64_to_f32_rounded(0.1) is value {
         \\        if value == (0.0 as f32) { return 7; }
         \\    } else { return 7; }
-        \\    if math.to_f32_rounded(1.000000059604644775390625) is value {
+        \\    if math.f64_to_f32_rounded(1.000000059604644775390625) is value {
         \\        if value != (1.0 as f32) { return 8; }
         \\    } else { return 8; }
-        \\    if math.to_f32_rounded(math.pow<f64>(2.0, 200.0)) is value { return 9; }
+        \\    if math.f64_to_f32_rounded(math.pow<f64>(2.0, 200.0)) is value { return 9; }
         \\    return 42;
         \\}
     , 42);
@@ -46,8 +46,48 @@ test "std.math preserves IEEE special values" {
         \\    const nan32 = math.log<f32>(-1.0 as f32);
         \\    if nan32 == nan32 { return 10; }
         \\    if math.log<f32>(1.0 as f32) != (0.0 as f32) { return 12; }
-        \\    if math.to_f32_rounded(nan) is value { return 13; }
-        \\    if math.to_f32_rounded(inf) is value { return 14; }
+        \\    if math.f64_to_f32_rounded(nan) is value { return 13; }
+        \\    if math.f64_to_f32_rounded(inf) is value { return 14; }
+        \\    return 42;
+        \\}
+    , 42);
+}
+
+test "std.math supports f16 and bf16 through generic promotion" {
+    try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "std_math_short_floats.cy",
+        \\import std.math;
+        \\fn main(): i32 {
+        \\    const half = math.sqrt<f16>(4.0);
+        \\    const brain = math.exp2<bf16>(3.0);
+        \\    if half != 2.0 or brain != 8.0 { return 1; }
+        \\    if math.floor<f16>(-2.25) != -3.0 or math.round<bf16>(2.5) != 3.0 { return 2; }
+        \\    const half_nan = math.log<f16>(-1.0);
+        \\    const brain_inf = math.exp<bf16>(100.0);
+        \\    if half_nan == half_nan or brain_inf <= 100.0 { return 3; }
+        \\    if (half as~ u16) != 0x4000 or (brain as~ u16) != 0x4100 { return 4; }
+        \\    return 42;
+        \\}
+    , 42);
+}
+
+test "std.math exposes scalar tensor math" {
+    try @import("../helpers.zig").expectNativeSourceExitCode(std.testing.allocator, "std_math_scalar_ops.cy",
+        \\import std.math;
+        \\fn main(): i32 {
+        \\    if math.fma<f64>(2.0, 3.0, 1.0) != 7.0 { return 1; }
+        \\    if math.sigmoid<f32>(0.0) != 0.5 or math.silu<f64>(0.0) != 0.0 { return 2; }
+        \\    if math.gelu<f32>(0.0) != 0.0 or math.tanh<f64>(0.0) != 0.0 { return 3; }
+        \\    if math.erf<f32>(0.0) != 0.0 or math.sin<f16>(0.0) != 0.0 { return 4; }
+        \\    if math.cos<bf16>(0.0) != 1.0 { return 5; }
+        \\    if math.f64_to_f16_rounded(1.5) is half {
+        \\        if (half as~ u16) != 0x3e00 { return 6; }
+        \\    } else { return 6; }
+        \\    if math.f64_to_bf16_rounded(1.5) is brain {
+        \\        if (brain as~ u16) != 0x3fc0 { return 7; }
+        \\    } else { return 7; }
+        \\    if math.f16_to_f32(1.5) != 1.5 or math.bf16_to_f32(1.5) != 1.5 { return 8; }
+        \\    if math.f64_to_f16_rounded(65536.0) is value { return 9; }
+        \\    if math.f64_to_bf16_rounded(350000000000000000000000000000000000000.0) is value { return 10; }
         \\    return 42;
         \\}
     , 42);

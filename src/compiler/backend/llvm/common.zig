@@ -218,7 +218,11 @@ pub fn writeValueRef(writer: anytype, module: lir.Module, info: []const ValueInf
     };
 }
 
-fn writeFloatLiteral(writer: anytype, ty: lir.TypeDecl, value: f64) !void {
+pub fn writeFloatLiteral(writer: anytype, ty: lir.TypeDecl, value: f64) !void {
+    if (ty == .float and ty.float.bits == 16) {
+        try writer.print("0x{s}{X:0>4}", .{ if (ty.float.format == .bfloat) "R" else "H", ty.float.format.encode16(value) });
+        return;
+    }
     if (ty == .float and ty.float.bits == 32) {
         const narrowed: f32 = @floatCast(value);
         const widened: f64 = narrowed;

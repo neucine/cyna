@@ -7166,6 +7166,7 @@ pub fn Owner(comptime host: anytype) type {
                                     if (!std.math.isFinite(literal.value)) break :blk false;
                                     const width: u16 = if (std.mem.eql(u8, name, "c_float")) 32 else if (std.mem.eql(u8, name, "c_double")) 64 else namedFloatBitWidth(name) orelse break :blk false;
                                     break :blk switch (width) {
+                                        16 => @import("../float_format.zig").Format.round16(if (name[0] == 'b') .bfloat else .ieee, literal.value) == literal.value,
                                         32 => @abs(literal.value) <= std.math.floatMax(f32) and
                                             @as(f64, @floatCast(@as(f32, @floatCast(literal.value)))) == literal.value,
                                         64 => true,

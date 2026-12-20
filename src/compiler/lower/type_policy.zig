@@ -77,8 +77,12 @@ pub fn intTypeAlwaysFits(src: lir.IntType, dst: lir.IntType) bool {
     return false;
 }
 
-pub fn floatFiniteBounds(bits: u16) errors.Error!FloatFiniteBounds {
-    return switch (bits) {
+pub fn floatFiniteBounds(float: lir.FloatType) errors.Error!FloatFiniteBounds {
+    return switch (float.bits) {
+        16 => blk: {
+            const max: f64 = if (float.format == .bfloat) 0x1.fep127 else 65504;
+            break :blk .{ .min_float = -max, .max_float = max };
+        },
         32 => .{ .min_float = -std.math.floatMax(f32), .max_float = std.math.floatMax(f32) },
         64 => .{ .min_float = -std.math.floatMax(f64), .max_float = std.math.floatMax(f64) },
         else => error.LowerInvariantViolation,

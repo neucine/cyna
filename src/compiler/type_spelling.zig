@@ -79,6 +79,7 @@ pub fn Node(comptime Id: type) type {
             name: ?[]const u8 = null,
         },
         float: struct {
+            format: @import("float_format.zig").Format,
             bits: u16,
             domain: FloatDomain,
         },
@@ -205,7 +206,7 @@ pub fn Formatter(comptime Adapter: type) type {
                     }
                 },
                 .float => |value_float| try buf.appendSlice(allocator, switch (value_float.domain) {
-                    .fixed => if (value_float.bits == 32) "f32" else "f64",
+                    .fixed => if (value_float.format == .bfloat) "bf16" else if (value_float.bits == 16) "f16" else if (value_float.bits == 32) "f32" else "f64",
                     .c_float => "c_float",
                     .c_double => "c_double",
                 }),

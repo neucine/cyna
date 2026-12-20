@@ -16,7 +16,9 @@ pub fn descriptorGlobalName(allocator: std.mem.Allocator, module: lir.Module, ty
         else
             allocDescriptorName(allocator, module, ty, symbols.descriptor_global_prefix),
         .string => allocator.dupe(u8, symbols.desc_string_symbol),
-        .float => |float_ty| if (float_ty.bits == 32)
+        .float => |float_ty| if (float_ty.bits == 16)
+            allocator.dupe(u8, if (float_ty.format == .bfloat) symbols.desc_bf16_symbol else symbols.desc_f16_symbol)
+        else if (float_ty.bits == 32)
             allocator.dupe(u8, symbols.desc_f32_symbol)
         else
             allocator.dupe(u8, symbols.desc_f64_symbol),
@@ -89,7 +91,7 @@ fn appendDescriptorTypeKey(
             try out.appendSlice(allocator, text);
         },
         .float => |float_ty| {
-            const text = try std.fmt.allocPrint(allocator, "f{}", .{float_ty.bits});
+            const text = try std.fmt.allocPrint(allocator, "{s}f{}", .{ if (float_ty.format == .bfloat) "b" else "", float_ty.bits });
             defer allocator.free(text);
             try out.appendSlice(allocator, text);
         },

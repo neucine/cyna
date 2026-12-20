@@ -627,7 +627,7 @@ i1   i2   ... i64
 u1   u2   ... u64
 isize
 usize
-f32  f64
+f16  bf16  f32  f64
 bool
 char
 void
@@ -4691,6 +4691,17 @@ Numeric literals are contextually shaped:
 
 For a rounded coefficient at a `c_float` boundary, first give the literal an
 `f32` context, then convert that already rounded value to `c_float`:
+
+`f16` is IEEE binary16. `bf16` is bfloat16. Both have two-byte storage and
+preserve their format through arithmetic, comparisons, generic instantiation,
+and contextual literals. Mixed `f16` and `bf16` arithmetic requires an
+explicit cast. `as~ u16` and `as~ f16` or `as~ bf16` reinterpret the same
+16 bits. Checked casts reject inexact finite values, infinities, and NaNs.
+
+Hosted `std.math` generics accept `f16`, `bf16`, `f32`, and `f64`. The `f16`
+and `bf16` paths promote through `f32` for the host math call, then round the
+result back to the input format. This keeps the API generic while retaining
+the result format and its precision limits.
 
 ```cyna
 const coefficient: f32 = 1.660491;

@@ -38,6 +38,7 @@ pub const IntegerDomain = enum {
 };
 
 pub const Float = struct {
+    format: @import("../float_format.zig").Format = .ieee,
     bits: u16,
     domain: FloatDomain = .fixed,
 };

@@ -33,7 +33,7 @@ pub fn llvmScalarType(allocator: std.mem.Allocator, module: lir.Module, ty: lir.
         .void => allocator.dupe(u8, "void"),
         .bool => allocator.dupe(u8, "i1"),
         .int => |int_ty| std.fmt.allocPrint(allocator, "i{}", .{int_ty.bits}),
-        .float => |float_ty| allocator.dupe(u8, if (float_ty.bits == 32) "float" else "double"),
+        .float => |float_ty| allocator.dupe(u8, if (float_ty.format == .bfloat) "bfloat" else if (float_ty.bits == 16) "half" else if (float_ty.bits == 32) "float" else "double"),
         .vector => |value| if (value.signed != null) std.fmt.allocPrint(allocator, "<{} x i{}>", .{ value.lanes, value.bits }) else std.fmt.allocPrint(allocator, "<{} x {s}>", .{ value.lanes, if (value.bits == 32) "float" else "double" }),
         .mask => |lanes| std.fmt.allocPrint(allocator, "<{} x i1>", .{lanes}),
         .string => allocator.dupe(u8, "{ ptr, i64 }"),

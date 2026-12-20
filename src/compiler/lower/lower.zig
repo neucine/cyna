@@ -477,6 +477,15 @@ const ModuleBuilder = struct {
     }
 
     pub fn lowerGlobalInitValue(self: *ModuleBuilder, current_module: []const u8, expr: *sir.Expr) LowerError!lir.GlobalInit {
+        const result = try self.lowerGlobalInitRaw(current_module, expr);
+        if (result == .float) {
+            const node = try self.canonicalTypeNode((try self.exprMetadata(expr)).type_id);
+            if (node.* == .float and node.float.bits == 16) return .{ .float = node.float.format.round16(result.float) };
+        }
+        return result;
+    }
+
+    fn lowerGlobalInitRaw(self: *ModuleBuilder, current_module: []const u8, expr: *sir.Expr) LowerError!lir.GlobalInit {
         return switch (expr.*) {
             .int => |value| .{ .int = value.value },
             .string => |value| .{ .string = try self.allocator.dupe(u8, value) },

@@ -78,7 +78,7 @@ pub fn lowerCanonicalType(context: *Context, maybe_type_id: ?sir.TypeId) errors.
         },
         .mask => |lanes| appendType(context, .{ .mask = lanes }),
         .integer => |integer| appendType(context, .{ .int = .{ .bits = integer.bits, .signed = integer.signed } }),
-        .float => |float| appendType(context, .{ .float = .{ .bits = float.bits } }),
+        .float => |float| appendType(context, .{ .float = .{ .bits = float.bits, .format = float.format } }),
         // A generic binder never reaches lowering: only instantiated bodies,
         // where every binder has a concrete substitution, are emitted.
         .generic_parameter => error.LowerInvariantViolation,
@@ -163,7 +163,9 @@ pub fn lowerType(context: *Context, kind: sir.Type, type_name: ?[]const u8) erro
         .rune => appendType(context, .{ .int = .{ .bits = 32, .signed = false } }),
         .int => if (type_name) |name| lowerExactNamedIntType(context, name) else context.builtins.i64_type,
         .float => if (type_name) |name|
-            if (std.mem.eql(u8, name, "f32") or std.mem.eql(u8, name, "c_float"))
+            if (std.mem.eql(u8, name, "bf16") or std.mem.eql(u8, name, "f16"))
+                appendType(context, .{ .float = .{ .bits = 16, .format = if (name[0] == 'b') .bfloat else .ieee } })
+            else if (std.mem.eql(u8, name, "f32") or std.mem.eql(u8, name, "c_float"))
                 context.builtins.f32_type
             else
                 context.builtins.f64_type

@@ -5907,7 +5907,7 @@ fn dumpCanonicalType(writer: anytype, module: Module, types: *const semantic_typ
             else => try writer.writeAll(@tagName(integer.domain)),
         },
         .float => |float| switch (float.domain) {
-            .fixed => try writer.print("f{d}", .{float.bits}),
+            .fixed => try writer.print("{s}f{d}", .{ if (float.format == .bfloat) "b" else "", float.bits }),
             else => try writer.writeAll(@tagName(float.domain)),
         },
         .nominal => |nominal| try writer.writeAll(typeDeclName(module, nominal.decl_id) orelse "<unknown-type>"),
