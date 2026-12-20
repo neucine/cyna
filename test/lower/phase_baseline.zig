@@ -2877,6 +2877,8 @@ test "representative LLVM artifact remains stable" {
         \\@cyna_desc_i32 = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
         \\@cyna_desc_bool = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
         \\@cyna_desc_i64 = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
+        \\@cyna_desc_f16 = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
+        \\@cyna_desc_bf16 = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
         \\@cyna_desc_f32 = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
         \\@cyna_desc_f64 = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
         \\@cyna_desc_string = external global { i64, i64, i32, ptr, ptr, ptr, ptr, ptr }
